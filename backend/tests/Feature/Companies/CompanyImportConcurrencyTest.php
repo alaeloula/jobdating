@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Event as EventFacade;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Tests\Concerns\ForksDatabaseConnections;
 use Tests\Support\FakeWorkbook;
@@ -30,6 +31,8 @@ use Tests\TestCase;
  * Verrou commun des noms d'entreprise (plan T-64 v1.3, § 4) à DEUX connexions MySQL réelles, avec
  * preuve d'attente de verrou par InnoDB. Données fictives uniquement.
  */
+// Groupe « lent » : base recréée à chaque test ; exclu des vérifications rapides, toujours lancé avant une PR et en CI.
+#[Group('lent')]
 #[RequiresPhpExtension('pcntl')]
 #[RequiresPhpExtension('posix')]
 class CompanyImportConcurrencyTest extends TestCase

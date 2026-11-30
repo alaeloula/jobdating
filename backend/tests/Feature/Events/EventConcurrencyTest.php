@@ -34,6 +34,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PDOException;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Tests\Concerns\ForksDatabaseConnections;
 use Tests\TestCase;
@@ -42,6 +43,8 @@ use Tests\TestCase;
  * Concurrence sur MySQL à DEUX connexions réelles (plan T-14, § 6) : le processus enfant exécute une
  * opération pendant que le parent détient ses verrous. Données fictives uniquement.
  */
+// Groupe « lent » : base recréée à chaque test ; exclu des vérifications rapides, toujours lancé avant une PR et en CI.
+#[Group('lent')]
 #[RequiresPhpExtension('pcntl')]
 #[RequiresPhpExtension('posix')]
 class EventConcurrencyTest extends TestCase
