@@ -527,7 +527,7 @@ class CvUploadTest extends TestCase
 
     // ---------------------------------------------------------------- Recherche et historique
 
-    public function test_filtre_cv_et_compteur_sans_cv(): void
+    public function test_filtre_cv_et_compteurs_avec_et_sans_cv(): void
     {
         $with = $this->learner();
         $this->learner();
@@ -537,10 +537,16 @@ class CvUploadTest extends TestCase
         $without = $this->as($this->cme)->postJson('/api/v1/learners/search', ['cv' => 'without'])->assertOk();
         $this->assertSame(2, $without->json('meta.total'));
         $this->assertSame(2, $without->json('counts.without_cv'));
+        $this->assertSame(1, $without->json('counts.with_cv'));
 
         $withCv = $this->as($this->admin)->postJson('/api/v1/learners/search', ['cv' => 'with'])->assertOk();
         $this->assertSame([$with->id], array_column($withCv->json('data'), 'id'));
         $this->assertSame(2, $withCv->json('counts.without_cv'));
+        $this->assertSame(1, $withCv->json('counts.with_cv'));
+
+        // Les autres filtres s'appliquent aux deux compteurs (recherche sur l'apprenant avec CV).
+        $search = $this->as($this->admin)->postJson('/api/v1/learners/search', ['search' => (string) $with->user->email])->assertOk();
+        $this->assertSame(['with_cv' => 1, 'without_cv' => 0], $search->json('counts'));
 
         $this->as($this->admin)->postJson('/api/v1/learners/search', ['cv' => 'autre'])->assertUnprocessable();
     }

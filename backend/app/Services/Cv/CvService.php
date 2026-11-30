@@ -51,7 +51,60 @@ class CvService
     public function upload(Learner $learner, UploadedFile $file, User $actor): array
     {
         $this->assertNoTransaction();
-        $plain = $this->readValidPdf($file);
+
+        return $this->storeCv($learner, $this->readValidPdf($file), $actor, CvDocument::SOURCE_UPLOAD, null);
+    }
+
+    /**
+     * Import d'un CV reçu de la plateforme CME (CV-02, plan T-22 v1.2, § 2.3). Même contrôle qu'un
+     * envoi ; invalide → échec « Fichier reçu invalide », CV actuel conservé.
+     *
+     * @return array{status: 'created'|'replaced'|'unchanged'|'invalid', document: CvDocument|null}
+     */
+    public function import(Learner $learner, string $pdf, User $actor, ?CvImportGuard $guard = null): array
+    {
+        $this->assertNoTransaction();
+        if (! self::isValidPdf($pdf)) {
+            $this->recordImportFailure($learner, self::REASON_INVALID, $actor, $guard);
+
+            return ['status' => 'invalid', 'document' => null];
+        }
+
+        return $this->storeCv($learner, $pdf, $actor, CvDocument::SOURCE_CME, $guard);
+    }
+
+    /**
+     * Échec d'import d'un apprenant (absent, invalide, incohérent…) : historique `echec` avec motif, CV
+     * inchangé. Avec une garde : courte transaction SANS les verrous du CV (contre-revue T-22, N2).
+     */
+    public function recordImportFailure(Learner $learner, string $reason, User $actor, ?CvImportGuard $guard = null): void
+    {
+        $this->transaction(function () use ($learner, $reason, $actor, $guard): void {
+            $guard?->claim($learner, CvHistoryEntry::IMPORT_FAILED, $reason);
+            $this->history($learner, CvHistoryEntry::IMPORT_FAILED, $actor, self::authorName($actor), null, null, CvDocument::SOURCE_CME, $reason, $guard?->importId());
+        });
+    }
+
+    public const REASON_INVALID = 'Fichier reçu invalide';
+
+    /** Contrôle d'un PDF reçu (taille, type réel, structure : décision 9 de T-20). */
+    public static function isValidPdf(string $pdf): bool
+    {
+        $size = strlen($pdf);
+
+        return $size > 0 && $size <= self::MAX_BYTES
+            && (new \finfo(FILEINFO_MIME_TYPE))->buffer($pdf) === 'application/pdf'
+            && PdfInspector::problem($pdf) === null;
+    }
+
+    /**
+     * Partie commune du téléversement (T-20) et de l'import (T-22) : préparé → adopté → abandonné.
+     *
+     * @return array{status: 'created'|'replaced'|'unchanged', document: CvDocument}
+     */
+    private function storeCv(Learner $learner, string $plain, User $actor, string $source, ?CvImportGuard $guard): array
+    {
+        $this->assertNoTransaction();
         $hash = hash('sha256', $plain);
         $size = strlen($plain);
 
@@ -65,13 +118,24 @@ class CvService
         $adopted = false;
         $oldPath = null;
         try {
-            $result = $this->transaction(function () use ($learner, $actor, $path, $hash, $size, &$oldPath): array {
+            $result = $this->transaction(function () use ($learner, $actor, $path, $hash, $size, $source, $guard, &$oldPath): array {
                 $this->lockAccount($learner);
                 Learner::query()->whereKey($learner->id)->lockForUpdate()->firstOrFail();
                 $current = CvDocument::query()->where('learner_id', $learner->id)->lockForUpdate()->first();
+                $unchanged = $current !== null && hash_equals($current->sha256, $hash);
+                $import = $source === CvDocument::SOURCE_CME;
 
-                // Même fichier (décision 5) : rien ne change, ni historique ni audit.
-                if ($current !== null && hash_equals($current->sha256, $hash)) {
+                // Garde de l'import de groupe, AVANT la sortie « inchangé » (contre-revue T-22, N2) :
+                // ordre des verrous compte → fiche → CV → import ; refusée → tout est annulé.
+                $guard?->claim($learner, $unchanged ? CvHistoryEntry::IMPORT_UNCHANGED : CvHistoryEntry::IMPORTED);
+
+                // Même fichier (T-20, décision 5) : le CV courant garde source, version, auteur et date.
+                // Un import l'inscrit à l'historique (« inchangé », CDC 7.6) ; un téléversement, non.
+                if ($unchanged) {
+                    if ($import) {
+                        $this->history($learner, CvHistoryEntry::IMPORT_UNCHANGED, $actor, self::authorName($actor), $hash, $size, CvDocument::SOURCE_CME, null, $guard?->importId());
+                    }
+
                     return ['status' => 'unchanged', 'document' => $current];
                 }
                 // Le verrou nommé du fichier, tenu depuis la préparation, empêche le nettoyage de
@@ -83,7 +147,7 @@ class CvService
 
                 $name = self::authorName($actor);
                 $values = [
-                    'source' => CvDocument::SOURCE_UPLOAD,
+                    'source' => $source,
                     'added_by' => $actor->id,
                     'added_by_name' => $name,
                     'added_at' => now(),
@@ -91,6 +155,7 @@ class CvService
                     'sha256' => $hash,
                     'size' => $size,
                     'mime' => 'application/pdf',
+                    // Jamais conservé : le nom du fichier de la plateforme contient la CNIE (plan T-22, décision 15).
                     'cme_reference' => null,
                     // Nouvelle version à chaque ajout ou remplacement effectif (plan T-21, décision 9).
                     'version' => (string) Str::uuid(),
@@ -102,14 +167,19 @@ class CvService
                 } else {
                     $document = CvDocument::query()->forceCreate(['learner_id' => $learner->id] + $values);
                 }
-                $action = $current !== null ? CvHistoryEntry::REPLACED : CvHistoryEntry::UPLOADED;
-                $this->history($learner, $action, $actor, $name, $hash, $size);
-                $this->audit->record(
-                    $current !== null ? AuditAction::CvReplaced : AuditAction::CvUploaded,
-                    $learner,
-                    new: ['source' => 'Téléversé', 'taille' => $size],
-                    actor: $actor,
-                );
+                if ($import) {
+                    $this->history($learner, CvHistoryEntry::IMPORTED, $actor, $name, $hash, $size, CvDocument::SOURCE_CME, null, $guard?->importId());
+                    $this->audit->record(AuditAction::CvImported, $learner, new: ['source' => 'Plateforme CME', 'taille' => $size, 'remplacement' => $current !== null ? 'oui' : 'non'], actor: $actor);
+                } else {
+                    $action = $current !== null ? CvHistoryEntry::REPLACED : CvHistoryEntry::UPLOADED;
+                    $this->history($learner, $action, $actor, $name, $hash, $size);
+                    $this->audit->record(
+                        $current !== null ? AuditAction::CvReplaced : AuditAction::CvUploaded,
+                        $learner,
+                        new: ['source' => 'Téléversé', 'taille' => $size],
+                        actor: $actor,
+                    );
+                }
 
                 return ['status' => $current !== null ? 'replaced' : 'created', 'document' => $document];
             });
@@ -163,8 +233,7 @@ class CvService
             throw ValidationException::withMessages(['file' => [self::INVALID_MESSAGE]]);
         }
         $plain = (string) file_get_contents($path);
-        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($plain);
-        if (strlen($plain) !== $size || $mime !== 'application/pdf' || PdfInspector::problem($plain) !== null) {
+        if (strlen($plain) !== $size || ! self::isValidPdf($plain)) {
             throw ValidationException::withMessages(['file' => [self::INVALID_MESSAGE]]);
         }
 
@@ -224,7 +293,7 @@ class CvService
         }
     }
 
-    private function history(Learner $learner, string $action, User $actor, string $name, ?string $hash, ?int $size, string $source = CvDocument::SOURCE_UPLOAD): void
+    private function history(Learner $learner, string $action, User $actor, string $name, ?string $hash, ?int $size, string $source = CvDocument::SOURCE_UPLOAD, ?string $reason = null, ?int $importId = null): void
     {
         CvHistoryEntry::query()->forceCreate([
             'learner_id' => $learner->id,
@@ -234,6 +303,8 @@ class CvService
             'user_name' => $name,
             'sha256' => $hash,
             'size' => $size,
+            'reason' => $reason,
+            'cv_import_id' => $importId,
             'created_at' => now(),
         ]);
     }

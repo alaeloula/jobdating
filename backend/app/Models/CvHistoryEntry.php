@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $sha256
  * @property int|null $size
  * @property string|null $reason
+ * @property int|null $cv_import_id
  * @property Carbon $created_at
  */
 class CvHistoryEntry extends Model
@@ -28,6 +29,13 @@ class CvHistoryEntry extends Model
     public const REPLACED = 'remplace';
 
     public const REMOVED = 'retire';
+
+    /** Import depuis la plateforme CME (T-22, CDC 7.6) : importé (ajout ou remplacement), inchangé, échec. */
+    public const IMPORTED = 'importe';
+
+    public const IMPORT_UNCHANGED = 'inchange';
+
+    public const IMPORT_FAILED = 'echec';
 
     public const UPDATED_AT = null;
 

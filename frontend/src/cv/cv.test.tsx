@@ -45,6 +45,8 @@ function mockApi(user: CurrentUser, handler: (call: Call) => Response | Promise<
       if (call.url === '/sanctum/csrf-cookie') return new Response(null, { status: 204 })
       if (call.url === '/api/v1/me') return json(200, { data: user })
       if (call.url.startsWith('/api/v1/referentials/')) return json(200, { data: [] })
+      // Import depuis la plateforme CME (T-22) : désactivé dans ces tests.
+      if (call.url === '/api/v1/cv-imports/latest') return json(200, { data: null, enabled: false })
       const response = await handler(call)
       if (response) return response
       throw new Error(`Appel inattendu : ${call.method} ${call.url}`)
@@ -91,14 +93,42 @@ describe('CV des apprenants', () => {
     })
     renderAt('/cv')
 
-    expect(await screen.findByRole('button', { name: 'Sans CV (1)' })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'Sans CV (1)' })).toBeInTheDocument()
     expect(screen.getByText('Aucun CV')).toBeInTheDocument()
     await choose('Prénom1 Fictif')
 
     expect(await screen.findByText('CV ajouté.')).toBeInTheDocument()
     expect(await screen.findByText('Téléversé le 26/11/2026')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Sans CV (0)' })).toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'Sans CV (0)' })).toBeInTheDocument()
     expect(calls.filter((c) => c.url === '/api/v1/learners/1/cv')).toHaveLength(1)
+  })
+
+  it('liste « CV » : tous, avec CV, sans CV, avec les deux compteurs', async () => {
+    const calls = mockApi(CME, (call) => {
+      if (call.url === '/api/v1/learners/search') {
+        const cv = (call.body as { cv?: string } | undefined)?.cv
+        const data = cv === 'with' ? [learner(1, UPLOADED)] : cv === 'without' ? [learner(2)] : [learner(1, UPLOADED), learner(2)]
+        return json(200, { data, meta: { current_page: 1, last_page: 1, total: data.length }, counts: { with_cv: 1, without_cv: 1 } })
+      }
+      return undefined
+    })
+    renderAt('/cv')
+
+    const select = await screen.findByRole('combobox', { name: 'CV' })
+    expect(await within(select).findByRole('option', { name: 'Avec CV (1)' })).toBeInTheDocument()
+    expect(within(select).getByRole('option', { name: 'Sans CV (1)' })).toBeInTheDocument()
+    expect(await screen.findByText('Prénom2 Fictif')).toBeInTheDocument()
+
+    fireEvent.change(select, { target: { value: 'with' } })
+    await waitFor(() => expect(screen.queryByText('Prénom2 Fictif')).not.toBeInTheDocument())
+    expect(screen.getByText('Prénom1 Fictif')).toBeInTheDocument()
+    fireEvent.change(select, { target: { value: 'without' } })
+    expect(await screen.findByText('Prénom2 Fictif')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Prénom1 Fictif')).not.toBeInTheDocument())
+
+    const bodies = calls.filter((c) => c.url === '/api/v1/learners/search').map((c) => (c.body as { cv?: string }).cv)
+    expect(bodies).toContain('with')
+    expect(bodies).toContain('without')
   })
 
   it('erreur 422 puis nouveau choix du même fichier et nouvel essai', async () => {
@@ -204,13 +234,13 @@ describe('CV des apprenants', () => {
     renderAt('/cv')
 
     await choose('Prénom1 Fictif')
-    fireEvent.click(await screen.findByRole('button', { name: 'Sans CV (1)' }))
+    fireEvent.change(await screen.findByRole('combobox', { name: 'CV' }), { target: { value: 'without' } })
     await waitFor(() => expect(screen.queryByText('Prénom1 Fictif')).not.toBeInTheDocument())
     finish(json(200, { data: UPLOADED, status: 'replaced', unchanged: false }))
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(within(row('Prénom2 Fictif')).queryByRole('status')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sans CV (1)' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'CV' }), { target: { value: '' } })
     expect(await screen.findByText('CV remplacé.')).toBeInTheDocument()
     expect(within(row('Prénom1 Fictif')).getByText('CV remplacé.')).toBeInTheDocument()
   })

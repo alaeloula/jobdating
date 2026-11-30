@@ -7,7 +7,7 @@ import CvActions from '../cv/CvActions'
 import CvHistoryPanel from '../cv/CvHistoryPanel'
 import CvViewer from '../cv/CvViewer'
 import { cvFileName } from '../cv/pdf'
-import { CV_HISTORY, CV_UPLOAD, CV_VIEW, cvLabel } from '../cv/api'
+import { CV_HISTORY, CV_UPLOAD, CV_VIEW, cvLabel, useLatestImport } from '../cv/api'
 import { useCvOperations } from '../cv/useCvOperations'
 import CompetencesPanel from '../learners/CompetencesPanel'
 import LearnerForm from '../learners/LearnerForm'
@@ -68,6 +68,8 @@ export default function LearnersPage() {
   const [checked, setChecked] = useState<number[]>([])
   const [wholeFilter, setWholeFilter] = useState<Extract<Selection, { mode: 'filter' }> | null>(null)
   const [panel, setPanel] = useState<Panel>(null)
+  // Import (CME) dans le panneau CV (T-22) : affiché seulement si l'interrupteur serveur est activé.
+  const cmeImport = useLatestImport(canCvUpload && panel?.kind === 'cv')
   const [bulk, setBulk] = useState<Bulk | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -584,7 +586,7 @@ export default function LearnersPage() {
               <h2 className="font-bold">CV · {panel.learner.first_name} {panel.learner.last_name}</h2>
               {/* État relu dans la liste à jour : le panneau suit l'apprenant, pas une copie figée. */}
               <p className="text-sm">{cvLabel(panelLearner?.cv)}</p>
-              {panelLearner && canCvUpload && panelLearner.status !== 'supprime' && <CvActions learner={panelLearner} ops={cvOps} canUpload={canCvUpload} />}
+              {panelLearner && canCvUpload && panelLearner.status !== 'supprime' && <CvActions learner={panelLearner} ops={cvOps} canUpload={canCvUpload} canImport={cmeImport.data?.enabled === true} />}
               {/* Visionneuse (T-21) : identité apprenant + version ; un remplacement la recharge. */}
               {panelLearner?.cv && (
                 <CvViewer

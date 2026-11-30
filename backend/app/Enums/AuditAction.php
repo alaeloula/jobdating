@@ -56,6 +56,9 @@ enum AuditAction: string
     case CvUploaded = 'cv.uploaded';
     case CvReplaced = 'cv.replaced';
     case CvRemoved = 'cv.removed';
+    case CvImported = 'cv.imported';
+    case CvImportCompleted = 'cv_import.completed';
+    case CvImportFailed = 'cv_import.failed';
     case CvViewed = 'cv.viewed';
     case CvDownloaded = 'cv.downloaded';
 
@@ -96,7 +99,8 @@ enum AuditAction: string
             self::CompanyImportConfirmed, self::CompanyImportCompleted, self::CompanyImportFailed,
             self::CompanyImportCredentialsViewed, self::CompanyImportCredentialsPrinted,
             self::CompanyImportCredentialsDeleted => AuditCategory::ImportsExports,
-            self::CvUploaded, self::CvReplaced, self::CvRemoved, self::CvViewed, self::CvDownloaded => AuditCategory::Cv,
+            self::CvUploaded, self::CvReplaced, self::CvRemoved, self::CvViewed, self::CvDownloaded,
+            self::CvImported, self::CvImportCompleted, self::CvImportFailed => AuditCategory::Cv,
             self::EventCreated, self::EventUpdated, self::EventCurrentSet, self::EventCurrentUnset,
             self::EventArchived, self::EventUnarchived, self::EventDeleted, self::EventCompanyAdded,
             self::EventCompanyRemoved, self::EventCompanyLocationUpdated, self::EventLearnerRemoved,
@@ -152,6 +156,9 @@ enum AuditAction: string
             self::CvRemoved => 'CV retiré',
             self::CvViewed => 'CV consulté',
             self::CvDownloaded => 'CV téléchargé',
+            self::CvImported => 'CV importé depuis la plateforme CME',
+            self::CvImportCompleted => 'Import de CV (plateforme CME) terminé',
+            self::CvImportFailed => 'Import de CV (plateforme CME) en échec',
             self::EventCreated => 'Événement créé',
             self::EventUpdated => 'Événement modifié',
             self::EventCurrentSet => 'Événement désigné comme courant',

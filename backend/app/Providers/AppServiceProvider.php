@@ -8,6 +8,8 @@ use App\Contracts\TagUsage;
 use App\Enums\AuditAction;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Cv\CmeCvClient;
+use App\Services\Cv\HttpCmeCvClient;
 use App\Services\Events\NoEventUsage;
 use App\Services\Learners\LearnerClassUsage;
 use App\Services\Referentials\NoTagUsage;
@@ -32,6 +34,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(TagUsage::class, NoTagUsage::class);
         // Passages d'un événement (T-14) : à remplacer par T-30.
         $this->app->bind(EventUsage::class, NoEventUsage::class);
+        // API des CV de la plateforme CME (T-22) : simulée dans les tests (Http::fake).
+        $this->app->bind(CmeCvClient::class, HttpCmeCvClient::class);
     }
 
     /**

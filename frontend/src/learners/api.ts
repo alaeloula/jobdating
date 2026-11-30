@@ -70,7 +70,7 @@ interface Paginated {
   meta: { current_page: number; last_page: number; total: number }
   current_event?: { id: number; name: string } | null
   /** Compteur « Sans CV (n) » (T-20) : mêmes filtres, sans le filtre CV. */
-  counts?: { without_cv: number }
+  counts?: { with_cv?: number; without_cv: number }
 }
 
 /** Filtres envoyés au serveur : valeurs vides retirées, identifiants en nombres. */

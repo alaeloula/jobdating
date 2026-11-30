@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
 import type { CvState } from '../learners/api'
 
@@ -64,4 +64,90 @@ export const HISTORY_LABEL: Record<CvHistoryEntry['action'], string> = {
   importe: 'Importé (plateforme CME)',
   inchange: 'Inchangé (plateforme CME)',
   echec: 'Échec de l’import',
+}
+
+// ---- Import depuis la plateforme CME (CV-02, T-22) ----
+
+export type ImportStatus = 'en_attente' | 'en_cours' | 'termine' | 'echec'
+
+export interface CvImportSummary {
+  id: number
+  status: ImportStatus
+  error: string | null
+  total: number
+  counts: { imported: number; unchanged: number; failed: number; not_processed: number }
+  author: string | null
+  created_at: string
+  finished_at: string | null
+}
+
+export interface LatestImport {
+  data: CvImportSummary | null
+  enabled: boolean
+}
+
+export interface ImportFailure {
+  learner_id: number
+  name: string
+  reason: string | null
+}
+
+interface ImportReport {
+  data: CvImportSummary
+  enabled: boolean
+  failures: ImportFailure[]
+  meta: { current_page: number; last_page: number; total: number }
+}
+
+/** Identifiants cochés OU filtres figés (mêmes filtres que la liste). Le serveur recompte toujours. */
+export type ImportSelection = { ids: number[] } | { filters: Record<string, string | number> }
+
+export type ImportOneResult = CvResult | 'missing' | 'invalid'
+
+/** Import immédiat d'un apprenant. */
+export async function importCv(learnerId: number): Promise<{ status: ImportOneResult; data: CvState | null }> {
+  return apiRequest(`/learners/${learnerId}/cv/import`, { method: 'POST' })
+}
+
+/** Comptage serveur de la demande (confirmation). */
+export async function countImport(selection: ImportSelection): Promise<number> {
+  const res = await apiRequest<{ data: { count: number } }>('/cv-imports/count', { method: 'POST', body: selection })
+  return res.data.count
+}
+
+/** Création idempotente : la même `request_key` renvoie le même import si la réponse s'est perdue. */
+export async function createImport(selection: ImportSelection, requestKey: string): Promise<CvImportSummary> {
+  const res = await apiRequest<{ data: CvImportSummary }>('/cv-imports', { method: 'POST', body: { ...selection, request_key: requestKey } })
+  return res.data
+}
+
+export const LATEST_IMPORT_KEY = ['cv-imports', 'latest'] as const
+
+export const isImportActive = (i: CvImportSummary | null | undefined) => i?.status === 'en_attente' || i?.status === 'en_cours'
+
+/**
+ * Dernier import (bandeau) : relu toutes les 3 s tant qu'il est en attente ou en cours. Une réponse
+ * tardive qui décrit un import PLUS ANCIEN que celui déjà connu est ignorée.
+ */
+export function useLatestImport(enabled = true) {
+  const queryClient = useQueryClient()
+  return useQuery({
+    queryKey: LATEST_IMPORT_KEY,
+    enabled,
+    queryFn: async () => {
+      const res = await apiRequest<LatestImport>('/cv-imports/latest')
+      const known = queryClient.getQueryData<LatestImport>(LATEST_IMPORT_KEY)?.data
+      if (known && (!res.data || res.data.id < known.id)) return { ...res, data: known }
+      return res
+    },
+    refetchInterval: (query) => (isImportActive(query.state.data?.data) ? 3000 : false),
+  })
+}
+
+/** Rapport : échecs paginés (nom, motif), relus quand le nombre d'échecs change. */
+export function useImportReport(id: number, failed: number, page: number) {
+  return useQuery({
+    queryKey: ['cv-imports', id, 'report', failed, page],
+    queryFn: () => apiRequest<ImportReport>(`/cv-imports/${id}?page=${page}`),
+  })
 }
