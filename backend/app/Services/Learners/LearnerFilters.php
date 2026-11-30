@@ -95,7 +95,9 @@ final class LearnerFilters
                 $q->where('users.first_name', 'like', $term)
                     ->orWhere('users.last_name', 'like', $term)
                     ->orWhere('users.email', 'like', $term)
-                    ->orWhereRaw("CONCAT(users.first_name, ' ', users.last_name) like ?", [$term]);
+                    ->orWhereRaw("CONCAT(users.first_name, ' ', users.last_name) like ?", [$term])
+                    // « nom prénom » (RG-ENT-05, T-23), dans le même groupe : ne contourne aucun filtre.
+                    ->orWhereRaw("CONCAT(users.last_name, ' ', users.first_name) like ?", [$term]);
                 if ($this->viewer->can(Permission::LearnersViewCnie->value) && Cnie::isValid($cnie)) {
                     $q->orWhere('learners.cnie', $cnie);
                 }

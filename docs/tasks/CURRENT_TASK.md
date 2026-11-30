@@ -1,52 +1,51 @@
-# Tâche courante – T-22 (JD-24) : import du CV depuis la plateforme CME
+# Tâche courante – T-23 (JD-25) : liste des apprenants côté entreprise
 
-Branche : `feature/T-22-import-cv` (base `develop`, `9991ca6`).
+Branche : `feature/T-23-apprenants-entreprise` (base `develop`, `51ae72d`).
 
-Plan : `docs/tasks/PLAN-T-22.md` (version 1.2 : revue et contre-revue Codex traitées ; décisions 1 à 15).
+Pas de `US-XXX.md` pour cette tâche : ce fichier sert de référence (processus du 14/11).
 
-Contrat de l'API : `docs/reference/API-CV-PLATEFORME-CME.md` (sans aucun secret).
+## Références
 
-## Périmètre (CV-02, CDC 7.1, 7.3, 7.4, 7.5, 7.6, 11.6 ; maquette `cme-01-cv-apprenants`)
+- CDC V2 : **ENT-02** (RG-ENT-01 à 05), ENT-04 étape 2, UX-04, PC-04 (entreprise), PC-15, PC-38.
+- DECISIONS du 23/11 : l'entreprise voit **uniquement l'événement courant**, sans sélecteur ; si elle n'y participe pas, un message l'explique.
+- Maquettes : `entreprise-02-recherche-apprenants.png` (mobile), `entreprise-ordi-02-apprenants-fiche.png` (ordinateur).
 
-- bouton **« Importer (CME) »** par apprenant : import **immédiat**, résultat sur la ligne ;
-- import d'un **groupe** : **sélection** (cases) **ou tout le filtre** courant (campus, filière, classe, « Sans CV »…), traité **en arrière-plan** par paquets de 100 ;
-- pour chaque apprenant : CV trouvé → il devient le CV courant (source « plateforme CME ») ; identique → inchangé ; absent (`missing`), introuvable ou fichier invalide → **échec avec motif, CV actuel conservé** ;
-- **rapport** : importés, inchangés, en échec avec motif ; **bandeau « Dernier import »** dans la page, suivi en direct ;
-- historique des ajouts (`cv_history` : `importe`, `inchange`, `echec`) et journal d'audit ;
-- plateforme indisponible : « Plateforme CME indisponible, réessayez plus tard », CV existants inchangés.
+## Périmètre proposé
+
+- Écran **« Apprenants »** de l'espace entreprise (menu Accueil · Apprenants · Mes passages ; « Mes passages » arrive avec T-33).
+- Seuls les apprenants **inscrits à l'événement courant** (`event_learners`, non retirés), et seulement si l'entreprise **participe** à cet événement. Contrôle **côté serveur** (nouvelle route réservée à l'entreprise, policy).
+- **Recherche pendant la frappe** sur le nom, le prénom et l'e-mail (RG-ENT-05) : majuscules et accents ignorés, saisie partielle, « prénom nom » **et « nom prénom »**.
+- **Filtres** (RG-ENT-03) : filière, campus, classe, promotion ; « CV disponible ».
+- Pour chaque apprenant : **initiales** (pas de photo), prénom et nom, e-mail du badge, filière, campus, classe ; badge **« CV disponible »**.
+- Compteur « N apprenants inscrits correspondent » ; pagination **100 au plus** (RG-ENT-04) ; message « Aucun résultat ? L'apprenant n'est peut-être pas inscrit à l'événement : orientez-le vers l'équipe CME. »
+- Mobile (cartes, 375 px) et ordinateur (tableau), comme les maquettes.
+- Jamais affichés : téléphone, CNIE (PC-15), compétences, évaluations des autres entreprises.
 
 ## Hors périmètre
 
-- notification de fin d'import → **T-41** (le bandeau suffit d'ici là) ;
-- import automatique ou planifié (CDC 7.1 : à la demande uniquement).
+- **Fiche apprenant et CV** (ENT-03) → **T-24**.
+- « Démarrer l'entretien », passages → **T-30** ; « Mes passages » → **T-33**.
 
-## Points tranchés le 27/11
+## Points tranchés le 30/11
 
-1. Groupe : **sélection ou tout le filtre** (comme la désactivation en masse de T-12).
-2. Import d'un apprenant : **immédiat**.
-3. Fin d'un import de groupe : **bandeau dans la page** (notification en T-41).
-4. Apprenant absent de la plateforme : **CV actuel conservé**, échec dans le rapport.
-5. Identification de l'apprenant : **CNIE + e-mail de l'école** (contrat de l'API).
-6. **Interrupteur `CME_CV_IMPORT_ENABLED` désactivé** tant que le responsable de la plateforme n'a pas confirmé par écrit que seuls les CV validés sont renvoyés.
-7. Arrêt en cours de traitement : **import en échec avec rapport partiel**, pas de reprise automatique.
-8. Paquets de **100**, réponse limitée à **300 Mo**.
-9. Actions manuelles **permises** pendant un import de groupe.
+1. Badge **« Rencontré × n »** et filtres « Rencontré / Pas encore rencontré » : livrés avec **T-30** (création des passages) ; rien sur « rencontré » en T-23.
+2. **Avant le jour J** : liste **visible** dès que l'entreprise participe à l'événement courant. **Après le jour J** : liste **ouverte** tant que l'événement reste courant (**écart avec RG-ENT-01**, `DECISIONS.md` du 30/11) ; fiche et CV après le jour J tranchés avec T-24.
+3. Apprenants **désactivés** (et supprimés) : **masqués**.
+4. Pas de photo : **initiales**, comme les maquettes.
+5. **Rien de cliquable** avant T-24 (la fiche arrive avec T-24).
+6. Tri : nom puis prénom.
+7. Filtres : référentiels **inactifs inclus**, marqués « (inactive) ».
 
-## Secrets et données
+Plan : `docs/tasks/PLAN-T-23.md` **v1.1** (revue Codex du plan traitée ; contre-revue demandée).
 
-- Jeton de l'API : **uniquement** dans `backend/.env` (`CME_CV_API_TOKEN`), placé par le responsable technique ; jamais dans le dépôt, les journaux, les réponses ou les rapports.
-- Tests automatiques : API **simulée** (`Http::fake`), PDF fictifs ; aucun appel réel. Essais manuels avec la vraie API et de vrais CV, en local seulement.
+## Points prévus sans question
+
+- « nom prénom » ajouté à la recherche commune (profite aussi à la liste CME).
+- Recherche lancée après une courte pause de frappe (≈ 300 ms) ; réponses tardives ignorées.
+- Tests : droits des 5 rôles (seule l'entreprise participante y accède), apprenant non inscrit ou retiré absent, entreprise d'un autre événement, filtres (chaque filière exacte), recherche (accents, majuscules, ordre, partielle, e-mail), pagination plafonnée, aucune donnée interdite dans la réponse ; frontend : états de chargement, erreur + Réessayer, aucun résultat, non participante.
 
 ## Contrôles locaux (MySQL Docker démarré ; une seule suite backend à la fois)
 
-```powershell
-# racine du dépôt : tests et style dans Docker, PHP 8.4
-docker compose run --rm php php artisan test
-docker compose run --rm php vendor/bin/pint --test
-docker compose run --rm php vendor/bin/phpstan analyse --memory-limit=1G
-
-# frontend/
-npm.cmd run lint
-npm.cmd run test
-npm.cmd run build
-```
+- Pendant le développement : `docker compose run --rm -T php php artisan test --exclude-group=lent`
+- Avant la PR, seule : `docker compose run --rm -T php php artisan test`
+- Frontend : `npm run lint`, `npx vitest run`, `npm run build`

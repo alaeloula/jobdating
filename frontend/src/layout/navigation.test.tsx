@@ -67,7 +67,7 @@ describe('Navigation par rôle', () => {
     ['administrateur', ['Tableau de bord', 'Entreprises participantes', 'Apprenants', 'Import des apprenants', 'Comptes CME et Direction', 'Référentiels', 'Journal d’audit']],
     ['cme', ['Tableau de bord', 'Entreprises participantes', 'Apprenants', 'Référentiels']],
     ['direction', ['Tableau de bord', 'Apprenants']],
-    ['entreprise', ['Accueil', 'Profil entreprise']],
+    ['entreprise', ['Accueil', 'Apprenants', 'Profil entreprise']],
     ['apprenant', ['Ma journée', 'Mon CV']],
   ] as [RoleName, string[]][])('%s : liens dans l’ordre des maquettes, écrans existants seulement', async (role, expected) => {
     renderAs(role)
