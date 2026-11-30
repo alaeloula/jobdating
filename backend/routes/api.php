@@ -14,6 +14,7 @@ use App\Http\Controllers\Auth\PasswordLinkRequestController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\CompanyImportController;
+use App\Http\Controllers\CompanyLearnerController;
 use App\Http\Controllers\CvConsultationController;
 use App\Http\Controllers\CvController;
 use App\Http\Controllers\CvImportController;
@@ -146,6 +147,10 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
     // Événement du compte connecté (ENT-01, APP-00) : le courant, pour son propriétaire uniquement.
     Route::get('/me/company-event', [MyEventController::class, 'company'])->name('me.company-event');
     Route::get('/me/learner-event', [MyEventController::class, 'learner'])->name('me.learner-event');
+
+    // « Apprenants » de l'entreprise (ENT-02, T-23) : inscrits à l'événement COURANT, si elle y participe.
+    Route::get('/me/event-learners', [CompanyLearnerController::class, 'index'])
+        ->middleware(['role:entreprise', 'permission:'.Permission::LearnersView->value])->name('me.event-learners');
 
     // « Mon CV » de l'apprenant (APP-03, T-21) : état et lien de SON CV seulement.
     Route::middleware(['role:apprenant', 'permission:'.Permission::CvView->value])->group(function () {

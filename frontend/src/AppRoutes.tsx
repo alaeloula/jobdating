@@ -7,6 +7,7 @@ import AuditLogPage from './pages/AuditLogPage'
 import CompaniesPage from './pages/CompaniesPage'
 import CompanyImportPage from './pages/CompanyImportPage'
 import CompanyHomePage from './pages/CompanyHomePage'
+import CompanyLearnersPage from './pages/CompanyLearnersPage'
 import EventsPage from './pages/EventsPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import HomePage from './pages/HomePage'
@@ -74,6 +75,7 @@ export default function AppRoutes() {
             </Route>
             <Route element={<RequireAuth roles={['entreprise']} />}>
               <Route path="/entreprise" element={<CompanyHomePage />} />
+              <Route path="/entreprise/apprenants" element={<CompanyLearnersPage />} />
             </Route>
             <Route element={<RequireAuth roles={['apprenant']} />}>
               <Route path="/ma-journee" element={<LearnerDayPage />} />

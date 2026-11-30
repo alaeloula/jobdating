@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { useLogout, useMe } from '../auth/queries'
 import type { CurrentUser, FlashLocationState, RoleName } from '../auth/types'
 import { CompanyEventCard } from '../pages/CompanyHomePage'
-import { CloseIcon, FileIcon, HomeIcon, LogoutIcon, MenuIcon, UserIcon } from './icons'
+import { CloseIcon, FileIcon, HomeIcon, LogoutIcon, MenuIcon, SearchIcon, UserIcon } from './icons'
 
 /** Permissions des liens de navigation (CDC 3.2). Le serveur reste seul juge des droits. */
 const AUDIT_VIEW = 'audit.view'
@@ -36,6 +36,7 @@ function navItems(user: CurrentUser): NavItem[] {
   if (user.role === 'entreprise') {
     return [
       { to: user.home, label: 'Accueil', icon: HomeIcon, end: true },
+      { to: '/entreprise/apprenants', label: 'Apprenants', icon: SearchIcon },
       { to: '/profil', label: 'Profil entreprise', icon: UserIcon },
     ]
   }
