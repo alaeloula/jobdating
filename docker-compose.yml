@@ -22,6 +22,11 @@ services:
       # Déclencheurs du journal d'audit (T-06) créés par l'utilisateur applicatif, sans droit SUPER,
       # alors que la journalisation binaire est active (sinon erreur 1419).
       - --log-bin-trust-function-creators=1
+      # Base LOCALE de dev et de test : pas d'écriture forcée sur disque à chaque validation (tests
+      # beaucoup plus rapides). Seul risque : perdre la dernière seconde d'écritures si le PC plante.
+      # Jamais en production (ARCH-01).
+      - --innodb-flush-log-at-trx-commit=2
+      - --sync-binlog=0
     ports:
       # 3307 côté poste pour ne pas entrer en conflit avec un MySQL déjà installé.
       - "3307:3306"
@@ -36,13 +41,19 @@ services:
 
   # PHP 8.4 pour les tests et outils du backend (ENV-01), à côté de MySQL : pas de délai réseau
   # Windows ↔ Docker. Ne démarre pas avec « up » (profil « outils ») ; s'utilise ainsi :
-  #   docker compose run --rm php php artisan test
+  #   docker compose run --rm php php artisan test --exclude-group=lent   (pendant le développement)
+  #   docker compose run --rm php php artisan test                        (suite complète, avant chaque PR)
   php:
     build: ./docker/php
     profiles: ["outils"]
     working_dir: /app
     volumes:
       - ./backend:/app
+      # vendor/ dans un volume Docker : le dossier partagé avec Windows est très lent à lire
+      # (Laravel démarrait en 12 à 23 s au lieu de 0,5 à 1,4 s ; suite − 34 %, mesuré le 30/11).
+      # Le vendor/ de Windows reste celui de Herd et de PHPStan. Après un changement de
+      # composer.lock : docker compose run --rm php composer install
+      - backend-vendor:/app/vendor
     environment:
       # Prioritaires sur backend/.env et phpunit.xml : MySQL est joint par le réseau Docker.
       DB_HOST: mysql
@@ -62,3 +73,4 @@ services:
 
 volumes:
   mysql-data:
+  backend-vendor:

@@ -15,6 +15,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 /**
@@ -22,6 +23,8 @@ use Tests\TestCase;
  * une version différente, non nulle ; contenu, chemin et historique sont conservés. DatabaseMigrations :
  * une modification de schéma valide implicitement toute transaction MySQL.
  */
+// Groupe « lent » : base recréée à chaque test ; exclu des vérifications rapides, toujours lancé avant une PR et en CI.
+#[Group('lent')]
 class CvVersionMigrationTest extends TestCase
 {
     use DatabaseMigrations;

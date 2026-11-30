@@ -618,3 +618,16 @@ Contre-revue du code T-22 par Codex (`docs/reviews/REVIEW-T-22-contre-revue.md`)
 
 Ajout demandé par le responsable technique après la contre-revue (accord du 30/11) : dans « CV des apprenants », le bouton « Sans CV (n) » est remplacé par une **liste « CV »** (« CV : tous », « Avec CV (n) », « Sans CV (n) »), cohérente avec les autres filtres. **Écart léger avec la maquette cme-01** (bouton « Sans CV »), validé le 30/11. Le serveur renvoie aussi `counts.with_cv` (mêmes filtres et droits, sans le filtre CV). Tests : backend `test_filtre_cv_et_compteurs_avec_et_sans_cv` (compteurs avec et sans CV, recherche appliquée aux deux) ; frontend « liste CV » et anciens tests adaptés.
 Contrôles (30/11) : Pint et PHPStan sans erreur ; frontend lint, **161 tests** et build réussis ; suite backend complète (lancée seule) : **643 tests réussis, 3472 assertions** (≈ 19 min, code de sortie 0). Liste vérifiée par le responsable technique dans son navigateur.
+
+## 2026-11-30 — Accélération des tests backend (outillage local)
+
+Mesures (30/11) : suite complète ≈ 19 min 20 ; Laravel démarrait en 12 à 23 s dans Docker (dossier partagé `./backend:/app` très lent à lire depuis Windows) contre ≈ 1 s avec Herd ; 35 tests sur 643 faisaient 56 % du temps (tests de concurrence à `DatabaseMigrations`, base recréée à chaque test).
+
+Retenu avec l'accord du responsable technique (pistes 1, 2 et 4) :
+- `vendor/` dans le volume Docker `backend-vendor` du service `php` (le `vendor/` de Windows reste celui de Herd et de PHPStan ; après un changement de `composer.lock` : `docker compose run --rm php composer install`) ;
+- MySQL local : `innodb_flush_log_at_trx_commit=2`, `sync_binlog=0` (dev et test uniquement ; risque limité à la dernière seconde d'écritures en cas de plantage du poste) ;
+- `#[Group('lent')]` sur les 4 fichiers à base recréée (`CompanyImportConcurrencyTest`, `CvConcurrencyTest`, `CvVersionMigrationTest`, `EventConcurrencyTest`).
+Écartés : paratest (nouvelle dépendance, verrous MySQL nommés partagés entre processus) ; image de la base (`schema:dump`) à revoir si besoin.
+
+Commandes : pendant le développement `docker compose run --rm -T php php artisan test --exclude-group=lent` ; **suite complète, seule, avant chaque PR** (la CI lance toujours tout).
+Résultats (30/11, suites lancées seules) : suite rapide **617 tests en 4 min 54** ; groupe « lent » 26 tests en 6 min 03 ; suite complète **643 tests réussis, 3472 assertions, 12 min 21** (contre ≈ 19 min 20, − 36 %). Une première suite complète s'est bloquée après une mise en veille du poste (connexions MySQL coupées pendant un test de concurrence) : ne pas mettre le poste en veille pendant une suite.

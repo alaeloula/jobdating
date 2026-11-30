@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PDOException;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use RuntimeException;
 use Tests\Concerns\ForksDatabaseConnections;
@@ -38,6 +39,8 @@ use Tests\TestCase;
  * par InnoDB : ordre compte → fiche → CV face à la suppression et à la restauration du compte ;
  * deux envois simultanés ; interblocage sans reprise. PDF fictifs uniquement.
  */
+// Groupe « lent » : base recréée à chaque test ; exclu des vérifications rapides, toujours lancé avant une PR et en CI.
+#[Group('lent')]
 #[RequiresPhpExtension('pcntl')]
 #[RequiresPhpExtension('posix')]
 class CvConcurrencyTest extends TestCase
