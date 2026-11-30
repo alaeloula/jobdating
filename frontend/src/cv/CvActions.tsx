@@ -9,11 +9,13 @@ interface Props {
   learner: Learner
   ops: CvOperations
   canUpload: boolean
+  /** Import depuis la plateforme CME activé (T-22) : bouton « Importer (CME) ». */
+  canImport?: boolean
   onHistory?: () => void
 }
 
-/** Actions sur le CV d'un apprenant (maquette cme-01) : téléverser ou remplacer, retirer, historique. */
-export default function CvActions({ learner, ops, canUpload, onHistory }: Props) {
+/** Actions sur le CV d'un apprenant (maquette cme-01) : téléverser ou remplacer, importer (CME), retirer, historique. */
+export default function CvActions({ learner, ops, canUpload, canImport = false, onHistory }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const busy = ops.isBusy(learner.id)
   const message = ops.message(learner.id)
@@ -40,6 +42,11 @@ export default function CvActions({ learner, ops, canUpload, onHistory }: Props)
             <button type="button" className={primary} disabled={busy} onClick={() => input.current?.click()}>
               {busy ? 'Envoi…' : learner.cv ? 'Remplacer (PDF)' : 'Téléverser (PDF)'}
             </button>
+            {canImport && (
+              <button type="button" className={button} disabled={busy} aria-label={`Importer le CV de ${name} depuis la plateforme CME`} onClick={() => void ops.importOne(learner)}>
+                Importer (CME)
+              </button>
+            )}
             {learner.cv && (
               <button type="button" className={button} disabled={busy} onClick={() => void ops.remove(learner)}>
                 Retirer

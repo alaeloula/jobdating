@@ -1,34 +1,41 @@
-# Tâche courante – T-21 (JD-23) : consultation du CV par lien temporaire, journalisée
+# Tâche courante – T-22 (JD-24) : import du CV depuis la plateforme CME
 
-Branche : `feature/T-21-consultation-cv` (base `develop`, `eab9845`).
+Branche : `feature/T-22-import-cv` (base `develop`, `9991ca6`).
 
-Plan : `docs/tasks/PLAN-T-21.md` (version 1.1 : revue Codex traitée ; décisions 1 à 10).
+Plan : `docs/tasks/PLAN-T-22.md` (version 1.2 : revue et contre-revue Codex traitées ; décisions 1 à 15).
 
-## Périmètre (CV-03, RG-CV-01 à 03, APP-03, CDC 7.5, 7.6, 11.6, matrice 3.2)
+Contrat de l'API : `docs/reference/API-CV-PLATEFORME-CME.md` (sans aucun secret).
 
-- **Afficher le CV dans le site** (aperçu intégré, « Ouvrir en plein écran ») et **le télécharger** ;
-- **lien temporaire** de **15 minutes**, généré après contrôle des droits, lié au compte qui l'a demandé, valable pour la **version courante** seulement (RG-CV-01) ;
-- **journal** de chaque consultation et téléchargement dans le **journal d'audit** (catégorie « CV ») : utilisateur, apprenant, version, action, date, adresse IP ;
-- rôles : **administrateur, CME, Direction** (tous les apprenants visibles ; apprenant supprimé : administrateur seulement) et **apprenant** pour **son** CV (écran « Mon CV », maquette `apprenant-04`) ;
-- protection du document servi (suite de la décision 9 révisée de T-20) : en-têtes de sécurité, aucune mise en cache.
+## Périmètre (CV-02, CDC 7.1, 7.3, 7.4, 7.5, 7.6, 11.6 ; maquette `cme-01-cv-apprenants`)
+
+- bouton **« Importer (CME) »** par apprenant : import **immédiat**, résultat sur la ligne ;
+- import d'un **groupe** : **sélection** (cases) **ou tout le filtre** courant (campus, filière, classe, « Sans CV »…), traité **en arrière-plan** par paquets de 100 ;
+- pour chaque apprenant : CV trouvé → il devient le CV courant (source « plateforme CME ») ; identique → inchangé ; absent (`missing`), introuvable ou fichier invalide → **échec avec motif, CV actuel conservé** ;
+- **rapport** : importés, inchangés, en échec avec motif ; **bandeau « Dernier import »** dans la page, suivi en direct ;
+- historique des ajouts (`cv_history` : `importe`, `inchange`, `echec`) et journal d'audit ;
+- plateforme indisponible : « Plateforme CME indisponible, réessayez plus tard », CV existants inchangés.
 
 ## Hors périmètre
 
-- **Entreprise** : accès au CV, périmètre RG-ENT-01 et fiche apprenant côté entreprise → **T-24** (réponse du 27/11) ;
-- import depuis la plateforme CME → T-22.
+- notification de fin d'import → **T-41** (le bandeau suffit d'ici là) ;
+- import automatique ou planifié (CDC 7.1 : à la demande uniquement).
 
 ## Points tranchés le 27/11
 
-1. Le CV s'**affiche dans le site**, dessiné par **pdf.js** (dépendance `pdfjs-dist` acceptée le 27/11 après la revue du plan) : le contenu du PDF n'est jamais exécuté.
-2. Entreprise : **tout en T-24**.
-3. Journal : **journal d'audit** existant (écart de nom avec `cv_access_logs` du CDC 8, à signaler).
-4. Lien temporaire : **15 minutes**.
-5. Numéro de **version** renouvelé à chaque remplacement : un ancien lien ne remarche jamais.
-6. CV d'un apprenant **désactivé** : consultable par l'administrateur, la CME et la Direction.
+1. Groupe : **sélection ou tout le filtre** (comme la désactivation en masse de T-12).
+2. Import d'un apprenant : **immédiat**.
+3. Fin d'un import de groupe : **bandeau dans la page** (notification en T-41).
+4. Apprenant absent de la plateforme : **CV actuel conservé**, échec dans le rapport.
+5. Identification de l'apprenant : **CNIE + e-mail de l'école** (contrat de l'API).
+6. **Interrupteur `CME_CV_IMPORT_ENABLED` désactivé** tant que le responsable de la plateforme n'a pas confirmé par écrit que seuls les CV validés sont renvoyés.
+7. Arrêt en cours de traitement : **import en échec avec rapport partiel**, pas de reprise automatique.
+8. Paquets de **100**, réponse limitée à **300 Mo**.
+9. Actions manuelles **permises** pendant un import de groupe.
 
-## Données de test
+## Secrets et données
 
-PDF **fictifs** uniquement (`tests/Support/FakePdf.php`, `tests/Fixtures/cv/`).
+- Jeton de l'API : **uniquement** dans `backend/.env` (`CME_CV_API_TOKEN`), placé par le responsable technique ; jamais dans le dépôt, les journaux, les réponses ou les rapports.
+- Tests automatiques : API **simulée** (`Http::fake`), PDF fictifs ; aucun appel réel. Essais manuels avec la vraie API et de vrais CV, en local seulement.
 
 ## Contrôles locaux (MySQL Docker démarré ; une seule suite backend à la fois)
 

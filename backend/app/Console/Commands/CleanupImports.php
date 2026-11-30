@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\CompanyImport;
 use App\Models\LearnerImport;
+use App\Services\Cv\CvImportRunner;
 use App\Services\Cv\CvStorage;
 use App\Services\Imports\CompanyImportRunner;
 use App\Services\Imports\LearnerImportRunner;
@@ -24,7 +25,7 @@ class CleanupImports extends Command
 
     public const STALE_MINUTES = 20;
 
-    public function handle(LearnerImportRunner $runner, CompanyImportRunner $companies, CvStorage $cvs): int
+    public function handle(LearnerImportRunner $runner, CompanyImportRunner $companies, CvStorage $cvs, CvImportRunner $cvImportRunner): int
     {
         $limit = now()->subMinutes(self::STALE_MINUTES);
         // Même condition pour la sélection ET pour la mise à jour atomique : un import pris en charge
@@ -47,11 +48,14 @@ class CleanupImports extends Command
         foreach ($companyIds as $id) {
             $companies->markFailed((int) $id, CompanyImportRunner::ABANDONED_ERROR, $staleCompanies);
         }
+        // Imports de CV depuis la plateforme CME (T-22) : sans progression depuis 15 minutes → échec,
+        // rapport partiel conservé (pas de reprise, plan T-22 v1.2, décision 12).
+        $cvImports = $cvImportRunner->abandonStale();
         $folders = PrivateTemp::sweep();
         // Fichiers de CV non référencés depuis plus d'une heure (T-20, plan v1.2 § 5).
         $orphans = $cvs->sweepOrphans();
 
-        $count = $ids->count() + $companyIds->count();
+        $count = $ids->count() + $companyIds->count() + $cvImports;
         $this->info("Imports abandonnés : {$count} ; dossiers temporaires supprimés : {$folders} ; fichiers de CV orphelins supprimés : {$orphans}.");
 
         return self::SUCCESS;

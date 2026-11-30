@@ -42,8 +42,12 @@ class LearnerController extends Controller
         $page = $filters->query()->with(self::RELATIONS)
             ->orderBy('users.last_name')->orderBy('users.first_name')->orderBy('learners.id')
             ->paginate(self::PER_PAGE, page: (int) $request->input('page', 1));
-        // Compteur « Sans CV (n) » (T-20, maquette cme-01) : mêmes filtres et droits, sans le filtre CV.
-        $withoutCv = ['without_cv' => $filters->withoutCv()->query()->whereDoesntHave('cv')->count()];
+        // Compteurs « Avec CV (n) » et « Sans CV (n) » (T-20, maquette cme-01 ; liste « CV » validée le
+        // 30/11) : mêmes filtres et droits, sans le filtre CV.
+        $withoutCv = [
+            'with_cv' => $filters->withoutCv()->query()->whereHas('cv')->count(),
+            'without_cv' => $filters->withoutCv()->query()->whereDoesntHave('cv')->count(),
+        ];
 
         if (! $this->isAdmin($request)) {
             return LearnerResource::collection($page)->additional(['counts' => $withoutCv]);

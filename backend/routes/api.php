@@ -16,6 +16,7 @@ use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\CompanyImportController;
 use App\Http\Controllers\CvConsultationController;
 use App\Http\Controllers\CvController;
+use App\Http\Controllers\CvImportController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventParticipantController;
 use App\Http\Controllers\LearnerController;
@@ -183,12 +184,22 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
         Route::middleware('permission:'.Permission::CvUpload->value)->group(function () {
             Route::post('/learners/{id}/cv', [CvController::class, 'upload'])->whereNumber('id')->name('learners.cv.upload');
             Route::delete('/learners/{id}/cv', [CvController::class, 'remove'])->whereNumber('id')->name('learners.cv.remove');
+            // Import immédiat d'un apprenant depuis la plateforme CME (CV-02, T-22).
+            Route::post('/learners/{id}/cv/import', [CvImportController::class, 'importOne'])->whereNumber('id')->name('learners.cv.import');
         });
         Route::get('/learners/{id}/cv/history', [CvController::class, 'history'])->whereNumber('id')
             ->middleware('permission:'.Permission::CvHistory->value)->name('learners.cv.history');
         // Consultation (CV-03, T-21) : lien temporaire ; droits fins dans CvAccess (Direction comprise).
         Route::post('/learners/{id}/cv/link', [CvConsultationController::class, 'link'])->whereNumber('id')
             ->middleware(['permission:'.Permission::CvView->value, 'no.store'])->name('learners.cv.link');
+    });
+
+    // Import de groupe des CV depuis la plateforme CME (CV-02, T-22) : administrateur et CME.
+    Route::middleware(['role:administrateur|cme', 'permission:'.Permission::CvUpload->value])->group(function () {
+        Route::post('/cv-imports/count', [CvImportController::class, 'count'])->name('cv-imports.count');
+        Route::post('/cv-imports', [CvImportController::class, 'store'])->name('cv-imports.store');
+        Route::get('/cv-imports/latest', [CvImportController::class, 'latest'])->name('cv-imports.latest');
+        Route::get('/cv-imports/{id}', [CvImportController::class, 'show'])->whereNumber('id')->name('cv-imports.show');
     });
 
     // Import des apprenants (ADM-04, T-13) : permission `learners.import` seule (décision 13 du 20/11).

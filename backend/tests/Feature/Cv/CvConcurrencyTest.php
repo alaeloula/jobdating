@@ -5,12 +5,15 @@ namespace Tests\Feature\Cv;
 use App\Enums\Role;
 use App\Models\CvDocument;
 use App\Models\CvHistoryEntry;
+use App\Models\CvImport;
 use App\Models\Learner;
 use App\Models\Referentials\Campus;
 use App\Models\Referentials\Filiere;
 use App\Models\Referentials\Promotion;
 use App\Models\Referentials\SchoolClass;
 use App\Models\User;
+use App\Services\Cv\CvImportConflict;
+use App\Services\Cv\CvImportService;
 use App\Services\Cv\CvRuleException;
 use App\Services\Cv\CvService;
 use App\Services\Cv\CvStorage;
@@ -20,6 +23,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use PDOException;
@@ -178,6 +182,39 @@ class CvConcurrencyTest extends TestCase
         $this->assertSame(0, CvDocument::query()->count());
         $this->assertSame([], $this->files());
         $this->assertSame(CvHistoryEntry::REMOVED, CvHistoryEntry::query()->latest('id')->value('action'));
+    }
+
+    /**
+     * Revue Codex T-22 (précision) : deux créations d'import de groupe simultanées, sur une table VIDE,
+     * passent l'une après l'autre par le verrou nommé ; la seconde reçoit « import déjà en cours ».
+     */
+    public function test_creation_d_import_verrouillee_sur_table_vide(): void
+    {
+        Queue::fake();
+        $learnerId = $this->learner->id;
+        $adminId = $this->admin->id;
+        $child = $this->fork(function () use ($learnerId, $adminId): void {
+            try {
+                app(CvImportService::class)->create(['ids' => [$learnerId]], (string) Str::uuid(), User::query()->findOrFail($adminId));
+            } catch (CvImportConflict) {
+                return;
+            }
+            throw new RuntimeException('Conflit attendu.');
+        });
+
+        // Le parent tient le verrou de création (comme une création en cours).
+        DB::selectOne("select get_lock('cv-import-create', 10)");
+        touch($child['start']);
+        usleep(1_500_000);
+        $this->assertSame(0, CvImport::query()->count(), 'La seconde création n’a pas attendu le verrou.');
+        CvImport::query()->forceCreate([
+            'request_key' => (string) Str::uuid(), 'request_hash' => str_repeat('0', 64), 'user_id' => $adminId,
+            'status' => CvImport::PENDING, 'learner_ids' => [$learnerId], 'total' => 1, 'created_at' => now(),
+        ]);
+        DB::selectOne("select release_lock('cv-import-create')");
+        $this->finish($child);
+
+        $this->assertSame(1, CvImport::query()->count());
     }
 
     /**
