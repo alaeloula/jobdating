@@ -49,6 +49,8 @@ function mockApi(me: CurrentUser, handler: (call: Call) => Response | Promise<Re
       const response = await handler(call)
       if (response) return response
       if (call.url.startsWith('/api/v1/companies')) return json(200, { data: [], meta: { current_page: 1, last_page: 1, total: 0 } })
+      // État du CV dans « Ma journée » (T-40) : aucun CV par défaut.
+      if (call.url === '/api/v1/me/cv') return json(200, { data: null })
       throw new Error(`Appel inattendu : ${call.method} ${call.url}`)
     }),
   )

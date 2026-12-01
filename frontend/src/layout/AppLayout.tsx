@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { useLogout, useMe } from '../auth/queries'
 import type { CurrentUser, FlashLocationState, RoleName } from '../auth/types'
 import { CompanyEventCard } from '../pages/CompanyHomePage'
-import { CloseIcon, FileIcon, HomeIcon, LogoutIcon, MenuIcon, SearchIcon, UserIcon } from './icons'
+import { CloseIcon, FileIcon, HomeIcon, ListIcon, LogoutIcon, MenuIcon, SearchIcon, UserIcon } from './icons'
 
 /** Permissions des liens de navigation (CDC 3.2). Le serveur reste seul juge des droits. */
 const AUDIT_VIEW = 'audit.view'
@@ -43,6 +43,8 @@ function navItems(user: CurrentUser): NavItem[] {
   if (user.role === 'apprenant') {
     return [
       { to: user.home, label: 'Ma journée', icon: HomeIcon, end: true },
+      // T-40 : « Mes passages » viendra avec JD-46 (après T-30).
+      { to: '/ma-journee/entreprises', label: 'Entreprises', icon: ListIcon },
       { to: '/mon-cv', label: 'Mon CV', icon: FileIcon },
     ]
   }
