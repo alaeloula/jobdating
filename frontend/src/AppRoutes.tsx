@@ -20,6 +20,7 @@ import LearnersPage from './pages/LearnersPage'
 import LocationsPage from './pages/LocationsPage'
 import LoginPage from './pages/LoginPage'
 import ProfilePage from './pages/ProfilePage'
+import ProgramPage from './pages/ProgramPage'
 import ReferentialsPage from './pages/ReferentialsPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
 
@@ -73,6 +74,10 @@ export default function AppRoutes() {
               <Route path="/entreprises" element={<CompaniesPage />} />
               <Route path="/emplacements" element={<LocationsPage />} />
               <Route path="/cv" element={<CvPage />} />
+            </Route>
+            {/* Programme du courant (T-15) : CME (gestion) et Direction (lecture). */}
+            <Route element={<RequireAuth roles={['cme', 'direction']} />}>
+              <Route path="/programme" element={<ProgramPage />} />
             </Route>
             <Route element={<RequireAuth roles={['entreprise']} />}>
               <Route path="/entreprise" element={<CompanyHomePage />} />

@@ -74,6 +74,10 @@ enum AuditAction: string
     case EventCompanyLocationUpdated = 'event_company.location_updated';
     case EventLearnerRemoved = 'event_learner.removed';
     case EventLearnerReinstated = 'event_learner.reinstated';
+    // Programme de l'événement (ADM-08, T-15).
+    case ProgramItemCreated = 'program.item_created';
+    case ProgramItemUpdated = 'program.item_updated';
+    case ProgramItemDeleted = 'program.item_deleted';
 
     case ReferentialCreated = 'referential.created';
     case ReferentialUpdated = 'referential.updated';
@@ -104,7 +108,8 @@ enum AuditAction: string
             self::EventCreated, self::EventUpdated, self::EventCurrentSet, self::EventCurrentUnset,
             self::EventArchived, self::EventUnarchived, self::EventDeleted, self::EventCompanyAdded,
             self::EventCompanyRemoved, self::EventCompanyLocationUpdated, self::EventLearnerRemoved,
-            self::EventLearnerReinstated => AuditCategory::Evenements,
+            self::EventLearnerReinstated, self::ProgramItemCreated, self::ProgramItemUpdated,
+            self::ProgramItemDeleted => AuditCategory::Evenements,
             self::ReferentialCreated, self::ReferentialUpdated, self::ReferentialDeactivated,
             self::ReferentialReactivated, self::ReferentialReordered => AuditCategory::Referentiels,
         };
@@ -171,6 +176,9 @@ enum AuditAction: string
             self::EventCompanyLocationUpdated => 'Emplacement d’une entreprise modifié',
             self::EventLearnerRemoved => 'Apprenant retiré d’un événement',
             self::EventLearnerReinstated => 'Apprenant réinscrit à un événement',
+            self::ProgramItemCreated => 'Programme : créneau ajouté',
+            self::ProgramItemUpdated => 'Programme : créneau modifié',
+            self::ProgramItemDeleted => 'Programme : créneau supprimé',
             self::ReferentialCreated => 'Référentiel : valeur ajoutée',
             self::ReferentialUpdated => 'Référentiel : valeur modifiée',
             self::ReferentialDeactivated => 'Référentiel : valeur désactivée',

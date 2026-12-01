@@ -1,5 +1,6 @@
 import { SparkGlyph } from '../companies/ui'
 import { STATUS_LABEL, formatDate, useMyLearnerEvent } from '../events/api'
+import { ParticipantProgram } from '../events/ProgramPanel'
 
 function initials(name: string): string {
   return name
@@ -20,7 +21,7 @@ function reasonText(reasons: { filiere: string | null; competences: string[] }):
 
 /**
  * « Ma journée » (APP-00, maquette apprenant-01) : événement courant et entreprises présentes, les
- * suggérées en premier (T-45, badge rouge et raison). Programme : T-15. Aucune donnée d'évaluation, aucun contact d'entreprise.
+ * suggérées en premier (T-45, badge rouge et raison), programme de la journée (T-15). Aucune donnée d'évaluation, aucun contact d'entreprise.
  */
 export default function LearnerDayPage() {
   const day = useMyLearnerEvent()
@@ -64,6 +65,8 @@ export default function LearnerDayPage() {
             </p>
             {day.data.event.description && <p className="mt-2 text-sm text-slate-600">{day.data.event.description}</p>}
           </div>
+
+          <ParticipantProgram items={day.data.program} />
 
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-bold">Entreprises présentes ({day.data.companies.length})</h2>

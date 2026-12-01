@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, apiRequest } from '../lib/api'
+import type { ProgramItem } from './program'
 
 export type EventStatus = 'a_venir' | 'en_cours' | 'termine'
 
@@ -68,8 +69,15 @@ export interface ParticipantsMeta {
 
 export type ParticipantFilter = '' | 'sans_emplacement' | 'non_imprimee'
 
+/** Accueil de l'entreprise : sa participation au courant et le programme (T-15). */
+export interface CompanyEvent extends Placement {
+  program: ProgramItem[]
+}
+
 export interface LearnerDay {
   event: { id: number; name: string; date: string; location: string; description: string | null; status: EventStatus }
+  /** Programme de l'événement courant (T-15), par heure de début. */
+  program: ProgramItem[]
   /** Suggérées d'abord (T-45) ; `reasons` : seulement ce qui correspond entre l'apprenant et l'entreprise. */
   companies: {
     id: number
@@ -153,7 +161,7 @@ export function useAvailableCompanies(eventId: number | null, enabled: boolean) 
 export function useMyCompanyEvent() {
   return useQuery({
     queryKey: ['me', 'company-event'],
-    queryFn: async () => (await apiRequest<{ data: Placement | null }>('/me/company-event')).data,
+    queryFn: async () => (await apiRequest<{ data: CompanyEvent | null }>('/me/company-event')).data,
   })
 }
 

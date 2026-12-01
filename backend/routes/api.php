@@ -20,6 +20,7 @@ use App\Http\Controllers\CvController;
 use App\Http\Controllers\CvImportController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventParticipantController;
+use App\Http\Controllers\EventProgramController;
 use App\Http\Controllers\LearnerController;
 use App\Http\Controllers\LearnerImportController;
 use App\Http\Controllers\MyCompanyController;
@@ -142,6 +143,18 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
         Route::delete('/events/{id}/companies/{company}', [EventParticipantController::class, 'removeCompany'])->whereNumber(['id', 'company'])->name('events.companies.remove');
         Route::delete('/events/{id}/learners/{learner}', [EventParticipantController::class, 'removeLearner'])->whereNumber(['id', 'learner'])->name('events.learners.remove');
         Route::post('/events/{id}/learners/{learner}/reinstate', [EventParticipantController::class, 'reinstateLearner'])->whereNumber(['id', 'learner'])->name('events.learners.reinstate');
+    });
+
+    // Programme de l'événement (ADM-08, T-15). Lecture : RÔLES administrateur, CME et Direction (`program.view`
+    // appartient aux cinq rôles) ; gestion : `program.manage`. Hors du groupe `events.manage`.
+    Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::ProgramView->value])->group(function () {
+        Route::get('/events/current/program', [EventProgramController::class, 'current'])->name('events.current.program');
+        Route::get('/events/{id}/program', [EventProgramController::class, 'index'])->whereNumber('id')->name('events.program');
+    });
+    Route::middleware(['role:administrateur|cme', 'permission:'.Permission::ProgramManage->value])->group(function () {
+        Route::post('/events/{id}/program', [EventProgramController::class, 'store'])->whereNumber('id')->name('events.program.store');
+        Route::patch('/events/{id}/program/{item}', [EventProgramController::class, 'update'])->whereNumber(['id', 'item'])->name('events.program.update');
+        Route::delete('/events/{id}/program/{item}', [EventProgramController::class, 'destroy'])->whereNumber(['id', 'item'])->name('events.program.destroy');
     });
 
     // Événement du compte connecté (ENT-01, APP-00) : le courant, pour son propriétaire uniquement.
