@@ -1,15 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
 import CvViewer from '../cv/CvViewer'
 import { formatDate } from '../cv/api'
 import { cvFileName } from '../cv/pdf'
 import { useMe } from '../auth/queries'
-import { ApiError, apiRequest } from '../lib/api'
-
-interface MyCv {
-  version: string
-  source: 'televerse' | 'plateforme_cme'
-  added_at: string
-}
+import { ApiError } from '../lib/api'
+import { useMyCv } from '../learner/cv'
 
 /**
  * « Mon CV » (APP-03, maquette apprenant-04 ; T-21) : état et aperçu du CV validé de l'apprenant.
@@ -17,10 +11,7 @@ interface MyCv {
  */
 export default function MyCvPage() {
   const { data: me } = useMe()
-  const cv = useQuery({
-    queryKey: ['me', 'cv'],
-    queryFn: async () => (await apiRequest<{ data: MyCv | null }>('/me/cv')).data,
-  })
+  const cv = useMyCv()
 
   return (
     <div className="space-y-4">

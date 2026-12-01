@@ -68,7 +68,7 @@ describe('Navigation par rôle', () => {
     ['cme', ['Tableau de bord', 'Programme de la journée', 'Entreprises participantes', 'Apprenants', 'Référentiels']],
     ['direction', ['Tableau de bord', 'Programme de la journée', 'Apprenants']],
     ['entreprise', ['Accueil', 'Apprenants', 'Profil entreprise']],
-    ['apprenant', ['Ma journée', 'Mon CV']],
+    ['apprenant', ['Ma journée', 'Entreprises', 'Mon CV']],
   ] as [RoleName, string[]][])('%s : liens dans l’ordre des maquettes, écrans existants seulement', async (role, expected) => {
     renderAs(role)
     expect(await navLinks()).toEqual(expected)
