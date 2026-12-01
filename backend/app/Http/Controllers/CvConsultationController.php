@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AuditAction;
+use App\Enums\Role;
+use App\Models\Company;
 use App\Models\CvDocument;
 use App\Models\Learner;
 use App\Models\User;
@@ -39,6 +41,20 @@ class CvConsultationController extends Controller
         abort_unless($this->access->canRead($this->actor($request), $learner), 404);
 
         return $this->linkFor($learner, $this->actor($request));
+    }
+
+    /**
+     * Lien pour l'entreprise (T-24, plan v1.1, § 2.3) : périmètre d'abord, avec le MÊME 404 pour un
+     * apprenant inexistant ou hors périmètre (décision 5), puis `no_cv`. Aucune ligne de journal ici.
+     */
+    public function companyLink(Request $request, int $id): JsonResponse
+    {
+        $viewer = $this->actor($request);
+        abort_if(Company::query()->where('user_id', $viewer->id)->doesntExist(), 403);
+        $learner = Learner::query()->with(['user', 'cv'])->find($id);
+        abort_if($learner === null || ! $this->access->canRead($viewer, $learner), 404);
+
+        return $this->linkFor($learner, $viewer);
     }
 
     /** État du CV de l'apprenant connecté (« Mon CV ») : jamais les données de la fiche administrative. */
@@ -97,10 +113,16 @@ class CvConsultationController extends Controller
             return $this->refusal('CV momentanément inaccessible, réessayez.', 'cv_unavailable', 503);
         }
 
+        $entry = ['version' => $document->version, 'source' => $document->source === CvDocument::SOURCE_CME ? 'Plateforme CME' : 'Téléversé'];
+        // RG-CV-02 (T-24, décision 6) : l'entreprise du lecteur, déduite côté serveur, dans la MÊME ligne.
+        if ($viewer->currentRole() === Role::Entreprise) {
+            $company = Company::query()->where('user_id', $viewer->id)->first();
+            $entry += ['entreprise_id' => $company?->id, 'entreprise' => $company?->name];
+        }
         $this->audit->record(
             $download === '1' ? AuditAction::CvDownloaded : AuditAction::CvViewed,
             $learner,
-            new: ['version' => $document->version, 'source' => $document->source === CvDocument::SOURCE_CME ? 'Plateforme CME' : 'Téléversé'],
+            new: $entry,
             actor: $viewer,
         );
 

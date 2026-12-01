@@ -149,8 +149,13 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
     Route::get('/me/learner-event', [MyEventController::class, 'learner'])->name('me.learner-event');
 
     // « Apprenants » de l'entreprise (ENT-02, T-23) : inscrits à l'événement COURANT, si elle y participe.
-    Route::get('/me/event-learners', [CompanyLearnerController::class, 'index'])
-        ->middleware(['role:entreprise', 'permission:'.Permission::LearnersView->value])->name('me.event-learners');
+    Route::middleware(['role:entreprise', 'permission:'.Permission::LearnersView->value])->group(function () {
+        Route::get('/me/event-learners', [CompanyLearnerController::class, 'index'])->name('me.event-learners');
+        // Fiche et lien du CV (ENT-03, T-24) : même périmètre ; inexistant ou hors périmètre → même 404.
+        Route::get('/me/event-learners/{id}', [CompanyLearnerController::class, 'show'])->whereNumber('id')->name('me.event-learners.show');
+        Route::post('/me/event-learners/{id}/cv/link', [CvConsultationController::class, 'companyLink'])->whereNumber('id')
+            ->middleware(['permission:'.Permission::CvView->value, 'no.store'])->name('me.event-learners.cv.link');
+    });
 
     // « Mon CV » de l'apprenant (APP-03, T-21) : état et lien de SON CV seulement.
     Route::middleware(['role:apprenant', 'permission:'.Permission::CvView->value])->group(function () {
