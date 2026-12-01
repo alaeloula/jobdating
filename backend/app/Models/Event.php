@@ -120,6 +120,12 @@ class Event extends Model implements HasAuditLabel
         return $this->hasMany(EventLearner::class);
     }
 
+    /** @return HasMany<EventProgramItem, $this> */
+    public function programItems(): HasMany
+    {
+        return $this->hasMany(EventProgramItem::class);
+    }
+
     public function auditLabel(): string
     {
         return 'Événement : '.$this->fullName();

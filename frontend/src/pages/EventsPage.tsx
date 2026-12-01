@@ -15,11 +15,19 @@ import {
   type EventItem,
   type EventReport,
 } from '../events/api'
+import { ProgramSection } from '../events/ProgramPanel'
+import { useEventProgram } from '../events/program'
 
 const input = 'mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100'
 const button = 'min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50'
 
 type Errors = Record<string, string[]>
+
+/** Programme de l'événement affiché (T-15) : lecture seule s'il est archivé. Requête propre à l'événement. */
+function EventProgram({ event }: { event: EventItem }) {
+  const program = useEventProgram(event.id)
+  return <ProgramSection query={program} eventId={event.id} editable={!event.archived} />
+}
 
 function reportText(report: EventReport): string {
   return `${report.enrolled} apprenant(s) inscrit(s), ${report.already} déjà inscrit(s), ${report.ignored_deactivated} désactivé(s) et ${report.ignored_removed} retiré(s) ignorés.`
@@ -32,8 +40,6 @@ function EventForm({ event, onSaved, onCancel }: { event: EventItem | null; onSa
     date: event?.date ?? '',
     location: event?.location ?? '',
     description: event?.description ?? '',
-    latitude: event?.latitude ?? '',
-    longitude: event?.longitude ?? '',
   })
   const [errors, setErrors] = useState<Errors>({})
   const [message, setMessage] = useState<string | null>(null)
@@ -53,8 +59,6 @@ function EventForm({ event, onSaved, onCancel }: { event: EventItem | null; onSa
         date: values.date,
         location: values.location,
         description: values.description.trim() || null,
-        latitude: values.latitude === '' ? null : values.latitude,
-        longitude: values.longitude === '' ? null : values.longitude,
       })
       await refresh()
       onSaved(saved.reminder ? `${saved.data.full_name} créé. ${saved.reminder}` : `${saved.data.full_name} enregistré.`)
@@ -105,10 +109,8 @@ function EventForm({ event, onSaved, onCancel }: { event: EventItem | null; onSa
         <textarea id="event-description" rows={3} value={values.description} disabled={readOnly} onChange={(e) => setValues((v) => ({ ...v, description: e.target.value }))} className={input} />
         {errors.description && <p className="mt-1 text-sm text-red-700">{errors.description[0]}</p>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {field('latitude', 'Latitude (facultative)')}
-        {field('longitude', 'Longitude (facultative)')}
-      </div>
+      {/* Latitude et longitude non saisies (DECISIONS du 01/12) : aucun écran ne les utilise ; les valeurs existantes
+          ne sont ni envoyées ni effacées (modification partielle). */}
       {!readOnly && (
         <div className="flex justify-end gap-2">
           {onCancel && (
@@ -126,7 +128,7 @@ function EventForm({ event, onSaved, onCancel }: { event: EventItem | null; onSa
 }
 
 /**
- * Événement (ADM-05, maquette admin-02, sans le programme : T-15). Administrateur uniquement ; le
+ * Événement et programme (ADM-05, ADM-08, maquette admin-02). Administrateur uniquement ; le
  * serveur applique toutes les règles, cet écran ne fait que les refléter.
  */
 export default function EventsPage() {
@@ -278,6 +280,12 @@ export default function EventsPage() {
           </div>
           <p className="mt-3 text-sm text-slate-600">Quand un événement devient courant, tous les apprenants actifs y sont inscrits automatiquement.</p>
         </section>
+      )}
+
+      {events.isSuccess && !creating && shown && (
+        <div className="max-w-2xl">
+          <EventProgram key={shown.id} event={shown} />
+        </div>
       )}
 
       {others.length > 0 && (

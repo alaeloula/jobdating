@@ -1,35 +1,37 @@
-# Tâche courante – T-45 (JD-45) : suggestions d'entreprises aux apprenants (« Suggérée pour vous »)
+# Tâche courante – T-15 (JD-20) : programme de l'événement
 
-Branche : `feature/T-45-suggestions-entreprises` (base `develop`, `d2ac441`).
+Branche : `feature/T-15-programme` (base `develop`, `c179972`).
 
-Pas de `US-XXX.md` pour cette tâche : ce fichier et le ticket Jira JD-45 servent de référence (processus du 14/11).
+Pas de `US-XXX.md` pour cette tâche : ce fichier sert de référence (processus du 14/11). Le programme a été partagé par le responsable technique le 01/12 (capture du tableau « Déroulé et planning de la journée (28 janvier 2027) ») : il sert d'exemple et de recette, il n'est **pas** saisi par le code.
 
 ## Références
 
-- `docs/DECISIONS.md` : 16/11 (« Profils recherchés d'une entreprise », « Compétences », « Référentiels, précisions après la revue du plan T-02 ») et 19/11 (« Profils recherchés des entreprises » : RG-ENTR-08 remplace PC-14).
-- CDC V2 : APP-00 (« Ma journée »), APP-01.
-- Données déjà en place : profils recherchés des entreprises (`company_filiere`, `company_competence`, T-11) ; compétences des apprenants (`learner_competence`, T-12) ; liste des entreprises de « Ma journée » (`EventParticipationService::learnerView`, T-14).
-- Maquettes : `apprenant-01-ma-journee.png`, `apprenant-02-entreprises.png`.
-
-**Signalé** : les règles RG-ENTR-08, RG-APP-01 et RG-APP-02 (« évolutions V2 du 16/11 ») sont citées par DECISIONS et le BACKLOG, mais **leur texte n'est pas dans le CDC V2 du dépôt**. La règle appliquée est celle écrite dans DECISIONS (16/11) : une entreprise est suggérée à un apprenant si elle participe à l'événement et si ses profils recherchés contiennent **sa filière ou au moins une de ses compétences**.
+- CDC V2 : **ADM-08** (RG-PRG-01 à 03), APP-00 (« Ma journée » : programme de la journée), APP-01, ENT-01, matrice des droits (gérer : administrateur et CME ; consulter : tous, entreprise et apprenant pour leurs événements), modèle `event_program_items` (id, event_id, début, fin, libellé, description).
+- DECISIONS du 23/11 : entreprise et apprenant voient uniquement l'événement courant.
+- Permissions existantes : `program.manage` (administrateur, CME), `program.view` (tous les rôles).
+- Maquette : `admin-02-evenement-programme.png` (bloc « Programme de la journée » : début, fin, libellé, Modifier, Supprimer, « Ajouter un créneau »).
 
 ## Périmètre
 
-- Calcul **côté serveur**, dans la réponse de « Ma journée » : pour chaque entreprise présente, indicateur « suggérée » et **raison** (la filière et / ou les compétences de l'apprenant qui correspondent).
-- Seules les valeurs **actives** comptent (compétences, et filières : décision ci-dessous) ; une entreprise sans profil recherché n'est jamais suggérée.
-- « Ma journée » : entreprises **suggérées en premier**, avec un **badge « Suggérée pour vous » en rouge** et la raison ; puis les autres ; chaque groupe par ordre alphabétique.
-- Jamais montrés à l'apprenant : le reste du profil recherché de l'entreprise, ses contacts, ses recruteurs, ses évaluations.
+- **Gestion** : administrateur dans la page « Événements », CME dans une page « Programme » (événement courant) : ajouter, modifier, supprimer un créneau : heure de début, heure de fin, libellé, description, **salle**, **intervenants** ; ordre par heure de début (pas de chevauchement, donc pas de réordonnancement manuel).
+- **Règles** : RG-PRG-01 (aucun chevauchement, message explicite ; deux créneaux qui se touchent sont permis), RG-PRG-02 (fin après début), RG-PRG-03 (aucun lien avec les passages ni les statistiques).
+- **Consultation** : apprenant (« Ma journée »), entreprise (accueil), Direction (page « Programme », lecture seule), administrateur et CME ; entreprise et apprenant : événement courant seulement.
+- Journal d'audit des ajouts, modifications et suppressions.
 
 ## Hors périmètre
 
-- Page « Entreprises » (recherche, filtres secteur et étage, maquette `apprenant-02`) → **T-40**, qui reprendra le badge.
+- La ligne « Veille de l'événement — Organisation des salles » (logistique interne, sans horaire).
+- La saisie du programme du 28/01/2027 : faite par le responsable technique depuis l'écran (recette).
 
 ## Points tranchés le 01/12
 
-1. Badge dans **« Ma journée »** (la page « Entreprises » le reprendra avec T-40).
-2. **Suggérées en premier**, avec un **badge « Suggérée pour vous » en rouge**.
-3. **Raison affichée** : filière et / ou compétences de l'apprenant qui correspondent.
-4. **Filière désactivée** : ne compte plus pour la suggestion, comme une compétence désactivée (`DECISIONS.md` du 01/12).
+1. Champs : ceux du CDC **plus salle et intervenants** (facultatifs) — `DECISIONS.md` du 01/12.
+2. « Veille de l'événement » : **hors programme**.
+3. Affichage : gestion administrateur / CME ; « Ma journée » (apprenant) ; accueil entreprise ; consultation Direction.
+4. Saisie du programme réel : par le responsable technique, depuis l'écran.
+5. Après la revue du plan : programme **indicatif** ; heures sans date ; ordre par heure de début (modifier les horaires pour réordonner) ; créneaux contigus permis ; archivé en lecture seule ; page « Programme » pour CME et Direction — `DECISIONS.md` du 01/12.
+
+**Remarque** : l'événement courant de la base locale est daté du 25/12/2026, le programme partagé du 28/01/2027 : la date de l'événement relève de l'administration (T-14), pas de T-15.
 
 ## Contrôles locaux (MySQL Docker démarré ; une seule suite backend à la fois)
 

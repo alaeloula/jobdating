@@ -21,7 +21,7 @@ function company(id: number, name: string, extra: Partial<Company> = {}): Compan
 }
 
 function day(companies: Company[]): LearnerDay {
-  return { event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-15', location: 'Campus Fictif', description: null, status: 'a_venir' }, companies }
+  return { event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-15', location: 'Campus Fictif', description: null, status: 'a_venir' }, companies, program: [] }
 }
 
 function json(status: number, body?: unknown): Response {

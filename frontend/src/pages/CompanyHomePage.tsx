@@ -1,9 +1,10 @@
 import { useMe } from '../auth/queries'
 import { formatDate, placementLabel, useMyCompanyEvent } from '../events/api'
+import { ParticipantProgram } from '../events/ProgramPanel'
 
 /**
  * Accueil de l'entreprise (ENT-01, maquette entreprise-ordi-01) : uniquement l'événement COURANT
- * (décisions 10 et 12 du 23/11). Compteurs, passages et programme arrivent avec leurs tâches.
+ * (décisions 10 et 12 du 23/11) et son programme (T-15). Compteurs et passages arrivent avec leurs tâches.
  */
 export default function CompanyHomePage() {
   const { data: me } = useMe()
@@ -14,7 +15,8 @@ export default function CompanyHomePage() {
     <section>
       <h1 className="text-3xl font-bold">Bonjour, {`${me?.first_name ?? ''} ${me?.last_name ?? ''}`.trim()}</h1>
       {event.isPending && <p className="mt-2 text-slate-600">Chargement…</p>}
-      {event.isError && (
+      {/* Erreur complète seulement sans données ; sinon dernières informations signalées (revue du plan T-15, constat 3). */}
+      {event.isError && !event.data && (
         <div className="mt-3">
           <p role="alert" className="text-red-800">
             L’événement n’a pas pu être chargé.
@@ -24,10 +26,23 @@ export default function CompanyHomePage() {
           </button>
         </div>
       )}
+      {event.isError && event.data && (
+        <div role="alert" className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+          <span>Actualisation impossible : vous voyez les dernières informations connues, qui peuvent avoir changé.</span>
+          <button type="button" onClick={() => void event.refetch()} className="cursor-pointer font-semibold underline">
+            Réessayer
+          </button>
+        </div>
+      )}
       {event.data && (
-        <p className="mt-2 text-slate-600">
-          {event.data.name} · {formatDate(event.data.date)} · {event.data.location} · Votre emplacement : {place ?? 'à venir'}
-        </p>
+        <>
+          <p className="mt-2 text-slate-600">
+            {event.data.name} · {formatDate(event.data.date)} · {event.data.location} · Votre emplacement : {place ?? 'à venir'}
+          </p>
+          <div className="mt-4 max-w-3xl">
+            <ParticipantProgram items={event.data.program} />
+          </div>
+        </>
       )}
       {event.isSuccess && event.data === null && (
         <p className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">

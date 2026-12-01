@@ -7,6 +7,7 @@ use App\Models\Company;
 use App\Models\Learner;
 use App\Models\User;
 use App\Services\Events\EventParticipationService;
+use App\Services\Events\ProgramService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -16,7 +17,10 @@ use Illuminate\Http\Request;
  */
 class MyEventController extends Controller
 {
-    public function __construct(private readonly EventParticipationService $participation) {}
+    public function __construct(
+        private readonly EventParticipationService $participation,
+        private readonly ProgramService $program,
+    ) {}
 
     public function company(Request $request): JsonResponse
     {
@@ -24,7 +28,14 @@ class MyEventController extends Controller
         abort_unless($user->currentRole() === Role::Entreprise, 403);
         $company = Company::query()->where('user_id', $user->getKey())->firstOrFail();
 
-        return response()->json(['data' => $this->participation->companyView($company)]);
+        $view = $this->participation->companyView($company);
+        // Programme (T-15) ajouté ICI, après la vérification de participation au courant : `companyView`
+        // est aussi le contexte de la fiche de connexion, son contrat reste inchangé.
+        if ($view !== null) {
+            $view['program'] = $this->program->forEvent($view['id']);
+        }
+
+        return response()->json(['data' => $view]);
     }
 
     public function learner(Request $request): JsonResponse
@@ -33,7 +44,13 @@ class MyEventController extends Controller
         abort_unless($user->currentRole() === Role::Apprenant, 403);
         $learner = Learner::query()->where('user_id', $user->getKey())->first();
 
-        return response()->json(['data' => $learner === null ? null : $this->participation->learnerView($learner)]);
+        $view = $learner === null ? null : $this->participation->learnerView($learner);
+        // Programme (T-15) : seulement après la vérification d'inscription au courant.
+        if ($view !== null) {
+            $view['program'] = $this->program->forEvent((int) $view['event']['id']);
+        }
+
+        return response()->json(['data' => $view]);
     }
 
     private function actor(Request $request): User

@@ -49,6 +49,8 @@ function navItems(user: CurrentUser): NavItem[] {
 
   const items: NavItem[] = [{ to: user.home, label: 'Tableau de bord', end: true }]
   if (can(EVENTS_MANAGE)) items.push({ to: '/evenements', label: 'Événement et programme' })
+  // Selon le RÔLE, pas `program.view` (que les cinq rôles ont) : revue du plan T-15, constat 1.
+  if (user.role === 'cme' || user.role === 'direction') items.push({ to: '/programme', label: 'Programme de la journée' })
   if (COMPANIES_PERMISSIONS.some(can)) items.push({ to: '/entreprises', label: 'Entreprises participantes' })
   if (can(LOCATIONS_MANAGE)) items.push({ to: '/emplacements', label: 'Emplacements des entreprises' })
   if (can(LEARNERS_VIEW)) items.push({ to: '/apprenants', label: 'Apprenants', end: true })

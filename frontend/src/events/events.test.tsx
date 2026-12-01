@@ -116,6 +116,27 @@ describe('Événement et programme', () => {
     expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/events')).toHaveLength(2)
   })
 
+  it('coordonnées ni affichées ni envoyées : les valeurs existantes ne sont pas effacées (DECISIONS du 01/12)', async () => {
+    const calls = mockApi(ADMIN, (call) => {
+      if (call.method === 'GET' && call.url === '/api/v1/events') return json(200, { data: [event(1, { latitude: '33.5731000', longitude: '-7.5898000' })] })
+      if (call.url === '/api/v1/events/1/program') return json(200, { data: { event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-15', location: 'Campus Fictif', status: 'a_venir', is_current: false, archived: false }, items: [] } })
+      if (call.method === 'PATCH' && call.url === '/api/v1/events/1') return json(200, { data: event(1, { location: 'Autre lieu' }) })
+      return undefined
+    })
+    renderAt('/evenements')
+
+    fireEvent.change(await screen.findByLabelText('Lieu'), { target: { value: 'Autre lieu' } })
+    expect(screen.queryByLabelText(/Latitude/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Longitude/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true))
+    const body = calls.find((c) => c.method === 'PATCH')?.body as Record<string, unknown>
+    expect(body.location).toBe('Autre lieu')
+    expect(body).not.toHaveProperty('latitude')
+    expect(body).not.toHaveProperty('longitude')
+  })
+
   it('désignation : rapport affiché, double clic envoyé une seule fois', async () => {
     let list = [event(1)]
     let finish: (response: Response) => void = () => undefined
@@ -403,7 +424,7 @@ describe('Participants', () => {
   it('entreprise : événement courant et emplacement, sans sélecteur', async () => {
     mockApi(COMPANY, (call) =>
       call.url === '/api/v1/me/company-event'
-        ? json(200, { data: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-15', location: 'Campus Fictif', floor: '1', table_label: 'B12' } })
+        ? json(200, { data: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-15', location: 'Campus Fictif', floor: '1', table_label: 'B12', program: [] } })
         : undefined,
     )
     renderAt('/entreprise')
@@ -425,6 +446,7 @@ describe('Participants', () => {
             data: {
               event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-15', location: 'Campus Fictif', description: null, status: 'en_cours' },
               companies: [{ id: 1, name: 'Alpha', sector: 'Banque', floor: '1', table_label: 'B12' }],
+              program: [],
             },
           })
         : undefined,
