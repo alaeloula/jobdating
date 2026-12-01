@@ -48,11 +48,13 @@ export interface CvLink {
   version: string
 }
 
-/** `me` : le CV de l'apprenant connecté ; sinon l'identifiant d'un apprenant. */
-export type CvOwner = number | 'me'
+/** `me` : le CV de l'apprenant connecté ; `event:<id>` : un inscrit vu par l'entreprise (T-24) ; sinon l'identifiant d'un apprenant. */
+export type CvOwner = number | 'me' | `event:${number}`
 
 export async function requestCvLink(owner: CvOwner): Promise<CvLink> {
-  return apiRequest<CvLink>(owner === 'me' ? '/me/cv/link' : `/learners/${owner}/cv/link`, { method: 'POST' })
+  const path =
+    owner === 'me' ? '/me/cv/link' : typeof owner === 'string' ? `/me/event-learners/${owner.slice('event:'.length)}/cv/link` : `/learners/${owner}/cv/link`
+  return apiRequest<CvLink>(path, { method: 'POST' })
 }
 
 export type CvFailure = 'expired' | 'denied' | 'outdated' | 'unavailable' | 'no_cv'

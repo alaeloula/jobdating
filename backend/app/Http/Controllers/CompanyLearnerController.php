@@ -3,8 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\CompanyLearnerResource;
+use App\Http\Resources\CompanyLearnerSheetResource;
+use App\Models\Learner;
 use App\Models\User;
 use App\Services\Companies\CompanyLearnerDirectory;
+use App\Services\Companies\CompanyLearnerScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -15,7 +18,26 @@ use Illuminate\Validation\Rule;
  */
 class CompanyLearnerController extends Controller
 {
-    public function __construct(private readonly CompanyLearnerDirectory $directory) {}
+    public function __construct(private readonly CompanyLearnerDirectory $directory, private readonly CompanyLearnerScope $scope) {}
+
+    /**
+     * Fiche d'un apprenant (ENT-03, plan T-24 v1.1). Inexistant ou hors périmètre : MÊME 404 générique
+     * (décision 5) ; compte sans fiche entreprise : 403 (comme la liste).
+     */
+    public function show(Request $request, int $id): JsonResponse
+    {
+        /** @var User $viewer */
+        $viewer = $request->user();
+        abort_if($this->scope->company($viewer) === null, 403);
+
+        $learner = Learner::query()->with([
+            'user', 'campus', 'promotion', 'schoolClass.filiere', 'cv',
+            'competences' => fn ($q) => $q->where('competences.active', true),
+        ])->find($id);
+        abort_if($learner === null || ! $this->scope->includes($viewer, $learner), 404);
+
+        return response()->json(['data' => (new CompanyLearnerSheetResource($learner))->resolve($request)]);
+    }
 
     public function index(Request $request): JsonResponse
     {

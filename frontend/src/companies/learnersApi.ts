@@ -83,3 +83,21 @@ const AVATAR_COLORS = ['bg-indigo-700', 'bg-teal-700', 'bg-purple-700', 'bg-ambe
 export function avatarColor(id: number): string {
   return AVATAR_COLORS[id % AVATAR_COLORS.length]
 }
+
+// ---- Fiche d'un apprenant (T-24, ENT-03) ----
+
+/** Fiche vue par l'entreprise : champs de la liste (sans `has_cv`), compétences actives, état du CV. */
+export interface EventLearnerSheet extends Omit<EventLearner, 'has_cv'> {
+  competences: { id: number; label: string }[]
+  cv: { version: string; added_at: string; source: 'televerse' | 'plateforme_cme' } | null
+}
+
+export const eventLearnerKey = (id: number) => ['event-learner', id] as const
+
+export function useEventLearner(id: number) {
+  return useQuery({
+    queryKey: eventLearnerKey(id),
+    queryFn: async () => (await apiRequest<{ data: EventLearnerSheet }>(`/me/event-learners/${id}`)).data,
+    retry: false,
+  })
+}

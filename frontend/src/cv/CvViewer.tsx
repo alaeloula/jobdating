@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask, TextLayer } from 'pdfjs-dist'
 import { CvFetchError, loadCvBytes, loadPdfjs, reloadPage, type CvFailure, type CvOwner } from './pdf'
 
@@ -185,12 +186,13 @@ export default function CvViewer({ owner, version, fileName, title, onOutdated }
     others.forEach((el) => {
       el.inert = true
     })
-    const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreen(false)
-    }
+    // Couche modale (T-24) : au-dessus d'une éventuelle fenêtre de fiche, seule à traiter Échap.
+    const layer = pushLayer('cv-plein-ecran')
+    const escape = onLayerEscape(layer, () => setFullscreen(false))
     window.document.addEventListener('keydown', escape)
     return () => {
       window.document.removeEventListener('keydown', escape)
+      removeLayer(layer)
       others.forEach((el) => {
         el.inert = false
       })
@@ -298,9 +300,15 @@ export default function CvViewer({ owner, version, fileName, title, onOutdated }
         </p>
       )}
       {status.kind === 'loading' && (
-        <p role="status" className="text-sm text-slate-600">
-          Chargement du CV…
-        </p>
+        // Bloc à la taille de l'aperçu (T-24, retour des tests fonctionnels) : plus clair qu'une ligne de texte.
+        <div role="status" className="flex min-h-72 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center">
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-9 w-9 text-indigo-600 motion-safe:animate-spin">
+            <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="3" className="opacity-20" />
+            <path d="M21 12a9 9 0 0 0-9-9" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+          </svg>
+          <p className="font-semibold text-slate-800">Chargement du CV…</p>
+          <p className="text-sm text-slate-500">Préparation de l’aperçu sécurisé, quelques secondes.</p>
+        </div>
       )}
       {status.kind === 'error' && (
         <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">

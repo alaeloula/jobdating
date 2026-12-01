@@ -85,7 +85,8 @@ describe('Apprenants (espace entreprise)', () => {
     renderPage()
 
     expect(await screen.findByText('2 apprenants inscrits correspondent')).toBeInTheDocument()
-    expect(screen.getByText('JobDating Fictif 1 · 15/12/2026 · Étage 1, table B12')).toBeInTheDocument()
+    expect(screen.getByText('JobDating Fictif 1 · 15/12/2026')).toBeInTheDocument()
+    expect(screen.getByText('Étage 1, table B12')).toBeInTheDocument()
     const cards = screen.getByRole('list', { name: 'Apprenants inscrits' })
     const table = screen.getByRole('table', { name: 'Apprenants inscrits' })
     for (const view of [cards, table]) {
@@ -95,9 +96,9 @@ describe('Apprenants (espace entreprise)', () => {
       expect(within(view).getAllByText('PN')).toHaveLength(2)
     }
     expect(screen.queryByText(/ZZ987654|0611223344/)).not.toBeInTheDocument()
-    // Rien de cliquable avant la fiche (T-24).
-    expect(within(table).queryByRole('link')).not.toBeInTheDocument()
-    expect(within(table).queryByRole('button')).not.toBeInTheDocument()
+    // Chaque ligne ouvre la fiche (T-24) : un bouton par apprenant dans chaque présentation.
+    expect(within(cards).getByRole('button', { name: 'Voir la fiche de Prénom1 Nom1' })).toBeInTheDocument()
+    expect(within(table).getByRole('button', { name: 'Voir la fiche de Prénom1 Nom1' })).toBeInTheDocument()
   })
 
   it('recherche lancée une seule fois après la pause de frappe', async () => {

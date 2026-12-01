@@ -2,15 +2,14 @@
 
 namespace App\Services\Companies;
 
-use App\Models\Company;
 use App\Models\Learner;
 use App\Models\User;
-use App\Services\Events\EventParticipationService;
 use App\Services\Learners\LearnerFilters;
 use Illuminate\Pagination\LengthAwarePaginator;
 
 /**
- * Apprenants visibles par l'entreprise connectée (ENT-02, plan T-23 v1.1, § 2.2).
+ * Apprenants visibles par l'entreprise connectée (ENT-02, plan T-23 v1.1, § 2.2), selon le périmètre
+ * commun `CompanyLearnerScope` (T-24).
  *
  * Tout est déduit du compte : son entreprise, l'événement COURANT (décision du 23/11) et sa
  * participation. Aucun identifiant reçu n'élargit le périmètre. Liste ouverte avant, pendant et
@@ -20,7 +19,7 @@ final class CompanyLearnerDirectory
 {
     public const PER_PAGE = 50;
 
-    public function __construct(private readonly EventParticipationService $participation) {}
+    public function __construct(private readonly CompanyLearnerScope $scope) {}
 
     /**
      * @param  array{search?: string, cv?: string, campus_id?: int, promotion_id?: int, class_id?: int, filiere_id?: int}  $filters  paramètres VALIDÉS seulement
@@ -28,9 +27,9 @@ final class CompanyLearnerDirectory
      */
     public function list(User $viewer, array $filters, int $page): array
     {
-        $company = Company::query()->where('user_id', $viewer->getKey())->first();
+        $company = $this->scope->company($viewer);
         abort_if($company === null, 403);
-        $context = $this->participation->companyView($company);
+        $context = $this->scope->context($company);
         if ($context === null) {
             return ['state' => 'not_participating'];
         }
