@@ -11,8 +11,10 @@ use App\Models\EventLearner;
 use App\Models\Learner;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Learners\CompanySuggestions;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -31,6 +33,7 @@ class EventParticipationService
     public function __construct(
         private readonly EventUsage $usage,
         private readonly AuditLogger $audit,
+        private readonly CompanySuggestions $suggestions,
     ) {}
 
     // ------------------------------------------------------------------ Inscription automatique
@@ -305,18 +308,29 @@ class EventParticipationService
             return null;
         }
 
-        $companies = EventCompany::query()
+        $rows = EventCompany::query()
             ->with('company.sector')
             ->where('event_id', $event->id)
             ->whereHas('company.user', fn ($u) => $u->whereNull('deactivated_at')->whereNull('deleted_at'))
-            ->get()
-            ->sortBy(fn (EventCompany $row) => mb_strtolower($row->company->name))
+            ->get();
+        // Suggestions (T-45) calculées sur la seule liste déjà autorisée ; intersection uniquement.
+        $suggestions = $this->suggestions->for($learner, $rows->map(fn (EventCompany $row) => (int) $row->company_id)->values()->all());
+
+        $companies = $rows
+            // Suggérées d'abord, puis nom sans accents ni majuscules, puis identifiant (ordre stable).
+            ->sortBy([
+                fn (EventCompany $a, EventCompany $b) => isset($suggestions[$b->company_id]) <=> isset($suggestions[$a->company_id]),
+                fn (EventCompany $a, EventCompany $b) => strcmp(self::sortKey($a->company->name), self::sortKey($b->company->name)),
+                fn (EventCompany $a, EventCompany $b) => $a->company->id <=> $b->company->id,
+            ])
             ->map(fn (EventCompany $row) => [
                 'id' => $row->company->id,
                 'name' => $row->company->name,
                 'sector' => $row->company->sector?->label,
                 'floor' => $row->floor,
                 'table_label' => $row->table_label,
+                'suggested' => isset($suggestions[$row->company_id]),
+                'reasons' => $suggestions[$row->company_id] ?? ['filiere' => null, 'competences' => []],
             ])->values()->all();
 
         return [
@@ -333,6 +347,12 @@ class EventParticipationService
     }
 
     // ------------------------------------------------------------------ Outils
+
+    /** Clé de tri d'un nom : sans accents ni majuscules (T-45, revue du plan, constat 1). */
+    private static function sortKey(string $name): string
+    {
+        return mb_strtolower(Str::ascii($name));
+    }
 
     /**
      * @return array{id: int, name: string, date: string, location: string, floor: string|null, table_label: string|null}

@@ -70,7 +70,16 @@ export type ParticipantFilter = '' | 'sans_emplacement' | 'non_imprimee'
 
 export interface LearnerDay {
   event: { id: number; name: string; date: string; location: string; description: string | null; status: EventStatus }
-  companies: { id: number; name: string; sector: string | null; floor: string | null; table_label: string | null }[]
+  /** Suggérées d'abord (T-45) ; `reasons` : seulement ce qui correspond entre l'apprenant et l'entreprise. */
+  companies: {
+    id: number
+    name: string
+    sector: string | null
+    floor: string | null
+    table_label: string | null
+    suggested: boolean
+    reasons: { filiere: string | null; competences: string[] }
+  }[]
 }
 
 const eventsKey = ['events'] as const

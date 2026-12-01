@@ -763,6 +763,8 @@ class EventTest extends TestCase
         $this->assertSame('JobDating 2026/2027', $response->json('data.event.name'));
         $this->assertSame([[
             'id' => $visible->id, 'name' => 'Visible', 'sector' => 'Banque', 'floor' => '1', 'table_label' => 'B12',
+            // T-45 : sans profil recherché, jamais suggérée ; raisons vides mais typées.
+            'suggested' => false, 'reasons' => ['filiere' => null, 'competences' => []],
         ]], $response->json('data.companies'));
         $raw = (string) $response->getContent();
         foreach (['Sentinelle', 'sentinelle', 'entreprise-', 'username', 'cnie', 'ZZ0'] as $forbidden) {

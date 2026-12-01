@@ -1,40 +1,35 @@
-# Tâche courante – T-24 (JD-26) : fiche apprenant côté entreprise
+# Tâche courante – T-45 (JD-45) : suggestions d'entreprises aux apprenants (« Suggérée pour vous »)
 
-Branche : `feature/T-24-fiche-apprenant-entreprise` (base `develop`, `0f0295c`).
+Branche : `feature/T-45-suggestions-entreprises` (base `develop`, `d2ac441`).
 
-Pas de `US-XXX.md` pour cette tâche : ce fichier sert de référence (processus du 14/11).
+Pas de `US-XXX.md` pour cette tâche : ce fichier et le ticket Jira JD-45 servent de référence (processus du 14/11).
 
 ## Références
 
-- CDC V2 : **ENT-03** (RG-CV-01 à 04, exceptions « CV non disponible » et « fichier momentanément inaccessible → Réessayer », téléchargement journalisé), RG-ENT-01, PC-15, CV-03.
-- DECISIONS : 23/11 (événement courant seulement), 30/11 (liste ouverte après le jour J), 16/11 (compétences des apprenants).
-- T-21 : lien temporaire signé lié au compte et à la version, `CvAccess` (règle unique à l'émission et au service), journal d'audit `cv.viewed` / `cv.downloaded`, visionneuse pdf.js (`CvViewer`).
-- T-23 : liste « Apprenants » (`/me/event-learners`), périmètre de l'entreprise.
-- Maquettes : `entreprise-03-fiche-apprenant.png` (mobile), `entreprise-ordi-02-apprenants-fiche.png` (ordinateur).
+- `docs/DECISIONS.md` : 16/11 (« Profils recherchés d'une entreprise », « Compétences », « Référentiels, précisions après la revue du plan T-02 ») et 19/11 (« Profils recherchés des entreprises » : RG-ENTR-08 remplace PC-14).
+- CDC V2 : APP-00 (« Ma journée »), APP-01.
+- Données déjà en place : profils recherchés des entreprises (`company_filiere`, `company_competence`, T-11) ; compétences des apprenants (`learner_competence`, T-12) ; liste des entreprises de « Ma journée » (`EventParticipationService::learnerView`, T-14).
+- Maquettes : `apprenant-01-ma-journee.png`, `apprenant-02-entreprises.png`.
 
-## Périmètre proposé
+**Signalé** : les règles RG-ENTR-08, RG-APP-01 et RG-APP-02 (« évolutions V2 du 16/11 ») sont citées par DECISIONS et le BACKLOG, mais **leur texte n'est pas dans le CDC V2 du dépôt**. La règle appliquée est celle écrite dans DECISIONS (16/11) : une entreprise est suggérée à un apprenant si elle participe à l'événement et si ses profils recherchés contiennent **sa filière ou au moins une de ses compétences**.
 
-- **Fiche** d'un apprenant ouverte depuis la liste « Apprenants » : initiales, prénom et nom, filière, campus, classe, promotion, e-mail ; **compétences actives** (décision ci-dessous).
-- **CV** : aperçu dans le site (visionneuse pdf.js de T-21), plein écran, téléchargement, date d'ajout ; « CV non disponible » s'il n'y en a pas ; fichier inaccessible → message et « Réessayer ».
-- **Droits côté serveur** : `CvAccess` étendu à l'entreprise ; même périmètre que la liste T-23 (entreprise participante à l'événement courant, apprenant inscrit, actif, non retiré). Chaque consultation et téléchargement journalisé (RG-CV-02).
-- Bouton **« Démarrer l'entretien »** visible mais **désactivé**, avec une mention (fonction livrée par T-30).
-- Jamais : téléphone, CNIE (PC-15), évaluations des autres entreprises (RG-CV-04).
+## Périmètre
+
+- Calcul **côté serveur**, dans la réponse de « Ma journée » : pour chaque entreprise présente, indicateur « suggérée » et **raison** (la filière et / ou les compétences de l'apprenant qui correspondent).
+- Seules les valeurs **actives** comptent (compétences, et filières : décision ci-dessous) ; une entreprise sans profil recherché n'est jamais suggérée.
+- « Ma journée » : entreprises **suggérées en premier**, avec un **badge « Suggérée pour vous » en rouge** et la raison ; puis les autres ; chaque groupe par ordre alphabétique.
+- Jamais montrés à l'apprenant : le reste du profil recherché de l'entreprise, ses contacts, ses recruteurs, ses évaluations.
 
 ## Hors périmètre
 
-- Passages, « Pas encore rencontré », « Déjà évalué », « Modifier l'évaluation », « Nouvel entretien » → **T-30 à T-32** (maquette `entreprise-04`).
+- Page « Entreprises » (recherche, filtres secteur et étage, maquette `apprenant-02`) → **T-40**, qui reprendra le badge.
 
-## Points tranchés le 30/11
+## Points tranchés le 01/12
 
-1. **Après le jour J** : fiche et CV ouverts **comme la liste**, tant que l'événement reste courant (écart avec RG-ENT-01, `DECISIONS.md` du 30/11).
-2. **Ordinateur** : la fiche s'ouvre dans une **fenêtre (popup)** par-dessus la liste — à la place du panneau à droite de la maquette `entreprise-ordi-02` (écart de maquette). **Mobile** : page séparée avec retour (maquette `entreprise-03`).
-3. **« Démarrer l'entretien »** : visible mais désactivé jusqu'à T-30.
-4. **Compétences** de l'apprenant **affichées** à l'entreprise (écart avec PC-15 et ENT-03, `DECISIONS.md` du 30/11).
-
-5. Apprenant inexistant ou hors périmètre : **même 404** (revue Codex, confirmé).
-6. Journal des consultations : **entreprise** (identifiant et nom) dans la même ligne (RG-CV-02, confirmé).
-
-Plan : `docs/tasks/PLAN-T-24.md` **v1.1** (revue Codex « Plan à revoir » traitée ; contre-revue demandée).
+1. Badge dans **« Ma journée »** (la page « Entreprises » le reprendra avec T-40).
+2. **Suggérées en premier**, avec un **badge « Suggérée pour vous » en rouge**.
+3. **Raison affichée** : filière et / ou compétences de l'apprenant qui correspondent.
+4. **Filière désactivée** : ne compte plus pour la suggestion, comme une compétence désactivée (`DECISIONS.md` du 01/12).
 
 ## Contrôles locaux (MySQL Docker démarré ; une seule suite backend à la fois)
 
