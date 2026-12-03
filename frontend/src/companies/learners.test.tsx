@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
 import type { CurrentUser } from '../auth/types'
 import type { EventLearner, EventLearnersResponse } from './learnersApi'
@@ -73,9 +73,15 @@ function renderPage() {
 
 const searchBox = () => screen.findByLabelText('Nom, prénom ou e-mail du badge')
 
+// Ces tests vérifient aussi le tableau : il est choisi d'avance (cartes par défaut depuis T-48).
+beforeEach(() => {
+  localStorage.setItem('jobdating.apprenants.vue', 'table')
+})
+
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  localStorage.removeItem('jobdating.apprenants.vue')
 })
 
 describe('Apprenants (espace entreprise)', () => {
