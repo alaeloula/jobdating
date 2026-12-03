@@ -457,7 +457,10 @@ describe('Participants', () => {
 
     expect(await screen.findByText('JobDating 2026/2027')).toBeInTheDocument()
     expect(screen.getByText('Aujourd’hui')).toBeInTheDocument()
-    expect(screen.getByText('Étage 1 · B12')).toBeInTheDocument()
+    // Carte T-47 : emplacement en grand, étage et table séparés.
+    const card = within(screen.getByRole('list', { name: 'Entreprises présentes' })).getByRole('listitem')
+    expect(within(card).getByText('Étage').nextElementSibling).toHaveTextContent('1')
+    expect(within(card).getByText('Table').nextElementSibling).toHaveTextContent('B12')
   })
 
   it('apprenant : erreur puis « Réessayer », puis état vide', async () => {

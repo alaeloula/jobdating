@@ -115,7 +115,7 @@ export default function LearnerDayPage() {
           </div>
           {companies.length === 0 && <p className="text-slate-600">Les entreprises seront bientôt annoncées.</p>}
           {companies.length > 0 && (
-            <ul className="space-y-3" aria-label="Entreprises présentes">
+            <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Entreprises présentes">
               {companies.slice(0, SUMMARY).map((c) => (
                 <LearnerCompanyCard key={c.id} company={c} />
               ))}
