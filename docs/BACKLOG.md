@@ -68,7 +68,7 @@ Ordre de réalisation revu le 12/11/2026 : les rôles, la connexion et l'audit p
 
 | # | Tâche | Références | Prio |
 |---|---|---|---|
-| T-49 (Jira à créer) | Corriger les erreurs connues de `docs/ERREURS_A_CORRIGER.md` (cas rares reportés, sans impact sur les développements suivants), **avant la recette** | `ERREURS_A_CORRIGER.md` | J |
+| T-49 (JD-51) | Corriger les erreurs connues de `docs/ERREURS_A_CORRIGER.md` (cas rares reportés, sans impact sur les développements suivants), **avant la recette** | `ERREURS_A_CORRIGER.md` | J |
 | T-50 (JD-36) | Recette par l'équipe CME en préproduction | CDC 11.8, EXI-ERG-02 | J |
 | T-51 (JD-37) | Test de charge (224 apprenants, 7 CME, entreprises) | EXI-PERF-05 | J |
 | T-52 (JD-38) | Sauvegarde et restauration testées | EXI-FIA-02 | J |
@@ -82,4 +82,4 @@ Ordre de réalisation revu le 12/11/2026 : les rôles, la connexion et l'audit p
 | T-61 (JD-41) | Exports CSV et Excel en flux (modèle PC-43) + journal des exports | STAT-05, ENT-09, TRA-02 | A |
 | T-62 (JD-42) | Espace Direction en lecture seule | CDC 3.1 | A |
 | T-63 (JD-43) | Reprise des **passages historiques** (non tranchée : sans T-16, elle devra reprendre elle-même les entreprises, DECISIONS 25/11) | CDC 8.8, REP-01 à 03 | A |
-| T-44 (Jira à créer) | Suivi des passages (CME) : liste de tous les passages, statut de suivi, détail, historique, **commentaires de l'équipe CME** (DECISIONS 20/11), rappels J+7, J+30, J+90, export. Remplace l'écran « Passages des entreprises » | DECISIONS 16/11 (V2), 20/11 | A |
+| T-44 (JD-50) | Suivi des passages (CME) : liste de tous les passages, statut de suivi, détail, historique, **commentaires de l'équipe CME** (DECISIONS 20/11), rappels J+7, J+30, J+90, export. Remplace l'écran « Passages des entreprises » | DECISIONS 16/11 (V2), 20/11 | A |

@@ -17,12 +17,15 @@ const NO_RESULT = 'Aucun résultat ? L’apprenant n’est peut-être pas inscri
 type View = 'table' | 'cards'
 const VIEW_KEY = 'jobdating.apprenants.vue'
 
-/** Présentation choisie sur ordinateur (tableau ou cartes), mémorisée dans ce navigateur seulement. */
+/**
+ * Présentation choisie sur ordinateur (tableau ou cartes), mémorisée dans ce navigateur seulement.
+ * Cartes par défaut (T-48, demande du 01/12) ; un « Tableau » déjà choisi sur l'appareil est respecté.
+ */
 function readView(): View {
   try {
-    return localStorage.getItem(VIEW_KEY) === 'cards' ? 'cards' : 'table'
+    return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'cards'
   } catch {
-    return 'table'
+    return 'cards'
   }
 }
 

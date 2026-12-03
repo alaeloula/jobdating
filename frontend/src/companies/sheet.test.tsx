@@ -118,10 +118,13 @@ const escape = () => fireEvent.keyDown(document, { key: 'Escape' })
 const inertChildren = () => [...document.body.children].filter((el) => (el as HTMLElement).inert).length
 
 beforeEach(() => {
+  // Tableau choisi d'avance pour ces parcours (cartes par défaut depuis T-48, testé à part).
+  localStorage.setItem('jobdating.apprenants.vue', 'table')
   fakePdfjs()
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:fictif'), revokeObjectURL: vi.fn() }))
 })
 afterEach(() => {
+  localStorage.removeItem('jobdating.apprenants.vue')
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.mocked(loadPdfjs).mockReset()
@@ -177,15 +180,12 @@ describe('Fiche apprenant (entreprise)', () => {
     expect(button).toHaveFocus()
   })
 
-  it('bascule Tableau / Cartes : carte cliquable, choix gardé au rechargement', async () => {
+  it('T-48 : cartes par défaut sans choix mémorisé ; carte cliquable ; « Tableau » gardé au rechargement', async () => {
     setDesktop(true)
     localStorage.removeItem('jobdating.apprenants.vue')
     mockApi()
     const first = renderAt('/entreprise/apprenants')
 
-    await screen.findByRole('table', { name: 'Apprenants inscrits' })
-    expect(screen.getByRole('button', { name: 'Tableau' })).toHaveAttribute('aria-pressed', 'true')
-    fireEvent.click(screen.getByRole('button', { name: 'Cartes' }))
     const cards = await screen.findByRole('list', { name: 'Apprenants inscrits, vue en cartes' })
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cartes' })).toHaveAttribute('aria-pressed', 'true')
@@ -197,10 +197,55 @@ describe('Fiche apprenant (entreprise)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(button).toHaveFocus()
 
+    // Choix « Tableau » : gardé à la visite suivante.
+    fireEvent.click(screen.getByRole('button', { name: 'Tableau' }))
+    expect(await screen.findByRole('table', { name: 'Apprenants inscrits' })).toBeInTheDocument()
+    expect(localStorage.getItem('jobdating.apprenants.vue')).toBe('table')
     first.unmount()
     renderAt('/entreprise/apprenants')
+    expect(await screen.findByRole('table', { name: 'Apprenants inscrits' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tableau' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it.each([
+    ['« Cartes » mémorisé', 'cards'],
+    ['valeur inconnue', 'grille'],
+  ])('T-48 (revue) : %s → cartes', async (_label, stored) => {
+    setDesktop(true)
+    localStorage.setItem('jobdating.apprenants.vue', stored)
+    mockApi()
+    renderAt('/entreprise/apprenants')
+
     expect(await screen.findByRole('list', { name: 'Apprenants inscrits, vue en cartes' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cartes' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('T-48 (revue) : écriture du stockage en échec → la bascule fonctionne quand même', async () => {
+    setDesktop(true)
     localStorage.removeItem('jobdating.apprenants.vue')
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('Stockage plein')
+    })
+    mockApi()
+    renderAt('/entreprise/apprenants')
+
+    await screen.findByRole('list', { name: 'Apprenants inscrits, vue en cartes' })
+    fireEvent.click(screen.getByRole('button', { name: 'Tableau' }))
+    expect(await screen.findByRole('table', { name: 'Apprenants inscrits' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tableau' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('T-48 : stockage indisponible → cartes par défaut', async () => {
+    setDesktop(true)
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('Stockage bloqué')
+    })
+    mockApi()
+    renderAt('/entreprise/apprenants')
+
+    expect(await screen.findByRole('list', { name: 'Apprenants inscrits, vue en cartes' })).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
   })
 
   it('plein écran du CV depuis la fenêtre : 1er Échap ferme le plein écran, 2e la fenêtre ; Tab reste dans la couche du dessus', async () => {
