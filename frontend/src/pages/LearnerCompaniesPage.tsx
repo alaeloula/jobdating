@@ -1,11 +1,24 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useMyLearnerEvent } from '../events/api'
-import { LearnerCompanyCard, SuggestedCount } from '../learner/LearnerCompanyCard'
+import { GridGlyph, ListGlyph } from '../companies/ui'
+import { LearnerCompanyCard, LearnerCompanyRow, SuggestedCount } from '../learner/LearnerCompanyCard'
 import { MISSING, applyFilters, floorOptions, normalize, sectorOptions, type FilterOption } from '../learner/companyFilters'
 
 const select = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2'
 const button = 'min-h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50'
+
+type View = 'cards' | 'list'
+const VIEW_KEY = 'jobdating.entreprises.vue'
+
+/** Présentation choisie sur ordinateur (T-47) : cartes par défaut, mémorisée dans ce navigateur seulement. */
+function readView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
 
 /** Valeur de filtre lue dans l'adresse, normalisée comme les options (plan v1.1, § 3.2 bis). */
 function readFilter(raw: string | null, prefix: 's:' | 'f:'): string {
@@ -22,6 +35,15 @@ function readFilter(raw: string | null, prefix: 's:' | 'f:'): string {
 export default function LearnerCompaniesPage() {
   const day = useMyLearnerEvent()
   const [params, setParams] = useSearchParams()
+  const [view, setViewState] = useState<View>(readView)
+  const setView = (next: View) => {
+    setViewState(next)
+    try {
+      localStorage.setItem(VIEW_KEY, next)
+    } catch {
+      // Stockage indisponible (navigation privée) : le choix vaut pour cette page seulement.
+    }
+  }
   const q = params.get('q') ?? ''
   const sector = readFilter(params.get('secteur'), 's:')
   const floor = readFilter(params.get('etage'), 'f:')
@@ -153,16 +175,48 @@ export default function LearnerCompaniesPage() {
               {filtered ? `${shown.length} résultat${shown.length > 1 ? 's' : ''} sur ${companies.length}` : `${companies.length} entreprise${companies.length > 1 ? 's' : ''}`}
             </h2>
             {!filtered && <SuggestedCount count={suggestedCount} />}
+            {/* Bascule sur ordinateur seulement (choix du 02/12) : sur mobile, toujours les cartes. */}
+            {shown.length > 0 && (
+              <div role="group" aria-label="Affichage" className="ml-auto hidden items-center gap-1 rounded-full bg-slate-100 p-1 lg:inline-flex">
+                {(
+                  [
+                    ['cards', 'Cartes', <GridGlyph key="c" />],
+                    ['list', 'Liste', <ListGlyph key="l" />],
+                  ] as const
+                ).map(([value, label, icon]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={view === value}
+                    onClick={() => setView(value)}
+                    className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition ${view === value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                  >
+                    {icon}
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {companies.length === 0 && <p className="text-slate-600">Les entreprises seront bientôt annoncées.</p>}
           {companies.length > 0 && shown.length === 0 && <p className="text-slate-600">Aucune entreprise ne correspond à votre recherche.</p>}
           {shown.length > 0 && (
-            <ul className="space-y-3" aria-label="Entreprises présentes">
-              {shown.map((c) => (
-                <LearnerCompanyCard key={c.id} company={c} />
-              ))}
-            </ul>
+            <>
+              {/* Cartes : toujours sur mobile ; sur ordinateur, si la vue Cartes est choisie (par défaut). */}
+              <ul className={`grid gap-4 sm:grid-cols-2 xl:grid-cols-3 ${view === 'list' ? 'lg:hidden' : ''}`} aria-label="Entreprises présentes">
+                {shown.map((c) => (
+                  <LearnerCompanyCard key={c.id} company={c} />
+                ))}
+              </ul>
+              {view === 'list' && (
+                <ul className="hidden divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white lg:block" aria-label="Entreprises présentes, vue en liste">
+                  {shown.map((c) => (
+                    <LearnerCompanyRow key={c.id} company={c} />
+                  ))}
+                </ul>
+              )}
+            </>
           )}
           <p>
             <Link to="/ma-journee" className="text-sm font-semibold text-indigo-700 underline">
