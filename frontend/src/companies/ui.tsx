@@ -119,6 +119,30 @@ export const AlertGlyph = (p: IconProps) => (
   </Svg>
 )
 
+export const PlusGlyph = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </Svg>
+)
+export const HistoryGlyph = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <path d="M3 3v5h5M12 7v5l3 2" />
+  </Svg>
+)
+export const ClockGlyph = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </Svg>
+)
+export const ClipboardGlyph = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="5" y="4" width="14" height="17" rx="2" />
+    <path d="M9 4h6v3H9zM9 12h6M9 16h4" />
+  </Svg>
+)
+
 const SIZES = { sm: 'h-10 w-10 text-sm', md: 'h-12 w-12 text-base', lg: 'h-20 w-20 text-2xl' }
 
 export function Avatar({ id, first, last, size = 'sm', square = false }: { id: number; first: string; last: string; size?: keyof typeof SIZES; square?: boolean }) {
@@ -134,6 +158,17 @@ export function CvBadge() {
     <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
       <CheckGlyph className="h-3 w-3" />
       CV disponible
+    </span>
+  )
+}
+
+/** Rencontres de MON entreprise avec l'apprenant (T-30) : « Rencontré × n », n ≥ 1. */
+export function MeetingBadge({ count }: { count: number }) {
+  if (count < 1) return null
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200">
+      <UsersGlyph className="h-3 w-3" />
+      Rencontré × {count}
     </span>
   )
 }

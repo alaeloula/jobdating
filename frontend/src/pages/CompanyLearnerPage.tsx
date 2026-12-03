@@ -1,5 +1,7 @@
 import { useLocation, useNavigate, useParams } from 'react-router'
-import CompanyLearnerSheet, { InterviewAction } from '../companies/CompanyLearnerSheet'
+import CompanyLearnerSheet from '../companies/CompanyLearnerSheet'
+import InterviewAction from '../companies/InterviewAction'
+import { listUrlFrom } from '../companies/passagesApi'
 import { ArrowLeftGlyph, EmptyState, UsersGlyph } from '../companies/ui'
 
 /**
@@ -36,7 +38,7 @@ export default function CompanyLearnerPage() {
         <>
           <CompanyLearnerSheet id={learnerId} titleId="fiche-apprenant-titre" layout="page" />
           <div className="fixed inset-x-0 bottom-16 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur md:static md:border-0 md:bg-transparent md:p-0">
-            <InterviewAction describedBy="fiche-apprenant-entretien" />
+            <InterviewAction key={learnerId} learnerId={learnerId} describedBy="fiche-apprenant-entretien" listUrl={listUrlFrom(location.state)} />
           </div>
         </>
       ) : (

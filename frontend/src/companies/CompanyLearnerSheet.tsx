@@ -4,7 +4,7 @@ import CvViewer from '../cv/CvViewer'
 import { cvFileName } from '../cv/pdf'
 import { ApiError } from '../lib/api'
 import { eventLearnerKey, useEventLearner, type EventLearnerSheet } from './learnersApi'
-import { AlertGlyph, Avatar, CalendarGlyph, CapGlyph, CheckGlyph, CopyGlyph, EmptyState, FileGlyph, MailGlyph, PinGlyph, PlayGlyph, SparkGlyph, UsersGlyph } from './ui'
+import { AlertGlyph, Avatar, CalendarGlyph, CapGlyph, CheckGlyph, CopyGlyph, EmptyState, FileGlyph, MailGlyph, PinGlyph, SparkGlyph, UsersGlyph } from './ui'
 
 const DATE = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Africa/Casablanca' })
 
@@ -185,7 +185,7 @@ function EmailInfo({ email }: { email: string }) {
   )
 }
 
-function CvCard({ learner: l, onOutdated }: { learner: EventLearnerSheet; onOutdated: () => void }) {
+export function CvCard({ learner: l, onOutdated }: { learner: EventLearnerSheet; onOutdated: () => void }) {
   const name = `${l.first_name} ${l.last_name}`
   return (
     <section aria-label="CV" className="min-w-0 space-y-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200 sm:p-5">
@@ -212,25 +212,5 @@ function CvCard({ learner: l, onOutdated }: { learner: EventLearnerSheet; onOutd
         </div>
       )}
     </section>
-  )
-}
-
-/** Action principale de la fiche (maquette entreprise-03) : livrée avec les entretiens (T-30). */
-export function InterviewAction({ describedBy }: { describedBy: string }) {
-  return (
-    <div className="flex flex-col items-stretch gap-1 sm:flex-row sm:items-center sm:justify-end sm:gap-3">
-      <p id={describedBy} className="order-2 text-center text-xs text-slate-500 sm:order-1 sm:text-right">
-        Disponible avec la saisie des entretiens.
-      </p>
-      <button
-        type="button"
-        disabled
-        aria-describedby={describedBy}
-        className="order-1 inline-flex min-h-12 cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-indigo-600 px-6 font-bold text-white opacity-50 sm:order-2"
-      >
-        <PlayGlyph className="h-4 w-4" />
-        Démarrer l’entretien
-      </button>
-    </div>
   )
 }

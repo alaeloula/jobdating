@@ -10,8 +10,8 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Cv\CmeCvClient;
 use App\Services\Cv\HttpCmeCvClient;
-use App\Services\Events\NoEventUsage;
 use App\Services\Learners\LearnerClassUsage;
+use App\Services\Passages\PassageEventUsage;
 use App\Services\Referentials\NoTagUsage;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\JsonResponse;
@@ -32,8 +32,8 @@ class AppServiceProvider extends ServiceProvider
         // étiquettes utilisées dans des évaluations (à remplacer par T-31).
         $this->app->bind(ClassUsage::class, LearnerClassUsage::class);
         $this->app->bind(TagUsage::class, NoTagUsage::class);
-        // Passages d'un événement (T-14) : à remplacer par T-30.
-        $this->app->bind(EventUsage::class, NoEventUsage::class);
+        // Passages d'un événement (T-14) : comptage réel branché par T-30 (annulés compris, décision 9).
+        $this->app->bind(EventUsage::class, PassageEventUsage::class);
         // API des CV de la plateforme CME (T-22) : simulée dans les tests (Http::fake).
         $this->app->bind(CmeCvClient::class, HttpCmeCvClient::class);
     }

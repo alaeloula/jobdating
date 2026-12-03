@@ -23,7 +23,7 @@ const ref = (id: number, label: string) => ({ id, label })
 function row(id: number): EventLearner {
   return {
     id, first_name: `Prénom${id}`, last_name: `Nom${id}`, email: `apprenant${id}@example.test`,
-    filiere: ref(1, 'JAVA'), campus: ref(1, 'Campus Fictif'), school_class: ref(1, 'Classe Fictive'), promotion: ref(1, 'Promotion Fictive'), has_cv: true,
+    filiere: ref(1, 'JAVA'), campus: ref(1, 'Campus Fictif'), school_class: ref(1, 'Classe Fictive'), promotion: ref(1, 'Promotion Fictive'), has_cv: true, meetings: 0,
   }
 }
 
@@ -147,7 +147,7 @@ describe('Fiche apprenant (entreprise)', () => {
     expect(within(dialog).getByText('apprenant5@example.test')).toBeInTheDocument()
     expect(within(within(dialog).getByRole('list', { name: 'Compétences de Prénom5 Nom5' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Docker', 'Python'])
     expect(within(dialog).getByRole('button', { name: 'Démarrer l’entretien' })).toBeDisabled()
-    expect(within(dialog).getByText('Disponible avec la saisie des entretiens.')).toBeInTheDocument()
+    expect(within(dialog).getByText('Les entretiens s’enregistrent le jour de l’événement.')).toBeInTheDocument()
     expect(screen.queryByText(/ZZ987654|0611223344/)).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Fermer' })).toHaveFocus()
     expect(inertChildren()).toBeGreaterThan(0)

@@ -338,7 +338,7 @@ class CompanyLearnersTest extends TestCase
         $this->learner(['phone' => self::PHONE_SENTINEL], ['cnie' => self::CNIE_SENTINEL]);
 
         $response = $this->asCompany()->getJson(self::URL)->assertOk();
-        $this->assertSame(['id', 'first_name', 'last_name', 'email', 'filiere', 'campus', 'school_class', 'promotion', 'has_cv'], array_keys($response->json('data.0')));
+        $this->assertSame(['id', 'first_name', 'last_name', 'email', 'filiere', 'campus', 'school_class', 'promotion', 'has_cv', 'meetings'], array_keys($response->json('data.0')));
         $this->assertSame(['id', 'name', 'date', 'location'], array_keys($response->json('event')));
         $body = (string) $response->getContent();
         foreach ([self::CNIE_SENTINEL, self::PHONE_SENTINEL, 'cnie', 'phone', 'status', 'version', 'path', 'competences'] as $forbidden) {

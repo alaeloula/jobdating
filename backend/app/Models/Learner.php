@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
@@ -79,6 +80,16 @@ class Learner extends Model implements HasAuditLabel
     public function cv(): HasOne
     {
         return $this->hasOne(CvDocument::class);
+    }
+
+    /**
+     * Passages de l'apprenant (T-30), annulés compris : filtrer avec `counted()` pour les rencontres.
+     *
+     * @return HasMany<Passage, $this>
+     */
+    public function passages(): HasMany
+    {
+        return $this->hasMany(Passage::class);
     }
 
     /** @return BelongsToMany<Competence, $this> */

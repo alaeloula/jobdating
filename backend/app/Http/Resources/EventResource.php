@@ -21,6 +21,8 @@ class EventResource extends JsonResource
     {
         /** @var Event $event */
         $event = $this->resource;
+        // Compte historique de PROTECTION (annulés compris, décision 9 de T-30) : verrouille la date ;
+        // ce n'est pas un nombre de rencontres.
         $passages = app(EventUsage::class)->forEvent($event);
 
         return [

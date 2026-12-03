@@ -186,7 +186,7 @@ class CompanyLearnerSheetTest extends TestCase
         $cv = $this->withCv($learner);
 
         $response = $this->sheet($learner)->assertOk();
-        $this->assertSame(['id', 'first_name', 'last_name', 'email', 'filiere', 'campus', 'school_class', 'promotion', 'competences', 'cv'], array_keys($response->json('data')));
+        $this->assertSame(['id', 'first_name', 'last_name', 'email', 'filiere', 'campus', 'school_class', 'promotion', 'meetings', 'competences', 'cv', 'last_meeting', 'can_start'], array_keys($response->json('data')));
         $this->assertSame([['id' => $docker->id, 'label' => 'Docker'], ['id' => $python->id, 'label' => 'Python']], $response->json('data.competences'));
         $this->assertSame(['version', 'added_at', 'source'], array_keys($response->json('data.cv')));
         $this->assertSame($cv->version, $response->json('data.cv.version'));
