@@ -26,13 +26,14 @@ use Illuminate\Support\Carbon;
  * @property string|null $contact_email
  * @property int $credentials_version
  * @property Carbon|null $credentials_printed_at
+ * @property int|null $last_recruiter_id dernier recruteur choisi dans une demande d'entretien complémentaire (T-31)
  */
 class Company extends Model implements HasAuditLabel
 {
     /** Champs modifiables par l'administrateur (jamais : compte, logo, version des identifiants). */
     public const EDITABLE = ['name', 'sector_id', 'description', 'website', 'contact_name', 'contact_email'];
 
-    protected $guarded = ['id', 'user_id', 'logo_path', 'credentials_version', 'credentials_printed_at'];
+    protected $guarded = ['id', 'user_id', 'logo_path', 'credentials_version', 'credentials_printed_at', 'last_recruiter_id'];
 
     protected function casts(): array
     {

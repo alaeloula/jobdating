@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
 import type { CurrentUser } from '../auth/types'
@@ -36,13 +36,20 @@ function sheet(id: number, extra: Partial<EventLearnerSheet> = {}): EventLearner
   return { ...base, competences: [], cv: null, last_meeting: null, can_start: true, ...extra }
 }
 function passage(id: number, extra: Partial<Passage> = {}): Passage {
-  return { id, status: 'a_evaluer', started_at: START, ended_at: null, number: 1, can_write: true, learner: sheet(5), ...extra }
+  return { id, status: 'a_evaluer', started_at: START, ended_at: null, number: 1, can_write: true, learner: sheet(5), evaluation: null, ...extra }
 }
 function list(rows: EventLearner[]): EventLearnersResponse {
   return { state: 'open', event: { id: 1, name: 'JobDating Fictif', date: '2026-12-15', location: 'Campus Fictif' }, placement: { floor: null, table_label: null }, data: rows, meta: { current_page: 1, last_page: 1, total: rows.length } }
 }
 function json(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+const OPTIONS = {
+  opportunities: [{ id: 1, label: 'Stage fictif' }, { id: 2, label: 'Emploi fictif' }],
+  strengths: [{ id: 11, label: 'Curieux' }, { id: 12, label: 'Projets solides' }],
+  improvements: [{ id: 21, label: 'CV à améliorer' }],
+  recruiters: [{ id: 31, name: 'Recruteur Fictif', email: 'recruteur@example.test', phone: '0600000000', job_title: 'RH' }],
+  last_recruiter_id: 31,
 }
 const conflict = (code: string) => json(409, { message: 'Refus fictif.', code })
 
@@ -68,6 +75,8 @@ function mockApi(routes: Record<string, Handler>) {
       if (url.startsWith('/api/v1/referentials/')) return json(200, { data: [] })
       const path = url.replace(/^\/api\/v1/, '').split('?')[0]
       const handler = routes[`${method} ${path}`] ?? (method === 'GET' && path === '/me/event-learners' ? routes['GET /me/event-learners'] : undefined)
+      // Valeurs proposées de la grille (T-31) : listes fictives par défaut.
+      if (!handler && method === 'GET' && path === '/me/evaluation-options') return json(200, { data: OPTIONS })
       if (!handler) throw new Error(`Appel inattendu : ${method} ${url}`)
       return handler(body, url)
     }),
@@ -84,11 +93,11 @@ function setDesktop(desktop: boolean) {
 
 function renderAt(entry: string | { pathname: string; state?: unknown }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Routeur de DONNÉES, comme l'application (décision 14 de T-31) : l'écran d'entretien utilise `useBlocker`.
+  const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], { initialEntries: [entry] })
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[entry]}>
-        <AppRoutes />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
   return queryClient
@@ -126,10 +135,10 @@ describe('Démarrer un entretien depuis la fiche', () => {
     fireEvent.click(start)
 
     expect(await screen.findByRole('heading', { name: 'Entretien en cours' })).toBeInTheDocument()
-    expect(screen.getByText(`Passage enregistré à ${hhmm(START)}`)).toBeInTheDocument()
+    expect(screen.getByText(`Enregistré à ${hhmm(START)} · modifications sauvegardées`)).toBeInTheDocument()
     expect(screen.getByText('Il est déjà compté dans les statistiques, même si l’évaluation reste vide.')).toBeInTheDocument()
     expect(screen.getByText('Passage n° 1')).toBeInTheDocument()
-    expect(screen.getByText('Si vous quittez l’écran sans terminer, le passage reste « À évaluer ».')).toBeInTheDocument()
+    expect(screen.getByText('Chaque choix est sauvegardé automatiquement. Si vous quittez l’écran sans terminer, le passage reste « À évaluer ».')).toBeInTheDocument()
 
     const posts = api.posts('/me/passages')
     expect(posts).toHaveLength(1)

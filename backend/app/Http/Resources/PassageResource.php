@@ -24,7 +24,7 @@ class PassageResource extends JsonResource
         /** @var Passage $passage */
         $passage = $this->resource;
         $passage->loadMissing([
-            'event', 'learner.user', 'learner.campus', 'learner.promotion', 'learner.schoolClass.filiere', 'learner.cv',
+            'event', 'evaluation', 'learner.user', 'learner.campus', 'learner.promotion', 'learner.schoolClass.filiere', 'learner.cv',
             'learner.competences' => fn ($q) => $q->where('competences.active', true),
         ]);
 
@@ -36,6 +36,8 @@ class PassageResource extends JsonResource
             'number' => CompanyMeetings::number($passage),
             'can_write' => PassageService::isOpen($passage->event),
             'learner' => (new CompanyLearnerSheetResource($passage->learner))->toArray($request),
+            // Évaluation de CETTE entreprise (T-31), liste blanche ; null si rien n'a encore été saisi.
+            'evaluation' => $passage->evaluation === null ? null : (new EvaluationResource($passage->evaluation))->resolve($request),
         ];
     }
 }

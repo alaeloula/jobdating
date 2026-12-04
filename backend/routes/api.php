@@ -24,6 +24,7 @@ use App\Http\Controllers\EventProgramController;
 use App\Http\Controllers\LearnerController;
 use App\Http\Controllers\LearnerImportController;
 use App\Http\Controllers\MyCompanyController;
+use App\Http\Controllers\MyEvaluationController;
 use App\Http\Controllers\MyEventController;
 use App\Http\Controllers\MyPassageController;
 use App\Http\Controllers\ReferentialController;
@@ -181,6 +182,12 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
         });
         Route::post('/me/passages/{id}/cancel', [MyPassageController::class, 'cancel'])->whereNumber('id')
             ->middleware('permission:'.Permission::PassagesCancel->value)->name('me.passages.cancel');
+        // Grille d'évaluation et recruteurs (ENT-05, T-31) : jour J, passage « À évaluer » de l'entreprise.
+        Route::middleware('permission:'.Permission::EvaluationsUpdate->value)->group(function () {
+            Route::patch('/me/passages/{id}/evaluation', [MyEvaluationController::class, 'save'])->whereNumber('id')->name('me.passages.evaluation');
+            Route::get('/me/evaluation-options', [MyEvaluationController::class, 'options'])->name('me.evaluation-options');
+            Route::post('/me/recruiters', [MyEvaluationController::class, 'addRecruiter'])->name('me.recruiters.store');
+        });
     });
 
     // « Mon CV » de l'apprenant (APP-03, T-21) : état et lien de SON CV seulement.

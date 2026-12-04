@@ -1,17 +1,24 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router'
+import { createPortal } from 'react-dom'
+import { useBlocker, useLocation, useNavigate, useParams } from 'react-router'
 import { CvCard } from '../companies/CompanyLearnerSheet'
+import EvaluationGrid, { EvaluationRecap, RubricPills } from '../companies/EvaluationGrid'
+import { EMPTY_LABELS, evaluationOptionsKey, mergeLabels, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
+import { useEvaluationAutosave, type Versions } from '../companies/useEvaluationAutosave'
 import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
-import { AlertGlyph, ArrowLeftGlyph, Avatar, CheckGlyph, ClipboardGlyph, ClockGlyph, EmptyState, MailGlyph, Spinner, XGlyph } from '../companies/ui'
+import { AlertGlyph, ArrowLeftGlyph, Avatar, CheckGlyph, ClockGlyph, EmptyState, MailGlyph, Spinner, XGlyph } from '../companies/ui'
 import { ApiError } from '../lib/api'
+import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
 
 const TITLES = { a_evaluer: 'Entretien en cours', evalue: 'Entretien terminé', annule: 'Passage annulé' } as const
 
 /**
  * Écran « Entretien en cours » (ENT-04 ; maquettes entreprise-05 et entreprise-ordi-03 ; plan T-30 v1.3,
- * § 3.2). Le passage existe déjà côté serveur : cet écran ne fait que le LIRE (jamais de nouveau
- * démarrage au rechargement ou au retour arrière), le terminer ou l'annuler. Ordinateur : CV à gauche.
+ * § 3.2 ; plan T-31 v1.2, § 3). Le passage existe déjà côté serveur : cet écran ne fait que le LIRE (jamais
+ * de nouveau démarrage au rechargement ou au retour arrière), l'évaluer, le terminer ou l'annuler.
+ * Ordinateur : CV TOUJOURS visible à gauche (largeur réglable), grille à droite ; téléphone : bascule
+ * « CV | Évaluation » (validé le 04/12 : le premier contact se fait CV en main).
  */
 export default function CompanyInterviewPage() {
   const { id } = useParams()
@@ -31,7 +38,14 @@ function Interview({ passageId }: { passageId: number }) {
   const [confirming, setConfirming] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
+  /**
+   * État non vérifié après un Terminer / Annuler incertain dont la relecture a échoué (revue T-30) : seul
+   * ce cas remplace l'écran par « non chargé ». Une autre relecture en échec garde la grille et ses choix.
+   */
+  const [unverified, setUnverified] = useState(false)
   const busy = useRef(false)
+  // Départ voulu (après Terminer ou Annuler réussi) : jamais bloqué par la confirmation de départ.
+  const leaving = useRef(false)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -52,6 +66,7 @@ function Interview({ passageId }: { passageId: number }) {
       invalidateAfterPassage(queryClient, p.learner.id, result)
       if (!mounted.current) return
       const name = `${p.learner.first_name} ${p.learner.last_name}`
+      leaving.current = true
       back(kind === 'finish' ? `Entretien avec ${name} terminé.` : `Passage avec ${name} annulé : il ne compte plus.`)
     } catch (error) {
       invalidateAfterPassage(queryClient, p.learner.id)
@@ -66,7 +81,10 @@ function Interview({ passageId }: { passageId: number }) {
       const reread = await passage.refetch()
       if (!mounted.current) return
       setChecking(false)
-      if (reread.isError) setMessage(null)
+      if (reread.isError) {
+        setUnverified(true)
+        setMessage(null)
+      }
       else if (e?.status === 409 && e.code === 'passage_closed') setMessage('Les entretiens de cet événement sont fermés : ce passage est désormais en lecture seule.')
       else if (e?.status === 409 && e.code === 'passage_cancelled') setMessage('Ce passage a été annulé entre-temps.')
       else if (e?.status === 404) setMessage(null)
@@ -120,7 +138,7 @@ function Interview({ passageId }: { passageId: number }) {
       </section>
     )
   }
-  if (passage.isError) {
+  if (passage.isError && (!passage.data || unverified)) {
     return (
       <section className="space-y-4">
         {header('Entretien')}
@@ -128,7 +146,15 @@ function Interview({ passageId }: { passageId: number }) {
           <p role="alert" className="text-sm text-red-800">
             {passage.error instanceof ApiError ? passage.error.message : 'Une erreur est survenue.'}
           </p>
-          <button type="button" onClick={() => void passage.refetch()} className="min-h-10 cursor-pointer rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700">
+          <button
+            type="button"
+            onClick={() =>
+              void passage.refetch().then((r) => {
+                if (r.isSuccess) setUnverified(false)
+              })
+            }
+            className="min-h-10 cursor-pointer rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700"
+          >
             Réessayer
           </button>
         </EmptyState>
@@ -136,15 +162,208 @@ function Interview({ passageId }: { passageId: number }) {
     )
   }
 
-  const p = passage.data
+  return (
+    <Body
+      passage={passage.data as Passage}
+      header={header}
+      write={write}
+      action={action}
+      confirming={confirming}
+      setConfirming={setConfirming}
+      checking={checking}
+      message={message}
+      setMessage={setMessage}
+      isLeaving={() => leaving.current}
+      refetch={() => passage.refetch()}
+    />
+  )
+}
+
+/** Largeur du CV sur ordinateur (pourcentage), mémorisée sur l'appareil. */
+const CV_WIDTH_KEY = 'jobdating.entretien.cv'
+const CV_MIN = 30
+const CV_MAX = 65
+
+function readCvWidth(): number {
+  try {
+    const value = Number(localStorage.getItem(CV_WIDTH_KEY))
+    return Number.isFinite(value) && value >= CV_MIN && value <= CV_MAX ? value : 45
+  } catch {
+    return 45
+  }
+}
+
+const CLOSED_MESSAGES: Record<string, string> = {
+  passage_closed: 'Les entretiens de cet événement sont fermés : la grille est désormais en lecture seule.',
+  passage_cancelled: 'Ce passage a été annulé entre-temps.',
+  evaluation_locked: 'Cet entretien a été terminé depuis un autre appareil : la grille est en lecture seule.',
+}
+
+function Body({
+  passage: p,
+  header,
+  write,
+  action,
+  confirming,
+  setConfirming,
+  checking,
+  message,
+  setMessage,
+  isLeaving,
+  refetch,
+}: {
+  passage: Passage
+  header: (title: string) => ReactNode
+  write: (kind: 'finish' | 'cancel', p: Passage) => Promise<void>
+  action: 'finish' | 'cancel' | null
+  confirming: boolean
+  setConfirming: (v: boolean) => void
+  checking: boolean
+  message: string | null
+  setMessage: (m: string | null) => void
+  isLeaving: () => boolean
+  refetch: () => Promise<{ data?: Passage; isSuccess: boolean }>
+}) {
+  const queryClient = useQueryClient()
   const l = p.learner
   const name = `${l.first_name} ${l.last_name}`
+  const editable = p.can_write && p.status === 'a_evaluer'
   const writable = p.can_write && p.status !== 'annule'
-  const pending = action !== null
+  const options = useEvaluationOptions(p.status !== 'annule')
+  const [finalizing, setFinalizing] = useState(false)
+  const [mobileView, setMobileView] = useState<'cv' | 'grille'>('grille')
+  const [cvWidth, setCvWidth] = useState(readCvWidth)
+  // Carnet des libellés des valeurs choisies : une relecture (CV compris) n'en retire jamais un élément.
+  const [labels, setLabels] = useState<SavedLabels>(() => mergeLabels(EMPTY_LABELS, p.evaluation))
+  const [labelsFrom, setLabelsFrom] = useState(p.evaluation)
+  if (labelsFrom !== p.evaluation) {
+    setLabelsFrom(p.evaluation)
+    setLabels((book) => mergeLabels(book, p.evaluation))
+  }
+  // … et par les valeurs proposées : tout libellé vu dans les options est connu avant même la sauvegarde.
+  const [optionsFrom, setOptionsFrom] = useState(options.data)
+  if (optionsFrom !== options.data) {
+    setOptionsFrom(options.data)
+    if (options.data) {
+      const o = options.data
+      setLabels((book) => mergeLabels(book, { opportunities: o.opportunities, strengths: o.strengths, improvements: o.improvements }))
+    }
+  }
+
+  /**
+   * Relecture DEMANDÉE par la grille (refus, fermeture) : seule SA réponse est réconciliée, avec l'instantané
+   * pris à son lancement (vérification du code T-31). Les autres relectures du passage (CV) ne touchent
+   * jamais la grille.
+   */
+  const reread = (since: Versions) => {
+    void refetch().then((result) => {
+      if (result.isSuccess && result.data) autosaveRef.current?.reconcile(result.data.evaluation, since)
+      // Relecture en échec : la grille et ses choix restent, l'utilisateur est prévenu.
+      else setMessage('L’état du passage n’a pas pu être relu : les choix affichés n’ont peut-être pas tous été vérifiés.')
+    })
+  }
+  const autosaveRef = useRef<ReturnType<typeof useEvaluationAutosave> | null>(null)
+  const autosave = useEvaluationAutosave({
+    passageId: p.id,
+    initial: p.evaluation,
+    onClosed: (error, since) => {
+      reread(since)
+      setMessage(error?.code ? (CLOSED_MESSAGES[error.code] ?? error.message) : (error?.message ?? null))
+    },
+    // Carnet des libellés : nourri aussi par chaque sauvegarde acceptée (troisième vérification T-31, constat 2).
+    onSaved: (evaluation) => setLabels((book) => mergeLabels(book, evaluation)),
+    onRejected: (since) => {
+      void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })
+      reread(since)
+    },
+  })
+  useEffect(() => {
+    autosaveRef.current = autosave
+  })
+  const unsaved = editable && autosave.busy
+
+  // Départ avec des choix non confirmés (décision 12) : routeur (bouton, menu, retour) et onglet.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && !isLeaving() && currentLocation.pathname !== nextLocation.pathname)
+  useEffect(() => {
+    if (blocker.state === 'blocked' && !unsaved) blocker.proceed()
+  }, [blocker, unsaved])
+  useEffect(() => {
+    if (!unsaved) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsaved])
+
+  const saveWidth = (value: number) => {
+    const next = Math.min(CV_MAX, Math.max(CV_MIN, Math.round(value)))
+    setCvWidth(next)
+    try {
+      localStorage.setItem(CV_WIDTH_KEY, String(next))
+    } catch {
+      // Stockage indisponible : largeur gardée jusqu'au rechargement.
+    }
+  }
+  const container = useRef<HTMLDivElement>(null)
+  const drag = (e: React.PointerEvent) => {
+    const box = container.current?.getBoundingClientRect()
+    if (!box) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const move = (ev: PointerEvent) => saveWidth(((ev.clientX - box.left) / box.width) * 100)
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  /** Finalisation : tout ce qui est saisi est confirmé AVANT d'envoyer Terminer. */
+  const finish = async () => {
+    if (finalizing || action) return
+    setFinalizing(true)
+    setMessage(null)
+    const ok = await autosave.flush()
+    if (!ok) {
+      setFinalizing(false)
+      setMessage('Des choix ne sont pas encore sauvegardés : l’entretien n’a pas été terminé. Réessayez dans un instant.')
+      return
+    }
+    await write('finish', p)
+    setFinalizing(false)
+  }
+
+  const pending = action !== null || finalizing
+  const values = editable ? autosave.values : valuesOf(p.evaluation)
+
+  const identity = (
+    <div className="flex min-w-0 flex-1 items-center gap-3">
+      <Avatar id={l.id} first={l.first_name} last={l.last_name} />
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <h2 className="break-words font-bold text-slate-900">{name}</h2>
+          {p.number !== null && <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-800 ring-1 ring-indigo-100">Passage n° {p.number}</span>}
+        </div>
+        <p className="flex flex-wrap items-center gap-x-2 text-sm text-slate-600">
+          <span>
+            {l.filiere.label} · {l.campus.label}
+          </span>
+          {l.email && (
+            <span className="inline-flex items-center gap-1 break-all text-slate-500">
+              <MailGlyph className="h-3.5 w-3.5 shrink-0" />
+              {l.email}
+            </span>
+          )}
+        </p>
+      </div>
+    </div>
+  )
 
   return (
-    <section className={`space-y-4 ${writable ? 'pb-40 md:pb-0' : ''}`}>
+    <section className={`space-y-3 ${writable ? 'pb-44 lg:pb-0' : ''}`}>
       {header(TITLES[p.status])}
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">{identity}</div>
       {checking && (
         <p role="status" className="flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
           <Spinner className="h-4 w-4 shrink-0" />
@@ -157,94 +376,195 @@ function Interview({ passageId }: { passageId: number }) {
           {message}
         </p>
       )}
+      {p.status !== 'a_evaluer' && <StatusBanner passage={p} />}
+      {!p.can_write && p.status !== 'annule' && (
+        <p className="flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
+          <ClockGlyph className="h-4 w-4 shrink-0" />
+          Événement terminé : ce passage est en lecture seule.
+        </p>
+      )}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-        <div className="order-2 min-w-0 lg:order-1">
-          <CvCard learner={l} onOutdated={() => void queryClient.invalidateQueries({ queryKey: passageKey(p.id) })} />
-        </div>
-
-        <div className="order-1 space-y-4 lg:order-2">
-          <article className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-            <div className="flex items-start gap-4">
-              <Avatar id={l.id} first={l.first_name} last={l.last_name} size="md" />
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <h2 className="break-words text-lg font-bold text-slate-900">{name}</h2>
-                  {p.number !== null && <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-800 ring-1 ring-indigo-100">Passage n° {p.number}</span>}
-                </div>
-                <p className="text-sm text-slate-600">
-                  {l.filiere.label} · {l.campus.label}
-                </p>
-                {l.email && (
-                  <p className="mt-1 flex items-center gap-1.5 break-all text-sm text-slate-500">
-                    <MailGlyph className="h-3.5 w-3.5 shrink-0" />
-                    {l.email}
-                  </p>
-                )}
-              </div>
+      {p.status !== 'annule' && (
+        <>
+          <div className="sticky top-0 z-10 space-y-2 bg-slate-100 pb-2 pt-1 lg:static lg:bg-transparent lg:p-0">
+            <EvaluationRecap values={values} options={options.data} saved={labels} status={editable ? autosave.status : 'saved'} startedAt={p.started_at} hhmm={hhmm} />
+            <div role="group" aria-label="Affichage" className="grid grid-cols-2 rounded-full bg-white p-1 shadow-sm ring-1 ring-slate-200 lg:hidden">
+              {(['cv', 'grille'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={mobileView === v}
+                  onClick={() => setMobileView(v)}
+                  className={`min-h-9 cursor-pointer rounded-full text-sm font-semibold transition ${mobileView === v ? 'bg-indigo-600 text-white' : 'text-slate-600'}`}
+                >
+                  {v === 'cv' ? 'CV' : 'Évaluation'}
+                </button>
+              ))}
             </div>
-          </article>
+          </div>
 
-          <StatusBanner passage={p} />
-
-          {p.status !== 'annule' && (
-            <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-6 text-center">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500">
-                <ClipboardGlyph className="h-5 w-5" />
-              </span>
-              <p className="font-semibold text-slate-700">Grille d’évaluation</p>
-              <p className="text-sm text-slate-500">Disponible prochainement. Vous pouvez déjà terminer l’entretien : l’évaluation est facultative.</p>
+          <div ref={container} className="lg:flex lg:h-[calc(100vh-15rem)] lg:min-h-[32rem] lg:gap-0" style={{ ['--cv' as string]: `${cvWidth}%` }}>
+            <div className={`relative min-w-0 lg:block lg:h-full lg:w-[var(--cv)] lg:shrink-0 lg:overflow-y-auto lg:pr-2 ${mobileView === 'cv' ? 'block' : 'hidden'}`}>
+              <CvCard learner={l} onOutdated={() => void queryClient.invalidateQueries({ queryKey: passageKey(p.id) })} />
             </div>
-          )}
-
-          {!p.can_write && p.status !== 'annule' && (
-            <p className="flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
-              <ClockGlyph className="h-4 w-4 shrink-0" />
-              Événement terminé : ce passage est en lecture seule.
-            </p>
-          )}
-
-          {writable && (
-            <div className="fixed inset-x-0 bottom-16 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur md:static md:space-y-3 md:border-0 md:bg-transparent md:p-0">
-              {confirming ? (
-                <div role="alertdialog" aria-labelledby="annuler-passage-titre" className="space-y-3 rounded-xl bg-red-50 p-4 text-red-900 ring-1 ring-red-200">
-                  <p id="annuler-passage-titre" className="font-semibold">
-                    Annuler ce passage ?
-                  </p>
-                  <p className="text-sm">Le passage et l’évaluation saisie seront supprimés et ne compteront plus.</p>
-                  <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                    <ActionButton tone="neutral" disabled={pending} onClick={() => setConfirming(false)}>
-                      Garder le passage
-                    </ActionButton>
-                    <ActionButton tone="danger" disabled={pending} onClick={() => void write('cancel', p)}>
-                      {action === 'cancel' ? <Spinner className="h-4 w-4" /> : <XGlyph className="h-4 w-4" />}
-                      Confirmer l’annulation
-                    </ActionButton>
-                  </div>
-                </div>
-              ) : (
-                // Mobile : Terminer en haut, pleine largeur ; à partir de 640 px : côte à côte, sans retour à la ligne.
-                <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                  <ActionButton tone="outlineDanger" disabled={pending} onClick={() => setConfirming(true)} grow={p.status !== 'a_evaluer'}>
-                    <XGlyph className="h-4 w-4" />
-                    Annuler ce passage
-                  </ActionButton>
-                  {p.status === 'a_evaluer' && (
-                    <ActionButton tone="primary" disabled={pending} onClick={() => void write('finish', p)} grow>
-                      {action === 'finish' ? <Spinner className="h-4 w-4" /> : <CheckGlyph className="h-4 w-4" />}
-                      {action === 'finish' ? 'Enregistrement…' : 'Terminer l’entretien'}
-                    </ActionButton>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Largeur du CV"
+              aria-valuemin={CV_MIN}
+              aria-valuemax={CV_MAX}
+              aria-valuenow={cvWidth}
+              tabIndex={0}
+              onPointerDown={drag}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') saveWidth(cvWidth - 5)
+                if (e.key === 'ArrowRight') saveWidth(cvWidth + 5)
+              }}
+              className="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center focus-visible:outline-none lg:flex"
+            >
+              <span className="h-12 w-1 rounded-full bg-slate-300 transition group-hover:bg-indigo-400 group-focus-visible:bg-indigo-600" />
+            </div>
+            <div className={`relative min-w-0 flex-1 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:pl-2 ${mobileView === 'grille' ? 'block' : 'hidden'}`}>
+              <RubricPills values={values} />
+              <EvaluationGrid
+                values={values}
+                errors={editable ? autosave.errors : {}}
+                options={options.data}
+                saved={labels}
+                savedRecruiter={p.evaluation?.recruiter ?? null}
+                status={autosave.status}
+                disabled={!editable || pending || autosave.status === 'closed'}
+                set={autosave.set}
+                setComment={autosave.setComment}
+                flushComment={autosave.flushComment}
+                startedAt={p.started_at}
+              />
+              {p.status === 'evalue' && <p className="text-sm text-slate-500">« Modifier l’évaluation » arrive dans une prochaine version.</p>}
+              {writable && (
+                <div className="fixed inset-x-0 bottom-16 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:sticky lg:bottom-0 lg:rounded-2xl lg:border lg:shadow-sm">
+                  {confirming ? (
+                    <div role="alertdialog" aria-labelledby="annuler-passage-titre" className="space-y-3 rounded-xl bg-red-50 p-4 text-red-900 ring-1 ring-red-200">
+                      <p id="annuler-passage-titre" className="font-semibold">
+                        Annuler ce passage ?
+                      </p>
+                      <p className="text-sm">Le passage et l’évaluation saisie seront supprimés et ne compteront plus.</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <ActionButton tone="neutral" disabled={pending} onClick={() => setConfirming(false)}>
+                          Garder le passage
+                        </ActionButton>
+                        <ActionButton
+                          tone="danger"
+                          disabled={pending}
+                          // La protection de départ reste active pendant l'envoi : `write` ne la lève qu'après
+                          // une annulation RÉUSSIE (revue du code T-31, constat 5).
+                          onClick={() => void write('cancel', p)}
+                        >
+                          {action === 'cancel' ? <Spinner className="h-4 w-4" /> : <XGlyph className="h-4 w-4" />}
+                          Confirmer l’annulation
+                        </ActionButton>
+                      </div>
+                    </div>
+                  ) : (
+                    // Une ligne, même sur téléphone (place laissée à la grille) : « Annuler » court sur petit écran.
+                    <div className="flex gap-2">
+                      <ActionButton tone="outlineDanger" disabled={pending} onClick={() => setConfirming(true)} grow={p.status !== 'a_evaluer'} label="Annuler ce passage">
+                        <XGlyph className="h-4 w-4" />
+                        <span className="sm:hidden">Annuler</span>
+                        <span className="hidden sm:inline">Annuler ce passage</span>
+                      </ActionButton>
+                      {p.status === 'a_evaluer' && (
+                        <ActionButton tone="primary" disabled={pending || autosave.status === 'closed'} onClick={() => void finish()} grow>
+                          {pending && action !== 'cancel' ? <Spinner className="h-4 w-4" /> : <CheckGlyph className="h-4 w-4" />}
+                          {finalizing && !action ? 'Sauvegarde des choix…' : action === 'finish' ? 'Enregistrement…' : 'Terminer l’entretien'}
+                        </ActionButton>
+                      )}
+                    </div>
+                  )}
+                  {p.status === 'a_evaluer' && !confirming && (
+                    <div className="hidden space-y-0.5 text-xs text-slate-500 sm:block">
+                      <p>Il est déjà compté dans les statistiques, même si l’évaluation reste vide.</p>
+                      <p>Chaque choix est sauvegardé automatiquement. Si vous quittez l’écran sans terminer, le passage reste « À évaluer ».</p>
+                    </div>
                   )}
                 </div>
               )}
-              {p.status === 'a_evaluer' && !confirming && (
-                <p className="text-center text-xs text-slate-500 md:text-left">Si vous quittez l’écran sans terminer, le passage reste « À évaluer ».</p>
-              )}
             </div>
-          )}
+          </div>
+        </>
+      )}
+
+      {blocker.state === 'blocked' && <LeaveDialog onStay={() => blocker.reset?.()} onLeave={() => blocker.proceed?.()} />}
+    </section>
+  )
+}
+
+const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Confirmation de départ (décision 12), vraie fenêtre modale (revue du code T-31, constat 6) : reste de la
+ * page inerte, Tab et Maj+Tab gardés dans la fenêtre, Échap = Rester, focus rendu à l'élément d'origine.
+ */
+function LeaveDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const stayRef = useRef(onStay)
+  useEffect(() => {
+    stayRef.current = onStay
+  })
+  useEffect(() => {
+    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const host = box.current
+    const others = [...document.body.children].filter((el): el is HTMLElement => el !== host && el instanceof HTMLElement && !el.inert)
+    others.forEach((el) => {
+      el.inert = true
+    })
+    host?.querySelector<HTMLElement>('[data-autofocus]')?.focus()
+    // Couche de la pile commune (contre-revue du code T-31, constat 2) : seule la couche du dessus traite
+    // Échap ; le plein écran du CV, en dessous, reste ouvert.
+    const layer = pushLayer('confirmation-depart')
+    const escape = onLayerEscape(layer, () => stayRef.current())
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('keydown', escape)
+      removeLayer(layer)
+      others.forEach((el) => {
+        el.inert = false
+      })
+      if (origin?.isConnected) origin.focus()
+    }
+  }, [])
+  const trap = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !box.current) return
+    const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    const first = items[0]
+    const last = items[items.length - 1]
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+  return createPortal(
+    <div ref={box} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onKeyDown={trap}>
+      <div role="alertdialog" aria-modal="true" aria-labelledby="quitter-titre" aria-describedby="quitter-texte" className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-xl">
+        <p id="quitter-titre" className="font-bold text-slate-900">
+          Des choix ne sont pas encore sauvegardés.
+        </p>
+        <p id="quitter-texte" className="text-sm text-slate-600">
+          Si vous quittez maintenant, ils seront perdus. La sauvegarde continue tant que vous restez sur l’écran.
+        </p>
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <button type="button" onClick={onLeave} className="min-h-10 cursor-pointer rounded-xl border border-slate-300 px-4 font-semibold text-slate-700 hover:bg-slate-50">
+            Quitter quand même
+          </button>
+          <button type="button" data-autofocus onClick={onStay} className="min-h-10 cursor-pointer rounded-xl bg-indigo-600 px-4 font-semibold text-white hover:bg-indigo-700">
+            Rester
+          </button>
         </div>
       </div>
-    </section>
+    </div>,
+    document.body,
   )
 }
 
@@ -287,13 +607,14 @@ const TONES = {
   neutral: 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 focus-visible:ring-indigo-200',
 } as const
 
-function ActionButton({ tone, disabled, onClick, children, grow = true }: { tone: keyof typeof TONES; disabled: boolean; onClick: () => void; children: ReactNode; grow?: boolean }) {
+function ActionButton({ tone, disabled, onClick, children, grow = true, label }: { tone: keyof typeof TONES; disabled: boolean; onClick: () => void; children: ReactNode; grow?: boolean; label?: string }) {
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className={`inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 font-bold ${grow ? 'sm:flex-1' : 'sm:w-auto'} transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100 ${TONES[tone]}`}
+      aria-label={label}
+      className={`inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 font-bold ${grow ? 'flex-1' : 'w-auto shrink-0'} transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100 ${TONES[tone]}`}
     >
       {children}
     </button>

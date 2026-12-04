@@ -6,6 +6,7 @@ use App\Contracts\HasAuditLabel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 
 /**
@@ -26,6 +27,7 @@ use Illuminate\Support\Carbon;
  * @property-read Event $event
  * @property-read Company $company
  * @property-read Learner $learner
+ * @property-read Evaluation|null $evaluation
  */
 class Passage extends Model implements HasAuditLabel
 {
@@ -79,6 +81,12 @@ class Passage extends Model implements HasAuditLabel
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    /** @return HasOne<Evaluation, $this> */
+    public function evaluation(): HasOne
+    {
+        return $this->hasOne(Evaluation::class);
     }
 
     /** @return BelongsTo<Learner, $this> */

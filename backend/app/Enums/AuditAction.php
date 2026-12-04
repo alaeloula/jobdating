@@ -83,6 +83,10 @@ enum AuditAction: string
     case PassageStarted = 'passage.started';
     case PassageFinished = 'passage.finished';
     case PassageCancelled = 'passage.cancelled';
+    // Évaluations (ENT-05, T-31) : une ligne par sauvegarde qui change quelque chose (RG-EVA-06).
+    case EvaluationUpdated = 'evaluation.updated';
+    // Recruteurs de l'entreprise (RG-EVA-12, T-31).
+    case CompanyRecruiterAdded = 'company.recruiter_added';
 
     case ReferentialCreated = 'referential.created';
     case ReferentialUpdated = 'referential.updated';
@@ -99,7 +103,7 @@ enum AuditAction: string
             self::PasswordResetLinkSent, self::LinkEmailFailed, self::AccountActivated, self::PasswordReset,
             self::PasswordChanged => AuditCategory::Comptes,
             self::CompanyCreated, self::CompanyUpdated, self::CompanyProfilesUpdated,
-            self::CompanyCredentialsPrinted => AuditCategory::Entreprises,
+            self::CompanyCredentialsPrinted, self::CompanyRecruiterAdded => AuditCategory::Entreprises,
             self::LearnerCreated, self::LearnerUpdated, self::LearnerCompetencesUpdated,
             self::LearnerBulkDeactivated, self::LearnerBulkCompetenceAdded => AuditCategory::Apprenants,
             self::LearnerCnieViewed => AuditCategory::Cnie,
@@ -115,7 +119,7 @@ enum AuditAction: string
             self::EventCompanyRemoved, self::EventCompanyLocationUpdated, self::EventLearnerRemoved,
             self::EventLearnerReinstated, self::ProgramItemCreated, self::ProgramItemUpdated,
             self::ProgramItemDeleted => AuditCategory::Evenements,
-            self::PassageStarted, self::PassageFinished, self::PassageCancelled => AuditCategory::Passages,
+            self::PassageStarted, self::PassageFinished, self::PassageCancelled, self::EvaluationUpdated => AuditCategory::Passages,
             self::ReferentialCreated, self::ReferentialUpdated, self::ReferentialDeactivated,
             self::ReferentialReactivated, self::ReferentialReordered => AuditCategory::Referentiels,
         };
@@ -188,6 +192,8 @@ enum AuditAction: string
             self::PassageStarted => 'Entretien démarré (passage créé)',
             self::PassageFinished => 'Entretien terminé',
             self::PassageCancelled => 'Passage annulé',
+            self::EvaluationUpdated => 'Évaluation enregistrée',
+            self::CompanyRecruiterAdded => 'Recruteur ajouté par l’entreprise',
             self::ReferentialCreated => 'Référentiel : valeur ajoutée',
             self::ReferentialUpdated => 'Référentiel : valeur modifiée',
             self::ReferentialDeactivated => 'Référentiel : valeur désactivée',
