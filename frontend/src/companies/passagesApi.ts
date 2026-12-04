@@ -1,5 +1,6 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
+import type { Evaluation } from './evaluationApi'
 import { eventLearnerKey, type EventLearnerSheet } from './learnersApi'
 
 /**
@@ -18,6 +19,8 @@ export interface Passage {
   /** Écritures possibles : événement courant, le jour J. */
   can_write: boolean
   learner: EventLearnerSheet
+  /** Évaluation de MON entreprise (T-31) ; null si rien n'a encore été saisi. */
+  evaluation: Evaluation | null
 }
 
 /** Démarrage : une tentative = un identifiant + ses paramètres, gardés ensemble jusqu'à une issue définitive. */

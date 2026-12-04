@@ -114,6 +114,11 @@ export default function AppLayout() {
   // l'historique compris (revue Codex navigation, constat 2 : plus de réouverture au retour).
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  // Écran d'entretien (T-31) : menu entreprise replié en icônes sur ordinateur, pour laisser le CV et la
+  // grille côte à côte ; dépliable à la demande, sans effet sur les autres pages.
+  const interview = location.pathname.startsWith('/entreprise/entretien/')
+  const [menuExpanded, setMenuExpanded] = useState(false)
+  const compact = interview && !menuExpanded
   const [shownPath, setShownPath] = useState(location.pathname)
   if (shownPath !== location.pathname) {
     setShownPath(location.pathname)
@@ -247,24 +252,40 @@ export default function AppLayout() {
             <LogoutIcon />
           </button>
         </header>
-        <aside className="contents md:sticky md:top-0 md:flex md:h-screen md:w-72 md:shrink-0 md:flex-col md:border-r md:border-slate-200 md:bg-white md:p-5">
-          <div className="hidden md:block">
+        <aside
+          className={`contents md:sticky md:top-0 md:flex md:h-screen md:shrink-0 md:flex-col md:border-r md:border-slate-200 md:bg-white md:transition-[width] ${
+            compact ? 'md:w-20 md:items-center md:px-2 md:py-5' : 'md:w-72 md:p-5'
+          }`}
+        >
+          {interview && (
+            <button
+              type="button"
+              onClick={() => setMenuExpanded((v) => !v)}
+              aria-expanded={!compact}
+              aria-label={compact ? 'Déplier le menu' : 'Replier le menu'}
+              title={compact ? 'Déplier le menu' : 'Replier le menu'}
+              className="hidden h-10 w-10 shrink-0 cursor-pointer items-center justify-center self-end rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 md:flex"
+            >
+              <MenuIcon className="h-5 w-5" />
+            </button>
+          )}
+          <div className={compact ? 'hidden' : 'hidden md:block'}>
             <Brand user={user} />
             <CompanyEventCard />
           </div>
           <nav
             aria-label="Navigation principale"
-            className="fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white md:static md:mt-8 md:border-0 md:bg-transparent"
+            className={`fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white md:static md:border-0 md:bg-transparent ${compact ? 'md:mt-4' : 'md:mt-8'}`}
           >
             <ul className="flex justify-around md:flex-col md:gap-1">
               {items.map((item) => (
                 <li key={item.to} className="flex-1 md:flex-none">
-                  <EntrepriseLink item={item} />
+                  <EntrepriseLink item={item} compact={compact} />
                 </li>
               ))}
             </ul>
           </nav>
-          <div className="mt-auto hidden items-center gap-3 border-t border-slate-200 pt-4 md:flex">
+          <div className={`mt-auto hidden items-center gap-3 border-t border-slate-200 pt-4 ${compact ? '' : 'md:flex'}`}>
             <Avatar user={user} />
             <div className="min-w-0">
               <p className="truncate font-semibold">{displayName(user)}</p>
@@ -274,8 +295,8 @@ export default function AppLayout() {
             </div>
           </div>
         </aside>
-        <main className="min-w-0 flex-1 px-4 py-6 md:px-8">
-          <div className="mx-auto max-w-5xl">
+        <main className={`min-w-0 flex-1 px-4 md:px-8 ${interview ? 'py-4' : 'py-6'}`}>
+          <div className={interview ? 'mx-auto max-w-[110rem]' : 'mx-auto max-w-5xl'}>
             {messages}
             <Outlet />
           </div>
@@ -375,20 +396,21 @@ function TabLink({ item }: { item: NavItem }) {
 }
 
 /** Lien entreprise : onglet sur mobile, ligne avec icône dans la barre latérale sur ordinateur. */
-function EntrepriseLink({ item }: { item: NavItem }) {
+function EntrepriseLink({ item, compact = false }: { item: NavItem; compact?: boolean }) {
   const Icon = item.icon
   return (
     <NavLink
       to={item.to}
       end={item.end}
+      title={compact ? item.label : undefined}
       className={({ isActive }) =>
-        `flex flex-col items-center gap-1 px-2 py-3 text-sm font-medium md:flex-row md:gap-3 md:rounded-xl md:px-4 md:text-base ${
+        `flex flex-col items-center gap-1 px-2 py-3 text-sm font-medium md:flex-row md:gap-3 md:rounded-xl md:text-base ${compact ? 'md:justify-center md:px-3' : 'md:px-4'} ${
           isActive ? 'text-indigo-700 md:bg-indigo-50' : 'text-slate-600 hover:text-slate-900 md:hover:bg-slate-100'
         }`
       }
     >
       {Icon && <Icon className="h-6 w-6 md:h-5 md:w-5" />}
-      {item.label}
+      <span className={compact ? 'md:sr-only' : undefined}>{item.label}</span>
     </NavLink>
   )
 }

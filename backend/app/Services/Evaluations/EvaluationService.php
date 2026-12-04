@@ -1,0 +1,323 @@
+<?php
+
+namespace App\Services\Evaluations;
+
+use App\Enums\AuditAction;
+use App\Enums\EvaluationTagType;
+use App\Models\Company;
+use App\Models\CompanyRecruiter;
+use App\Models\Evaluation;
+use App\Models\EvaluationSave;
+use App\Models\Event;
+use App\Models\Passage;
+use App\Models\Referentials\EvaluationTag;
+use App\Models\Referentials\OpportunityType;
+use App\Models\User;
+use App\Services\AuditLogger;
+use App\Services\Events\EventRuleException;
+use App\Services\Passages\PassageRuleException;
+use App\Services\Passages\PassageService;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Sauvegarde automatique de la grille d'évaluation (ENT-05, RG-PAS-11 ; plan T-31 v1.2, § 2.2).
+ *
+ * Chaque appel porte un identifiant (`save_id`) et seulement les rubriques changées, en VALEURS ABSOLUES
+ * (ensembles complets par rubrique). Un renvoi identique (même passage, même contenu) n'est jamais
+ * rejoué ; un identifiant réutilisé ailleurs est refusé (décision 10).
+ *
+ * ORDRE DES VERROUS : `events` (partagé) → `passages` (exclusif) → `evaluation_saves` (lecture
+ * verrouillante) → `companies` (exclusif, seulement si un recruteur est choisi : pris AVANT toute écriture
+ * qui vérifie la clé vers `users`, comme `CompanyService` qui verrouille l'entreprise puis son compte) →
+ * `evaluations` (exclusif) → `opportunity_types` puis `evaluation_tags_ref` nouvellement ajoutées, par
+ * identifiant croissant (partagé, protocole `TagUsage`) → `company_recruiters` choisi (partagé).
+ * L'heure qui décide du jour J est prise APRÈS ces verrous.
+ */
+class EvaluationService
+{
+    private const ATTEMPTS = 3;
+
+    /** Rubriques acceptées (§ 2.2). */
+    public const FIELDS = [
+        'outcome', 'level_technical', 'level_communication', 'level_motivation', 'level_fit', 'comment',
+        'opportunity_ids', 'strength_ids', 'improvement_ids', 'followup_requested', 'recruiter_id',
+    ];
+
+    private const SETS = ['opportunity_ids', 'strength_ids', 'improvement_ids'];
+
+    public function __construct(private readonly AuditLogger $audit, private readonly PassageService $passages) {}
+
+    /**
+     * @param  array<string, mixed>  $changes  rubriques VALIDÉES en forme (contrôleur), clés de FIELDS seulement
+     * @return array{passage: Passage, evaluation: Evaluation|null, replayed: bool}
+     */
+    public function save(User $actor, int $passageId, string $saveId, array $changes): array
+    {
+        $company = $this->passages->companyOf($actor);
+        $changes = self::canonical($changes);
+        $hash = hash('sha256', (string) json_encode($changes, JSON_UNESCAPED_UNICODE));
+        $run = fn () => $this->guarded(fn () => DB::transaction(
+            fn () => $this->saveLocked($actor, $company, $passageId, $saveId, $hash, $changes),
+            self::ATTEMPTS,
+        ));
+
+        try {
+            return $run();
+        } catch (UniqueConstraintViolationException) {
+            // Création concurrente (évaluation ou identifiant) : la transaction perdante est entièrement
+            // annulée, puis une NOUVELLE transaction relit (le renvoi est alors reconnu).
+            return $run();
+        }
+    }
+
+    /**
+     * Forme canonique : rubriques triées, ensembles triés sans doublon, commentaire sans espaces de bord
+     * (vide → null). L'empreinte d'un renvoi identique ne dépend ni de l'ordre ni de l'état courant.
+     *
+     * @param  array<string, mixed>  $changes
+     * @return array<string, mixed>
+     */
+    public static function canonical(array $changes): array
+    {
+        $out = [];
+        foreach (self::FIELDS as $field) {
+            if (! array_key_exists($field, $changes)) {
+                continue;
+            }
+            $value = $changes[$field];
+            if (in_array($field, self::SETS, true)) {
+                $ids = array_values(array_unique(array_map('intval', (array) $value)));
+                sort($ids);
+                $value = $ids;
+            } elseif ($field === 'comment') {
+                $value = $value === null ? null : (trim((string) $value) === '' ? null : trim((string) $value));
+            } elseif ($field === 'followup_requested') {
+                $value = (bool) $value;
+            } elseif ($value !== null && $field !== 'outcome') {
+                $value = (int) $value;
+            }
+            $out[$field] = $value;
+        }
+        ksort($out);
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $changes
+     * @return array{passage: Passage, evaluation: Evaluation|null, replayed: bool}
+     */
+    private function saveLocked(User $actor, Company $company, int $passageId, string $saveId, string $hash, array $changes): array
+    {
+        // 1. Périmètre (404 identique) : passage de l'entreprise du compte, dans l'événement courant.
+        $event = Event::query()->current()->sharedLock()->first();
+        abort_if($event === null, 404);
+        $passage = Passage::query()->whereKey($passageId)
+            ->where('company_id', $company->id)->where('event_id', $event->id)
+            ->lockForUpdate()->first();
+        abort_if($passage === null, 404);
+
+        // 2. Renvoi, AVANT toute création.
+        $known = EvaluationSave::query()->where('user_id', $actor->getKey())->where('save_id', $saveId)->lockForUpdate()->first();
+        if ($known !== null) {
+            if ($known->passage_id !== $passage->id || ! hash_equals($known->payload_hash, $hash)) {
+                throw new SaveConflictException;
+            }
+
+            return ['passage' => $passage, 'evaluation' => $passage->evaluation()->first(), 'replayed' => true];
+        }
+
+        // 3. Fermeture (heure contrôlée plus bas, après tous les verrous).
+        if ($passage->isCancelled()) {
+            throw PassageRuleException::cancelled();
+        }
+        if ($passage->status === Passage::EVALUATED) {
+            throw new PassageRuleException('evaluation_locked', 'Cet entretien est terminé : son évaluation se modifie avec « Modifier l’évaluation ».');
+        }
+
+        // Parents des clés étrangères verrouillés AVANT le contrôle de l'heure (revue du code T-31, constat 1) :
+        // une insertion ne doit plus attendre après ce contrôle. Ordre de T-11 : entreprise, puis compte.
+        // Entreprise en exclusif seulement si un recruteur est choisi (préférence, décision 13).
+        $choosesRecruiter = ($changes['recruiter_id'] ?? null) !== null;
+        $companyRow = Company::query()->whereKey($company->id);
+        $lockedCompany = $choosesRecruiter ? $companyRow->lockForUpdate()->firstOrFail() : null;
+        if ($lockedCompany === null) {
+            $companyRow->sharedLock()->firstOrFail();
+        }
+        User::query()->withTrashed()->whereKey($actor->getKey())->sharedLock()->firstOrFail();
+
+        $evaluation = Evaluation::query()->where('passage_id', $passage->id)->lockForUpdate()->first();
+        $before = $this->state($evaluation);
+
+        // 4. Effets automatiques, puis 5. validation (erreurs réunies, levées après le contrôle du jour J).
+        $after = array_merge($before, array_intersect_key($changes, array_flip(self::FIELDS)));
+        $errors = [];
+        if (! in_array($after['outcome'], Evaluation::OUTCOMES_WITH_OPPORTUNITIES, true)) {
+            if (($changes['opportunity_ids'] ?? []) !== []) {
+                $errors['opportunity_ids'] = 'Les opportunités ne se choisissent qu’avec la suite « Retenu » ou « À l’étude ».';
+            }
+            $after['opportunity_ids'] = [];
+        }
+        if (! $after['followup_requested']) {
+            if ($choosesRecruiter) {
+                $errors['recruiter_id'] = 'Activez d’abord la demande d’entretien complémentaire.';
+            }
+            $after['recruiter_id'] = null;
+        }
+        if (array_key_exists('outcome', $changes) && $changes['outcome'] !== null && ! array_key_exists($changes['outcome'], Evaluation::OUTCOMES)) {
+            $errors['outcome'] = 'Suite envisagée inconnue.';
+        }
+        foreach (array_keys(Evaluation::CRITERIA) as $level) {
+            $value = $changes[$level] ?? null;
+            if ($value !== null && ($value < 1 || $value > 4)) {
+                $errors[$level] = 'Le niveau doit être compris entre 1 et 4.';
+            }
+        }
+        if (array_key_exists('comment', $changes) && $changes['comment'] !== null && mb_strlen($changes['comment']) > Evaluation::COMMENT_MAX) {
+            $errors['comment'] = 'Le commentaire ne peut pas dépasser 2 000 caractères.';
+        }
+
+        $added = array_values(array_diff($after['opportunity_ids'], $before['opportunity_ids']));
+        sort($added);
+        if ($added !== []) {
+            $rows = OpportunityType::query()->whereIn('id', $added)->orderBy('id')->sharedLock()->get()->keyBy('id');
+            foreach ($added as $id) {
+                $row = $rows->get($id);
+                if ($row === null || ! $row->active) {
+                    $errors['opportunity_ids'] = 'Une opportunité choisie n’est plus proposée : actualisez la liste.';
+                }
+            }
+        }
+        // Une étiquette n'appartient qu'à une rubrique (revue du code T-31, constat 4).
+        if (array_intersect($after['strength_ids'], $after['improvement_ids']) !== []) {
+            $errors[array_key_exists('improvement_ids', $changes) ? 'improvement_ids' : 'strength_ids'] = 'Une étiquette ne peut pas être à la fois un point fort et un point à améliorer.';
+        }
+        // Chaque couple rubrique / étiquette ajoutée est contrôlé sur la ligne verrouillée.
+        $addedPairs = [];
+        foreach (['strength_ids' => EvaluationTagType::Strength, 'improvement_ids' => EvaluationTagType::Improvement] as $field => $type) {
+            foreach (array_diff($after[$field], $before[$field]) as $id) {
+                $addedPairs[] = [(int) $id, $field, $type];
+            }
+        }
+        if ($addedPairs !== []) {
+            $ids = array_values(array_unique(array_column($addedPairs, 0)));
+            sort($ids);
+            $rows = EvaluationTag::query()->whereIn('id', $ids)->orderBy('id')->sharedLock()->get()->keyBy('id');
+            foreach ($addedPairs as [$id, $field, $type]) {
+                /** @var EvaluationTag|null $row */
+                $row = $rows->get($id);
+                if ($row === null || $row->type !== $type || ! $row->active) {
+                    $errors[$field] = 'Une étiquette choisie n’est plus proposée : actualisez la liste.';
+                }
+            }
+        }
+        $recruiter = null;
+        if ($choosesRecruiter && ! isset($errors['recruiter_id'])) {
+            $recruiter = CompanyRecruiter::query()->whereKey($changes['recruiter_id'])->where('company_id', $company->id)->sharedLock()->first();
+            if ($recruiter === null) {
+                $errors['recruiter_id'] = 'Ce recruteur n’existe pas.';
+            }
+        }
+
+        // Jour J, avec l'heure prise après le dernier verrou susceptible d'attendre.
+        $now = now();
+        if (! PassageService::isOpen($event, $now)) {
+            throw PassageRuleException::closed();
+        }
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        // 6. Application.
+        $changed = array_keys(array_filter($after, fn ($value, $key) => $value !== $before[$key], ARRAY_FILTER_USE_BOTH));
+        if ($changed !== []) {
+            $evaluation ??= new Evaluation;
+            $columns = array_diff_key($after, array_flip(self::SETS));
+            $evaluation->forceFill($columns + ['passage_id' => $passage->id, 'updated_by' => $actor->getKey()])->save();
+            if (in_array('opportunity_ids', $changed, true)) {
+                $evaluation->opportunities()->sync($after['opportunity_ids']);
+            }
+            if (array_intersect(['strength_ids', 'improvement_ids'], $changed) !== []) {
+                $evaluation->tags()->sync(array_merge($after['strength_ids'], $after['improvement_ids']));
+            }
+        }
+        if ($lockedCompany !== null && $recruiter !== null && $lockedCompany->last_recruiter_id !== $recruiter->id) {
+            $lockedCompany->forceFill(['last_recruiter_id' => $recruiter->id])->save();
+        }
+
+        $mark = new EvaluationSave;
+        $mark->forceFill([
+            'passage_id' => $passage->id, 'user_id' => $actor->getKey(), 'save_id' => $saveId,
+            'payload_hash' => $hash, 'created_at' => $now,
+        ])->save();
+
+        // 7. Journal : une ligne par sauvegarde qui change quelque chose.
+        if ($changed !== []) {
+            $labels = new EvaluationLabels;
+            $old = [];
+            $new = [];
+            foreach ($changed as $field) {
+                $old[$field] = $labels->describe($field, $before[$field]);
+                $new[$field] = $labels->describe($field, $after[$field]);
+            }
+            $this->audit->record(AuditAction::EvaluationUpdated, $passage, $old, $new, actor: $actor);
+        }
+
+        return ['passage' => $passage, 'evaluation' => $evaluation, 'replayed' => false];
+    }
+
+    /**
+     * État comparable d'une évaluation (absente = tout vide).
+     *
+     * @return array<string, mixed>
+     */
+    public function state(?Evaluation $evaluation): array
+    {
+        if ($evaluation === null) {
+            return [
+                'outcome' => null, 'level_technical' => null, 'level_communication' => null, 'level_motivation' => null,
+                'level_fit' => null, 'comment' => null, 'followup_requested' => false, 'recruiter_id' => null,
+                'opportunity_ids' => [], 'strength_ids' => [], 'improvement_ids' => [],
+            ];
+        }
+        $tags = $evaluation->tags()->orderBy('evaluation_tags_ref.id')->get(['evaluation_tags_ref.id', 'evaluation_tags_ref.type']);
+        $ids = fn (EvaluationTagType $type) => $tags->filter(fn (EvaluationTag $t) => $t->type === $type)->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+
+        return [
+            'outcome' => $evaluation->outcome,
+            'level_technical' => $evaluation->level_technical,
+            'level_communication' => $evaluation->level_communication,
+            'level_motivation' => $evaluation->level_motivation,
+            'level_fit' => $evaluation->level_fit,
+            'comment' => $evaluation->comment,
+            'followup_requested' => $evaluation->followup_requested,
+            'recruiter_id' => $evaluation->recruiter_id,
+            'opportunity_ids' => $evaluation->opportunities()->orderBy('opportunity_types.id')->pluck('opportunity_types.id')->map(fn ($id) => (int) $id)->values()->all(),
+            'strength_ids' => $ids(EvaluationTagType::Strength),
+            'improvement_ids' => $ids(EvaluationTagType::Improvement),
+        ];
+    }
+
+    /**
+     * Interblocage ou attente trop longue après les reprises : 409 « réessayez », rien n'est modifié.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $operation
+     * @return T
+     */
+    private function guarded(callable $operation): mixed
+    {
+        try {
+            return $operation();
+        } catch (QueryException $e) {
+            if (! $e instanceof UniqueConstraintViolationException && in_array((int) ($e->errorInfo[1] ?? 0), [1213, 1205], true)) {
+                throw EventRuleException::busy();
+            }
+            throw $e;
+        }
+    }
+}

@@ -127,7 +127,10 @@ class ReferentialService
     public function reorder(ReferentialType $type, array $ids, ?EvaluationTagType $tagType = null): void
     {
         DB::transaction(function () use ($type, $ids, $tagType): void {
-            $rows = $this->group($type, $tagType)->orderBy('position')->orderBy('id')->lockForUpdate()->get();
+            // Verrous par identifiant croissant, comme l'association à une évaluation (T-31, constat 6 de la
+            // revue du plan) ; l'ordre d'affichage est rétabli ensuite en mémoire. 3 essais si interblocage.
+            $rows = $this->group($type, $tagType)->orderBy('id')->lockForUpdate()->get()
+                ->sortBy([['position', 'asc'], ['id', 'asc']])->values();
             $current = $rows->pluck('id')->all();
 
             if (count($ids) !== count(array_unique($ids)) || array_diff($ids, $current) !== [] || count($ids) !== count($current)) {
@@ -154,7 +157,7 @@ class ReferentialService
                 $list = $type->label().($tagType !== null ? ' – '.$tagType->label() : '');
                 $this->audit->record(AuditAction::ReferentialReordered, old: ['liste' => $list, 'ordre' => $before], new: ['liste' => $list, 'ordre' => $after]);
             }
-        });
+        }, 3);
     }
 
     /**

@@ -10,9 +10,9 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Cv\CmeCvClient;
 use App\Services\Cv\HttpCmeCvClient;
+use App\Services\Evaluations\EvaluationTagUsage;
 use App\Services\Learners\LearnerClassUsage;
 use App\Services\Passages\PassageEventUsage;
-use App\Services\Referentials\NoTagUsage;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,9 +29,9 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         // Points d'extension des référentiels (T-02) : apprenants d'une classe (branché par T-12) ;
-        // étiquettes utilisées dans des évaluations (à remplacer par T-31).
+        // étiquettes utilisées dans des évaluations (branché par T-31).
         $this->app->bind(ClassUsage::class, LearnerClassUsage::class);
-        $this->app->bind(TagUsage::class, NoTagUsage::class);
+        $this->app->bind(TagUsage::class, EvaluationTagUsage::class);
         // Passages d'un événement (T-14) : comptage réel branché par T-30 (annulés compris, décision 9).
         $this->app->bind(EventUsage::class, PassageEventUsage::class);
         // API des CV de la plateforme CME (T-22) : simulée dans les tests (Http::fake).
