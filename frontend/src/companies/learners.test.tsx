@@ -19,7 +19,7 @@ function learner(id: number, extra: Partial<EventLearner> = {}): EventLearner {
   return {
     id, first_name: `Prénom${id}`, last_name: `Nom${id}`, email: `apprenant${id}@example.test`,
     filiere: ref(1, 'JAVA'), campus: ref(1, 'YouCode Fictif'), school_class: ref(1, 'Classe Fictive'), promotion: ref(1, 'Promotion Fictive'),
-    has_cv: false, ...extra,
+    has_cv: false, meetings: 0, ...extra,
   }
 }
 

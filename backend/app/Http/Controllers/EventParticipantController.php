@@ -44,6 +44,7 @@ class EventParticipantController extends Controller
             'non_imprimee' => $rows->filter($unprinted),
             default => $rows,
         };
+        // Compte historique de PROTECTION (annulés compris, décision 9 de T-30) : décide `can_remove`.
         $passages = $this->usage->forCompanies($event, $selected->pluck('company_id')->map(fn ($v) => (int) $v)->all());
 
         return response()->json([

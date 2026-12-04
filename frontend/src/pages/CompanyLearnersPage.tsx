@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import CompanyLearnerDialog from '../companies/CompanyLearnerDialog'
 import { eventLearnersQuery, useDebouncedValue, useEventLearners, type EventLearnerFilters } from '../companies/learnersApi'
-import { AlertGlyph, ArrowRightGlyph, Avatar, CalendarGlyph, CapGlyph, ChevronGlyph, CvBadge, EmptyState, FileGlyph, GridGlyph, ListGlyph, PinGlyph, SearchGlyph, SkeletonRows, UsersGlyph, XGlyph } from '../companies/ui'
+import { AlertGlyph, ArrowRightGlyph, Avatar, CalendarGlyph, CapGlyph, CheckGlyph, ChevronGlyph, CvBadge, EmptyState, FileGlyph, GridGlyph, ListGlyph, MeetingBadge, PinGlyph, SearchGlyph, SkeletonRows, UsersGlyph, XGlyph } from '../companies/ui'
 import { formatDate, placementLabel } from '../events/api'
 import { ApiError } from '../lib/api'
 import type { ReferentialType } from '../referentials/config'
@@ -52,6 +52,18 @@ function fromParams(params: URLSearchParams): { filters: EventLearnerFilters; se
 export default function CompanyLearnersPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
+  // Message laissé par l'écran d'entretien (T-30) : lu une seule fois, à l'arrivée.
+  const location = useLocation()
+  const [notice, setNotice] = useState<string | null>(() => {
+    const text = (location.state as { passageNotice?: unknown } | null)?.passageNotice
+    return typeof text === 'string' ? text : null
+  })
+  // Le message n'est montré qu'une fois : il est retiré de l'historique (pas de retour au rechargement).
+  useEffect(() => {
+    if ((location.state as { passageNotice?: unknown } | null)?.passageNotice !== undefined) {
+      navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
+    }
+  }, [location, navigate])
   const [initial] = useState(() => fromParams(params))
   const [filters, setFilters] = useState<EventLearnerFilters>(initial.filters)
   const [searchInput, setSearchInput] = useState(initial.search)
@@ -97,8 +109,10 @@ export default function CompanyLearnersPage() {
     }
     // Saisie en cours enregistrée AVANT de quitter la liste, sans attendre le délai de recherche
     // (revue du code T-24, constat 2) ; une recherche pas encore lancée repart en page 1.
-    navigate({ search: address(searchInput, searchInput === search ? page : 1) }, { replace: true })
-    navigate(`/entreprise/apprenants/${id}`, { state: { fromList: true } })
+    const listSearch = address(searchInput, searchInput === search ? page : 1)
+    navigate({ search: listSearch }, { replace: true })
+    // Adresse de la liste transmise à la fiche, puis à l'écran d'entretien (retour avec les filtres, T-30).
+    navigate(`/entreprise/apprenants/${id}`, { state: { fromList: true, listUrl: `/entreprise/apprenants${listSearch ? `?${listSearch}` : ''}` } })
   }
 
   // Apprenant devenu indisponible pendant la fenêtre (revue du code T-24, constat 3) : fenêtre fermée,
@@ -249,6 +263,15 @@ export default function CompanyLearnersPage() {
         )}
       </div>
 
+      {notice && (
+        <p role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900 ring-1 ring-emerald-200 motion-safe:animate-fade-in">
+          <CheckGlyph className="h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1">{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Fermer le message" className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-emerald-800 hover:bg-emerald-100">
+            <XGlyph className="h-4 w-4" />
+          </button>
+        </p>
+      )}
       {gone && (
         <p ref={goneRef} tabIndex={-1} role="alert" className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200 focus:outline-none">
           <AlertGlyph className="h-4 w-4 shrink-0" />
@@ -302,9 +325,10 @@ export default function CompanyLearnersPage() {
                       {l.filiere.label} · {l.campus.label}
                     </span>
                     {l.email && <span className="block break-all text-sm text-slate-500">{l.email}</span>}
-                    {l.has_cv && (
-                      <span className="block pt-1">
-                        <CvBadge />
+                    {(l.has_cv || l.meetings > 0) && (
+                      <span className="flex flex-wrap gap-1.5 pt-1">
+                        {l.meetings > 0 && <MeetingBadge count={l.meetings} />}
+                        {l.has_cv && <CvBadge />}
                       </span>
                     )}
                   </span>
@@ -323,7 +347,10 @@ export default function CompanyLearnersPage() {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <Avatar id={l.id} first={l.first_name} last={l.last_name} size="md" square />
-                      {l.has_cv && <CvBadge />}
+                      <span className="flex flex-col items-end gap-1.5">
+                        {l.meetings > 0 && <MeetingBadge count={l.meetings} />}
+                        {l.has_cv && <CvBadge />}
+                      </span>
                     </div>
                     <h2 className="mt-3 break-words text-base font-bold text-slate-900 group-hover:text-indigo-800">
                       {l.first_name} {l.last_name}
@@ -372,6 +399,7 @@ export default function CompanyLearnersPage() {
                     <th className="px-5 pb-0 pt-1 font-semibold">Campus</th>
                     <th className="px-5 pb-0 pt-1 font-semibold">Classe</th>
                     <th className="px-5 pb-0 pt-1 font-semibold">CV</th>
+                    <th className="px-5 pb-0 pt-1 font-semibold">Rencontres</th>
                     <th className="w-10 px-3 pb-0 pt-1">
                       <span className="sr-only">Ouvrir</span>
                     </th>
@@ -404,6 +432,7 @@ export default function CompanyLearnersPage() {
                     <td className={`${cell} text-slate-700`}>{l.campus.label}</td>
                     <td className={`${cell} text-slate-700`}>{l.school_class.label}</td>
                     <td className={cell}>{l.has_cv ? <CvBadge /> : <span className="text-slate-400">—</span>}</td>
+                    <td className={cell}>{l.meetings > 0 ? <MeetingBadge count={l.meetings} /> : <span className="text-slate-400">—</span>}</td>
                     <td className={`${cell} rounded-r-2xl border-r !px-3 text-slate-300 group-hover:text-indigo-600`}>
                       <ChevronGlyph className="h-5 w-5 transition group-hover:translate-x-0.5" />
                     </td>

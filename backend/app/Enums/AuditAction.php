@@ -79,6 +79,11 @@ enum AuditAction: string
     case ProgramItemUpdated = 'program.item_updated';
     case ProgramItemDeleted = 'program.item_deleted';
 
+    // Passages (ENT-04, T-30). Jamais de donnée d'évaluation dans ces lignes.
+    case PassageStarted = 'passage.started';
+    case PassageFinished = 'passage.finished';
+    case PassageCancelled = 'passage.cancelled';
+
     case ReferentialCreated = 'referential.created';
     case ReferentialUpdated = 'referential.updated';
     case ReferentialDeactivated = 'referential.deactivated';
@@ -110,6 +115,7 @@ enum AuditAction: string
             self::EventCompanyRemoved, self::EventCompanyLocationUpdated, self::EventLearnerRemoved,
             self::EventLearnerReinstated, self::ProgramItemCreated, self::ProgramItemUpdated,
             self::ProgramItemDeleted => AuditCategory::Evenements,
+            self::PassageStarted, self::PassageFinished, self::PassageCancelled => AuditCategory::Passages,
             self::ReferentialCreated, self::ReferentialUpdated, self::ReferentialDeactivated,
             self::ReferentialReactivated, self::ReferentialReordered => AuditCategory::Referentiels,
         };
@@ -179,6 +185,9 @@ enum AuditAction: string
             self::ProgramItemCreated => 'Programme : créneau ajouté',
             self::ProgramItemUpdated => 'Programme : créneau modifié',
             self::ProgramItemDeleted => 'Programme : créneau supprimé',
+            self::PassageStarted => 'Entretien démarré (passage créé)',
+            self::PassageFinished => 'Entretien terminé',
+            self::PassageCancelled => 'Passage annulé',
             self::ReferentialCreated => 'Référentiel : valeur ajoutée',
             self::ReferentialUpdated => 'Référentiel : valeur modifiée',
             self::ReferentialDeactivated => 'Référentiel : valeur désactivée',

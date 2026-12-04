@@ -25,6 +25,7 @@ use App\Http\Controllers\LearnerController;
 use App\Http\Controllers\LearnerImportController;
 use App\Http\Controllers\MyCompanyController;
 use App\Http\Controllers\MyEventController;
+use App\Http\Controllers\MyPassageController;
 use App\Http\Controllers\ReferentialController;
 use App\Http\Controllers\StaffAccountController;
 use Illuminate\Support\Facades\Route;
@@ -168,6 +169,18 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
         Route::get('/me/event-learners/{id}', [CompanyLearnerController::class, 'show'])->whereNumber('id')->name('me.event-learners.show');
         Route::post('/me/event-learners/{id}/cv/link', [CvConsultationController::class, 'companyLink'])->whereNumber('id')
             ->middleware(['permission:'.Permission::CvView->value, 'no.store'])->name('me.event-learners.cv.link');
+    });
+
+    // Passages de l'entreprise (ENT-04, T-30) : rôle entreprise ET permission ; entreprise et événement
+    // courant déduits du compte ; inexistant, étranger ou hors événement courant → même 404.
+    Route::middleware('role:entreprise')->group(function () {
+        Route::middleware('permission:'.Permission::PassagesCreate->value)->group(function () {
+            Route::post('/me/passages', [MyPassageController::class, 'store'])->name('me.passages.store');
+            Route::get('/me/passages/{id}', [MyPassageController::class, 'show'])->whereNumber('id')->name('me.passages.show');
+            Route::post('/me/passages/{id}/finish', [MyPassageController::class, 'finish'])->whereNumber('id')->name('me.passages.finish');
+        });
+        Route::post('/me/passages/{id}/cancel', [MyPassageController::class, 'cancel'])->whereNumber('id')
+            ->middleware('permission:'.Permission::PassagesCancel->value)->name('me.passages.cancel');
     });
 
     // « Mon CV » de l'apprenant (APP-03, T-21) : état et lien de SON CV seulement.

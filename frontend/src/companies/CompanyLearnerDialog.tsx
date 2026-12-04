@@ -1,7 +1,9 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
-import CompanyLearnerSheet, { InterviewAction } from './CompanyLearnerSheet'
+import { useLocation } from 'react-router'
+import CompanyLearnerSheet from './CompanyLearnerSheet'
+import InterviewAction from './InterviewAction'
 import { XGlyph } from './ui'
 
 const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
@@ -15,6 +17,8 @@ const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tab
  */
 export default function CompanyLearnerDialog({ id, onClose, onGone, returnTo }: { id: number; onClose: () => void; onGone?: () => void; returnTo: HTMLElement | null }) {
   const box = useRef<HTMLDivElement>(null)
+  // La liste est sous la fenêtre : son adresse (recherche, filtres, page) sert de retour après l'entretien.
+  const location = useLocation()
   const closeRef = useRef(onClose)
   useEffect(() => {
     closeRef.current = onClose
@@ -91,7 +95,7 @@ export default function CompanyLearnerDialog({ id, onClose, onGone, returnTo }: 
           <CompanyLearnerSheet id={id} titleId={titleId} layout="dialog" onGone={onGone} />
         </div>
         <div className="border-t border-slate-200 bg-white px-5 py-3">
-          <InterviewAction describedBy={`${titleId}-entretien`} />
+          <InterviewAction key={id} learnerId={id} describedBy={`${titleId}-entretien`} listUrl={`${location.pathname}${location.search}`} />
         </div>
       </div>
     </div>,

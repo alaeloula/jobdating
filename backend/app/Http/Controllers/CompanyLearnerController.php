@@ -4,10 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Http\Resources\CompanyLearnerResource;
 use App\Http\Resources\CompanyLearnerSheetResource;
+use App\Models\Company;
+use App\Models\Event;
 use App\Models\Learner;
 use App\Models\User;
 use App\Services\Companies\CompanyLearnerDirectory;
 use App\Services\Companies\CompanyLearnerScope;
+use App\Services\Passages\CompanyMeetings;
+use App\Services\Passages\PassageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -36,7 +40,17 @@ class CompanyLearnerController extends Controller
         ])->find($id);
         abort_if($learner === null || ! $this->scope->includes($viewer, $learner), 404);
 
-        return response()->json(['data' => (new CompanyLearnerSheetResource($learner))->resolve($request)]);
+        // Rencontres de CETTE entreprise (T-30) : nombre, dernière, et démarrage possible (jour J).
+        /** @var Company $company */
+        $company = $this->scope->company($viewer);
+        /** @var Event $event */
+        $event = Event::query()->current()->firstOrFail();
+        $learner->loadCount(['passages as meetings' => CompanyMeetings::constraint($event->id, $company->id)]);
+
+        return response()->json(['data' => (new CompanyLearnerSheetResource($learner))->resolve($request) + [
+            'last_meeting' => CompanyMeetings::last($event->id, $company->id, $learner->id),
+            'can_start' => PassageService::isOpen($event),
+        ]]);
     }
 
     public function index(Request $request): JsonResponse

@@ -13,6 +13,8 @@ export interface EventLearner {
   school_class: { id: number; label: string }
   promotion: { id: number; label: string }
   has_cv: boolean
+  /** Rencontres non annulées de MON entreprise avec cet apprenant (T-30, « Rencontré × n »). */
+  meetings: number
 }
 
 export type EventLearnersResponse =
@@ -90,6 +92,10 @@ export function avatarColor(id: number): string {
 export interface EventLearnerSheet extends Omit<EventLearner, 'has_cv'> {
   competences: { id: number; label: string }[]
   cv: { version: string; added_at: string; source: 'televerse' | 'plateforme_cme' } | null
+  /** Dernière rencontre non annulée de mon entreprise (T-30) ; absente dans la projection d'un passage. */
+  last_meeting?: { id: number; started_at: string; status: 'a_evaluer' | 'evalue' } | null
+  /** Démarrage possible : événement courant, le jour J (T-30). */
+  can_start?: boolean
 }
 
 export const eventLearnerKey = (id: number) => ['event-learner', id] as const

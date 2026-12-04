@@ -35,6 +35,8 @@ class CompanyLearnerResource extends JsonResource
             'school_class' => self::ref($class),
             'promotion' => self::ref($learner->promotion),
             'has_cv' => (bool) $learner->getAttribute('cv_exists'),
+            // Rencontres non annulées de l'entreprise connectée (T-30), jamais celles d'une autre.
+            'meetings' => (int) ($learner->getAttribute('meetings') ?? 0),
         ];
     }
 

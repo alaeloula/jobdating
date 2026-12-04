@@ -10,7 +10,8 @@ use App\Models\Learner;
  * Point d'extension (T-14) : passages d'un événement. Chaque occurrence compte, avec ou sans
  * évaluation, sans regrouper les rencontres d'un même couple, et toujours DANS l'événement donné.
  *
- * L'implémentation par défaut répond 0. T-30 DOIT la remplacer (liaison dans AppServiceProvider).
+ * Implémentation : `PassageEventUsage` (T-30). Compte historique de PROTECTION, passages annulés
+ * compris (décision 9 du plan T-30) : jamais un nombre de rencontres (voir `Passage::counted()`).
  *
  * Protocole de concurrence : l'appelant d'un retrait, d'une suppression ou d'un changement de date
  * détient un verrou FOR UPDATE sur la ligne de l'événement. T-30 DOIT, dans une seule transaction,

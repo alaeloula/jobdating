@@ -5,6 +5,7 @@ namespace App\Services\Companies;
 use App\Models\Learner;
 use App\Models\User;
 use App\Services\Learners\LearnerFilters;
+use App\Services\Passages\CompanyMeetings;
 use Illuminate\Pagination\LengthAwarePaginator;
 
 /**
@@ -39,6 +40,8 @@ final class CompanyLearnerDirectory
             ->participatingIn($context['id'])
             ->with(['user', 'campus', 'promotion', 'schoolClass.filiere'])
             ->withExists('cv')
+            // « Rencontré × n » (T-30) : passages non annulés de CETTE entreprise, une sous-requête.
+            ->withCount(['passages as meetings' => CompanyMeetings::constraint($context['id'], $company->id)])
             ->orderBy('users.last_name')->orderBy('users.first_name')->orderBy('learners.id');
 
         return ['state' => 'open', 'context' => $context, 'page' => $query->paginate(self::PER_PAGE, page: $page)];

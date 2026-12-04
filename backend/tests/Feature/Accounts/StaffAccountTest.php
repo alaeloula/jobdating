@@ -37,7 +37,8 @@ class StaffAccountTest extends TestCase
     {
         parent::setUp();
         $this->seed(RolesAndPermissionsSeeder::class);
-        $this->admin = User::factory()->withRole(Role::Administrateur)->create(['first_name' => 'Ada', 'last_name' => 'Admin']);
+        $this->admin = User::factory()->withRole(Role::Administrateur)->create(['first_name' => 'Ada', 'last_name' => 'Admin', 'email' => 'ada.admin@example.test']);
+        // E-mail fixe, sans chiffre : la recherche « 0 » ne doit pas le trouver par hasard (revue du code T-30, constat 3).
         $this->withHeader('Origin', 'http://localhost');
     }
 
