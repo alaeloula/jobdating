@@ -942,13 +942,19 @@ describe('Modifier l’évaluation (T-32)', () => {
     fireEvent.click(button('Projets solides'))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     await waitFor(() => expect(screen.queryByText('Étiquette refusée.')).not.toBeInTheDocument())
+    // Recette du 05/12 : le message du haut disparaît aussi dès la correction, sans attendre un nouveau clic.
+    await waitFor(() => expect(screen.queryByText(/Un choix a été refusé/)).not.toBeInTheDocument())
     save()
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
   })
 
   it('refus pendant un premier essai, second clic sans correction : toujours pas de retour', async () => {
     const pending = deferred()
-    evaluated(undefined, { 'PATCH /me/passages/7/evaluation': () => pending.promise })
+    // Première sauvegarde retenue puis refusée ; les suivantes sont acceptées (une réponse ne se lit qu'une fois).
+    evaluated(undefined, {
+      'PATCH /me/passages/7/evaluation': (body, n) =>
+        n === 1 ? pending.promise : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude', level_fit: 2 }), body ?? {}), saved_at: 'x', replayed: false }),
+    })
     const router = renderAt()
     fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
     save()
@@ -960,6 +966,10 @@ describe('Modifier l’évaluation (T-32)', () => {
     expect(screen.getByText(/Un choix a été refusé/)).toBeInTheDocument()
     expect(screen.getByText('Étiquette refusée.')).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
+    // Correction pendant l'attente (refus reçu PENDANT la finalisation) : le message du haut disparaît aussi.
+    fireEvent.click(button('Projets solides'))
+    await waitFor(() => expect(screen.queryByText('Étiquette refusée.')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/Un choix a été refusé/)).not.toBeInTheDocument())
   })
 
   it.each([

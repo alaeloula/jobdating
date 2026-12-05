@@ -386,8 +386,27 @@ function Body({
     window.addEventListener('pointerup', up)
   }
 
+  /**
+   * Message « choix refusé » d'une finalisation : retiré dès que plus aucun refus n'est affiché sous les
+   * rubriques (recette du 05/12 : il restait visible après la correction, jusqu'au clic suivant).
+   * `seen` : un refus a bien été affiché depuis ce message ; sans cela, rien n'est retiré.
+   */
+  const refusal = useRef<{ seen: boolean } | null>(null)
+  const hasErrors = Object.keys(autosave.errors).length > 0
+  useEffect(() => {
+    const current = refusal.current
+    if (!current) return
+    if (hasErrors) current.seen = true
+    else if (current.seen) {
+      refusal.current = null
+      setMessage(null)
+    }
+    // `message` : relu après l'affichage du message, quand le refus est arrivé pendant l'attente.
+  }, [hasErrors, message, setMessage])
+
   /** Message d'une finalisation qui n'a pas abouti ; fermeture : la raison déjà affichée suffit. */
   const failure = (result: Exclude<FlushResult, 'saved'>, what: string): string | null => {
+    refusal.current = result === 'rejected' ? { seen: false } : null
     if (result === 'closed') return null
     if (result === 'rejected') return `Un choix a été refusé : ${what}. Corrigez-le ou choisissez une autre valeur.`
     return `Des choix ne sont pas encore sauvegardés : ${what}. Réessayez dans un instant.`
