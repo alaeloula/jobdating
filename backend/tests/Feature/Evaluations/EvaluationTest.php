@@ -403,11 +403,60 @@ class EvaluationTest extends TestCase
     public function test_fermetures(): void
     {
         $this->save(['comment' => 'x'], passage: $this->passage(status: Passage::CANCELLED))->assertStatus(409)->assertJsonPath('code', 'passage_cancelled');
-        $this->save(['comment' => 'x'], passage: $this->passage(status: Passage::EVALUATED))->assertStatus(409)->assertJsonPath('code', 'evaluation_locked');
         $this->at('00:00:00', '2026-12-16');
         $this->save(['comment' => 'x'])->assertStatus(409)->assertJsonPath('code', 'passage_closed');
+        $this->save(['comment' => 'x'], passage: $this->passage(status: Passage::EVALUATED))->assertStatus(409)->assertJsonPath('code', 'passage_closed');
+        $this->assertSame(0, Evaluation::query()->count());
         $this->as()->getJson("/api/v1/me/passages/{$this->passage->id}")->assertOk();
         $this->assertSame(0, EvaluationSave::query()->count());
+    }
+
+    // ---------------------------------------------------------------- Modifier l'évaluation (T-32)
+
+    public function test_modifier_un_passage_evalue_le_jour_j(): void
+    {
+        $this->at('10:20:00');
+        $this->as()->postJson("/api/v1/me/passages/{$this->passage->id}/finish")->assertOk();
+        $this->save(['outcome' => 'a_l_etude', 'comment' => 'Avant'])->assertOk();
+        $before = $this->passage->fresh();
+        $this->assertNotNull($before?->ended_at);
+        $traces = $this->traces();
+
+        $this->at('11:45:00');
+        $this->save([
+            'outcome' => 'retenu', 'comment' => 'Après', 'status' => Passage::TO_EVALUATE, 'ended_at' => null,
+            'started_at' => '2026-12-15 08:00:00', 'learner_id' => $this->learner()->id, 'company_id' => $this->company('Autre')->id,
+        ])->assertOk()->assertJsonPath('data.outcome', 'retenu')->assertJsonPath('data.comment', 'Après');
+
+        $after = $this->passage->fresh();
+        $this->assertSame(
+            [$before->status, $before->started_at->toIso8601String(), $before->ended_at?->toIso8601String(), $before->learner_id, $before->company_id, $before->event_id],
+            [$after?->status, $after?->started_at->toIso8601String(), $after?->ended_at?->toIso8601String(), $after?->learner_id, $after?->company_id, $after?->event_id],
+        );
+        $this->assertSame(Passage::EVALUATED, $after?->status);
+        $this->assertSame(1, Passage::query()->count());
+        $this->assertSame(1, Evaluation::query()->count());
+
+        $this->assertSame($traces + 1, $this->traces());
+        $log = AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->latest('id')->firstOrFail();
+        $this->assertSame(['À l’étude', 'Avant'], [$log->old_values['outcome'] ?? null, $log->old_values['comment'] ?? null]);
+        $this->assertSame(['Retenu', 'Après'], [$log->new_values['outcome'] ?? null, $log->new_values['comment'] ?? null]);
+
+        $this->as()->getJson("/api/v1/me/passages/{$this->passage->id}")->assertOk()
+            ->assertJsonPath('data.status', Passage::EVALUATED)->assertJsonPath('data.evaluation.outcome', 'retenu');
+    }
+
+    public function test_modifier_sans_changement_ou_renvoi_sans_nouvelle_trace(): void
+    {
+        $evaluated = $this->passage(status: Passage::EVALUATED);
+        $id = (string) Str::uuid();
+        $this->save(['level_fit' => 2], $id, $evaluated)->assertOk();
+        $traces = $this->traces();
+
+        $this->save(['level_fit' => 2], $id, $evaluated)->assertOk();
+        $this->save(['level_fit' => 2], passage: $evaluated)->assertOk();
+        $this->assertSame($traces, $this->traces());
+        $this->assertSame(2, $this->evaluation($evaluated)?->level_fit);
     }
 
     // ---------------------------------------------------------------- Journal

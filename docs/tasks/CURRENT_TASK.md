@@ -1,44 +1,35 @@
-# Tâche courante – T-31 (JD-28) : grille d'évaluation avec sauvegarde automatique
+# Tâche courante – T-32 (JD-29) : compléter, modifier, annuler un passage
 
-Branche : `feature/T-31-evaluation` (base `develop`, `ba6f769`).
+Branche : `feature/T-32-modifier` (base `develop`, `31c7a5c`).
 
 Pas de `US-XXX.md` : ce fichier sert de référence (processus du 14/11). Sprint S4 « Rencontre et évaluation ».
 
 ## Références
 
-- CDC V2 : **ENT-05** (grille, RG-EVA-01 à 04, 07, 08), RG-EVA-05, 06, 09, 10 (ENT-06), **RG-PAS-11** et ENT-04 « perte de connexion », PC-23, PC-40, PC-42, modèle `evaluations` et `evaluation_tags` (8.2).
-- Présentation V2, évolution 1 : rubrique 6 « Entretien complémentaire », **RG-EVA-11 à 15**, RG-SUI-01 (le suivi lui-même relève de T-44, JD-50).
-- DECISIONS : 16/11 (rubrique 6 conservée telle que dans la V2 ; suivi des passages CME), 03/12 (T-30 : jour J, passages annulés).
-- Maquettes : `entreprise-05-entretien-en-cours`, `entreprise-ordi-03-entretien`, V2 figures 1 et 2 (rubrique 6, ajout d'un recruteur).
-- Code : écran `/entreprise/entretien/:id` (T-30, zone « Grille d'évaluation : disponible prochainement »), `PassageService` (verrous, jour J), référentiels `opportunity_types` et `evaluation_tags_ref` (T-02), contrat `TagUsage` (à remplacer par T-31, protocole de verrou), modèle `CompanyRecruiter` et table `company_recruiters` (T-11).
+- CDC V2 : **ENT-06** (compléter, modifier, annuler ; RG-EVA-05, 06, 09, 10 ; critères d'acceptation), RG-PAS-07, RG-PAS-10, RG-PAS-12, PC-06, **PC-41**.
+- Maquette : `entreprise-06-modifier-evaluation` (« Modifier l'évaluation » : bandeau « Passage du HH:MM · évalué », grille pré-remplie, « Chaque choix est sauvegardé automatiquement »).
+- DECISIONS : 03/12 (T-30 : jour J, passages annulés), 04/12 (T-31 : grille, recruteurs, écran d'entretien).
+- Code : écran `/entreprise/entretien/:id` et grille (T-31 : passage « Évalué » affiché en lecture ; refus serveur `evaluation_locked`) ; fiche apprenant (T-30 : encadré « Déjà rencontré à HH:MM », bouton « Reprendre ») ; `EvaluationService` ; `PassageService::cancel` (annulation déjà possible sur « À évaluer » et « Évalué », le jour J).
 
-## Grille (ENT-05 + V2)
+## Ce que dit la référence
 
-1. Suite envisagée : Retenu · À l'étude · Non retenu (choix unique, valeurs fixes).
-2. Opportunité envisagée : choix multiple (référentiel), affichée si Retenu ou À l'étude ; masquée **et vidée** si Non retenu (RG-EVA-07).
-3. Quatre critères à 4 niveaux décrits (fixes) : compétences techniques, communication, motivation, adéquation ; niveau rappelé en toutes lettres.
-4. Points forts / à améliorer : étiquettes (référentiel), choix multiple.
-5. Commentaire : 2 000 caractères maximum.
-6. Entretien complémentaire : interrupteur indépendant de la suite ; recruteur de l'entreprise (dernier utilisé proposé), ajout d'un recruteur (nom, e-mail, téléphone obligatoires ; fonction facultative) ou « Recruteur non précisé ».
+- **Compléter** (passage « À évaluer ») : rouvre **le même passage**, avec les valeurs déjà saisies ; « Terminer l'entretien » le passe à « Évalué ».
+- **Modifier l'évaluation** (passage « Évalué ») : écran « Modifier l'évaluation », pré-rempli ; seules les rubriques de l'évaluation changent (ni apprenant, ni heure, ni statut) ; chaque modification est journalisée.
+- **Annuler** : depuis le détail du passage, après confirmation, le jour J.
+- **Après le jour J** : l'entreprise consulte seulement ; modification refusée avec un message explicite. L'administrateur (ADM-10) relève de T-43.
+- « Compléter » et « Modifier » ne créent jamais de passage (RG-EVA-10).
 
-Tous les champs sont facultatifs ; chaque choix est enregistré sur le serveur (« Non sauvegardé, nouvelle tentative… » en cas d'échec).
+## Points à trancher (proposés le 04/12)
 
-## État (04/12)
-
-Code terminé ; plan `docs/tasks/PLAN-T-31.md` v1.2 ; revue, contre-revue et six vérifications Codex, dernière « À fusionner » ; DECISIONS du 04/12 (trois lignes). Commit et PR vers `develop`.
-
-## Points tranchés (validés le 04/12)
-
-1. **Périmètre** : grille complète (rubriques 1 à 6) sur l'écran d'entretien d'un passage « À évaluer », le jour J. Pour un passage « Évalué » : évaluation affichée **en lecture** ; « Modifier l'évaluation » et « Compléter » depuis « Mes passages » restent pour T-32 / T-33. Le **suivi** CME créé par une demande d'entretien complémentaire (RG-SUI) reste pour T-44 : T-31 enregistre seulement la demande et le recruteur.
-2. **Sauvegarde** : une écriture par choix (champ modifié seulement), envoyées **une par une dans l'ordre** ; commentaire envoyé après une courte pause de frappe (≈ 1 s) et en quittant le champ ; nouvelle tentative automatique en cas d'échec. Deux recruteurs sur le même passage : la dernière valeur reçue pour un champ l'emporte.
-3. **Journal** (RG-EVA-06) : une ligne par sauvegarde réelle, avec les champs changés (ancienne et nouvelle valeur) ; aucune ligne pour une sauvegarde sans changement.
-4. **Choix toujours modifiables pendant l'entretien** (précision du 04/12) : aucun choix n'est verrouillé après une sélection ; le recruteur change d'avis librement (autre suite, autre niveau, étiquette retirée ou ajoutée, commentaire modifié, demande d'entretien complémentaire désactivée), et chaque changement est sauvegardé. Un choix unique (suite, niveau) peut aussi être **retiré** en appuyant de nouveau dessus (retour à « Non renseigné »). Cas distinct : une étiquette ou une opportunité **désactivée par l'équipe CME dans « Référentiels »** n'est plus proposée ; si elle avait déjà été choisie pour ce passage, elle reste affichée et peut être retirée.
-5. **Recruteurs** : dans T-31, l'entreprise peut **ajouter** un recruteur depuis la grille ; ni modification ni suppression (à décider plus tard). « Dernier recruteur utilisé » = celui de la dernière demande d'entretien complémentaire de l'entreprise.
-6. **Écriture fermée** après le jour J et sur un passage annulé (comme T-30) ; lecture de l'évaluation par son entreprise tant que l'événement reste courant.
+1. **Contradiction CDC / maquette** : ENT-06 dit « Enregistrer les modifications valide », la maquette 06 dit « Chaque choix est sauvegardé automatiquement ». Proposition : **sauvegarde automatique** comme T-31 (même grille, PC-42), plus un bouton **« Enregistrer les modifications »** qui sert de finalisation (attend que tout soit sauvegardé, puis revient à la liste avec un message). Le statut reste « Évalué », l'heure de fin ne change pas.
+2. **Écran** : même adresse `/entreprise/entretien/:id`, en mode « Modifier l'évaluation » pour un passage « Évalué » (titre, bandeau de la maquette 06, bouton « Enregistrer les modifications » à la place de « Terminer ») ; mode « Entretien en cours » inchangé pour « À évaluer ».
+3. **Points d'entrée dans T-32** : la fiche apprenant (encadré « Déjà rencontré ») propose **« Compléter »** pour un passage « À évaluer » (remplace « Reprendre ») et **« Modifier l'évaluation »** pour un passage « Évalué ». « Mes passages » (avec « Compléter » / « Modifier » par ligne) reste dans T-33.
+4. **Serveur** : la sauvegarde de l'évaluation est autorisée sur un passage « Évalué » le jour J (fin du refus `evaluation_locked`) ; mêmes contrôles qu'en T-31 (périmètre, jour J après les verrous, identifiant de sauvegarde, journal).
+5. **Annuler** : inchangé (déjà présent sur les deux états depuis T-30), visible aussi en mode « Modifier ».
 
 ## Hors périmètre
 
-- Modifier l'évaluation d'un passage « Évalué », Compléter (T-32) ; « Mes passages » et tableau de bord (T-33) ; suivi CME et statut de suivi (T-44) ; saisie par l'administrateur (T-43) ; statistiques (T-5x).
+- « Mes passages », tableau de bord (T-33) ; saisie ou modification par l'administrateur après le jour J (T-43) ; suivi CME (T-44).
 
 ## Contrôles locaux (MySQL Docker démarré ; une seule suite backend à la fois)
 

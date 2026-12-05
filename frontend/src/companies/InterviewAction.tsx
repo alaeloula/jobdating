@@ -8,10 +8,17 @@ import { AlertGlyph, HistoryGlyph, PlayGlyph, PlusGlyph, Spinner } from './ui'
 
 const STATUS_LABEL = { a_evaluer: 'à évaluer', evalue: 'évalué' } as const
 
+/** Bouton d'ouverture du dernier passage (plan T-32 v1.2, § 3.2) : jamais de création. */
+const OPEN_LABEL = {
+  a_evaluer: { open: 'Compléter', read: 'Voir le passage' },
+  evalue: { open: 'Modifier l’évaluation', read: 'Voir l’évaluation' },
+} as const
+
 /**
  * Action principale de la fiche (maquettes entreprise-03 et 04 ; plan T-30 v1.3, §§ 3.1 et 3.4).
- * « Démarrer » crée le passage côté serveur puis ouvre l'écran d'entretien ; « Reprendre » rouvre le
- * dernier passage sans rien créer ; « Nouvel entretien » demande une confirmation (ENT-03).
+ * « Démarrer » crée le passage côté serveur puis ouvre l'écran d'entretien ; « Compléter », « Modifier
+ * l'évaluation » (jour J) ou « Voir… » (après) rouvrent le dernier passage sans rien créer (T-32) ;
+ * « Nouvel entretien » demande une confirmation (ENT-03).
  *
  * Une tentative garde son identifiant tant que son issue reste incertaine (réseau, serveur occupé) :
  * « Réessayer » renvoie le même, et le serveur rend le même passage. Une issue définitive l'abandonne.
@@ -159,7 +166,7 @@ export default function InterviewAction({ learnerId, describedBy, listUrl }: { l
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex">
             <button type="button" className={secondary} onClick={() => navigate(`/entreprise/entretien/${last.id}`, { state: { listUrl } })}>
-              Reprendre
+              {OPEN_LABEL[last.status][canStart ? 'open' : 'read']}
             </button>
             {canStart && (
               <button type="button" className={primary} disabled={pending} onClick={() => setConfirming(true)}>

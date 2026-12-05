@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Evaluations;
 
+use App\Enums\AuditAction;
 use App\Enums\EvaluationTagType;
 use App\Enums\ReferentialType;
 use App\Enums\Role;
+use App\Models\AuditLog;
 use App\Models\Company;
 use App\Models\CompanyRecruiter;
 use App\Models\Evaluation;
@@ -191,17 +193,41 @@ class EvaluationConcurrencyTest extends TestCase
         $this->assertSame(0, Evaluation::query()->count());
     }
 
-    public function test_sauvegarde_pendant_terminer_refusee(): void
+    public function test_sauvegarde_pendant_terminer_acceptee_apres_la_fin(): void
     {
         $child = $this->inChild(fn () => $this->saveAs(['comment' => 'Tardif']));
 
         DB::beginTransaction();
-        app(PassageService::class)->finish($this->owner, $this->passage->id);
+        $finished = app(PassageService::class)->finish($this->owner, $this->passage->id);
         $this->release($child);
         DB::commit();
         $this->finish($child);
 
-        $this->assertSame('409 : evaluation_locked', file_get_contents($this->outcome));
+        // T-32 : un passage « Évalué » reste modifiable le jour J ; la fin n'est pas déplacée.
+        $this->assertSame('200', file_get_contents($this->outcome));
+        $this->assertSame('Tardif', Evaluation::query()->sole()->comment);
+        $passage = $this->passage->fresh();
+        $this->assertSame(Passage::EVALUATED, $passage?->status);
+        $this->assertSame($finished->ended_at?->toIso8601String(), $passage?->ended_at?->toIso8601String());
+    }
+
+    public function test_annulation_pendant_une_modification_attend_puis_annule(): void
+    {
+        $this->passage->forceFill(['status' => Passage::EVALUATED, 'ended_at' => now()])->save();
+        $this->saveAs(['comment' => 'Avant']);
+        $child = $this->inChild(fn () => app(PassageService::class)->cancel(User::query()->findOrFail($this->owner->id), $this->passage->id));
+
+        DB::beginTransaction();
+        $this->saveAs(['comment' => 'Modifié']);
+        $this->release($child);
+        DB::commit();
+        $this->finish($child);
+
+        // Sauvegarde d'abord : les deux réussissent ; le passage annulé garde son évaluation et son journal.
+        $this->assertSame('ok', file_get_contents($this->outcome));
+        $this->assertSame(Passage::CANCELLED, $this->passage->fresh()?->status);
+        $this->assertSame('Modifié', Evaluation::query()->sole()->comment);
+        $this->assertSame(2, AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->count());
     }
 
     public function test_terminer_pendant_une_sauvegarde_attend_puis_termine(): void

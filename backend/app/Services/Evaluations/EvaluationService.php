@@ -130,12 +130,10 @@ class EvaluationService
             return ['passage' => $passage, 'evaluation' => $passage->evaluation()->first(), 'replayed' => true];
         }
 
-        // 3. Fermeture (heure contrôlée plus bas, après tous les verrous).
+        // 3. Fermeture (heure contrôlée plus bas, après tous les verrous). Un passage « Évalué » reste
+        // modifiable le jour J (ENT-06, plan T-32 décision 4) : seule l'évaluation change, jamais le passage.
         if ($passage->isCancelled()) {
             throw PassageRuleException::cancelled();
-        }
-        if ($passage->status === Passage::EVALUATED) {
-            throw new PassageRuleException('evaluation_locked', 'Cet entretien est terminé : son évaluation se modifie avec « Modifier l’évaluation ».');
         }
 
         // Parents des clés étrangères verrouillés AVANT le contrôle de l'heure (revue du code T-31, constat 1) :

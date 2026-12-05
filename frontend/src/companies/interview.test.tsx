@@ -286,7 +286,7 @@ describe('Démarrer un entretien depuis la fiche', () => {
 describe('Apprenant déjà rencontré', () => {
   const met = () => sheet(5, { meetings: 2, last_meeting: { id: 7, started_at: MET, status: 'evalue' } })
 
-  it('Reprendre rouvre le passage sans rien créer', async () => {
+  it('Modifier l’évaluation rouvre le passage sans rien créer', async () => {
     const api = mockApi({
       'GET /me/event-learners/5': () => json(200, { data: met() }),
       'GET /me/passages/7': () => json(200, { data: passage(7, { status: 'evalue', ended_at: END }) }),
@@ -294,13 +294,31 @@ describe('Apprenant déjà rencontré', () => {
     renderAt('/entreprise/apprenants/5')
     expect(await screen.findByText(`Déjà rencontré à ${hhmm(MET)}`)).toBeInTheDocument()
     expect(screen.getByText('Dernier passage : évalué · 2 rencontres')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Reprendre' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Modifier l’évaluation' }))
 
-    expect(await screen.findByRole('heading', { name: 'Entretien terminé' })).toBeInTheDocument()
-    expect(screen.getByText(`Entretien terminé à ${hhmm(END)}`)).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
+    expect(screen.getByText(`Passage du ${hhmm(START)} · évalué`)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Terminer l’entretien' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Enregistrer les modifications' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Annuler ce passage' })).toBeInTheDocument()
     expect(api.posts('/me/passages')).toHaveLength(0)
+  })
+
+  // Plan T-32 v1.2, § 3.2 : quatre cas ; chaque bouton ouvre le passage existant, aucun démarrage.
+  it.each([
+    ['a_evaluer', true, 'Compléter', 'Entretien en cours'],
+    ['evalue', true, 'Modifier l’évaluation', 'Modifier l’évaluation'],
+    ['a_evaluer', false, 'Voir le passage', 'Évaluation'],
+    ['evalue', false, 'Voir l’évaluation', 'Évaluation'],
+  ] as const)('dernier passage %s, jour J %s : « %s »', async (status, open, label, title) => {
+    const api = mockApi({
+      'GET /me/event-learners/5': () => json(200, { data: sheet(5, { meetings: 1, can_start: open, last_meeting: { id: 7, started_at: MET, status } }) }),
+      'GET /me/passages/7': () => json(200, { data: passage(7, { status, can_write: open, ended_at: status === 'evalue' ? END : null }) }),
+    })
+    renderAt('/entreprise/apprenants/5')
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument()
+    expect(api.calls.filter((c) => c.method !== 'GET')).toHaveLength(0)
   })
 
   it('Nouvel entretien : confirmation, puis demande marquée « nouvel entretien »', async () => {
@@ -372,8 +390,9 @@ describe('Écran « Entretien en cours »', () => {
   it('après le jour J : lecture seule', async () => {
     mockApi({ 'GET /me/passages/7': () => json(200, { data: passage(7, { can_write: false }) }) })
     renderAt('/entreprise/entretien/7')
-    expect(await screen.findByText('Événement terminé : ce passage est en lecture seule.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Terminer|Annuler ce passage/ })).not.toBeInTheDocument()
+    expect(await screen.findByText('Les modifications ne sont plus possibles après le jour de l’événement.')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Évaluation' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Terminer|Annuler ce passage|Enregistrer/ })).not.toBeInTheDocument()
   })
 
   it('404 : passage introuvable ; le rechargement ne fait qu’une lecture', async () => {
@@ -406,7 +425,7 @@ describe('Écran « Entretien en cours »', () => {
 
     await act(async () => reread.resolve(json(200, { data: passage(7, { status: 'evalue', ended_at: END }) })))
     expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Entretien terminé' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
     expect(screen.queryByText('Vérification de l’état du passage…')).not.toBeInTheDocument()
   })
 
@@ -426,7 +445,7 @@ describe('Écran « Entretien en cours »', () => {
     expect(screen.queryByRole('button', { name: 'Terminer l’entretien' })).not.toBeInTheDocument()
     expect(screen.queryByText(/vient d’être relu/)).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
-    expect(await screen.findByRole('heading', { name: 'Entretien terminé' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
   })
 
   it('Terminer refusé car annulé ailleurs : état « Annulé » affiché', async () => {
