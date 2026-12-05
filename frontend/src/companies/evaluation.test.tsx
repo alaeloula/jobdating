@@ -860,17 +860,383 @@ describe('Entretien complémentaire', () => {
   })
 })
 
-describe('Passage évalué et téléphone', () => {
-  it('passage « Évalué » : évaluation en lecture seule', async () => {
-    const api = mockApi({ 'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', ended_at: '2026-12-15T11:00:00+00:00', evaluation: evaluation({ outcome: 'retenu', level_fit: 3 }) }) }) })
+describe('Modifier l’évaluation (T-32)', () => {
+  const END = '2026-12-15T11:00:00+00:00'
+  const SAVED = 'Évaluation de Prénom5 Nom5 enregistrée.'
+  /** Passage « Évalué » dont le faux serveur garde l'évaluation à jour (relectures comprises). */
+  function evaluated(start: Evaluation = evaluation({ outcome: 'a_l_etude', level_fit: 2 }), routes: Record<string, Handler> = {}) {
+    let current = start
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: current }) }),
+      'PATCH /me/passages/7/evaluation': (body) => {
+        current = applyBody(current, body ?? {})
+        return json(200, { data: current, saved_at: 'x', replayed: false })
+      },
+      ...routes,
+    })
+    return api
+  }
+  const save = () => fireEvent.click(button('Enregistrer les modifications'))
+
+  it('mode « Modifier » : bandeau, valeurs pré-remplies, sauvegarde, puis retour avec message et sans Terminer', async () => {
+    const api = evaluated()
+    const router = renderAt()
+    expect(await screen.findByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
+    expect(screen.getByText(/Vous modifiez l’évaluation de ce passage/)).toBeInTheDocument()
+    expect(pressed(button(/^À l’étude/))).toBe(true)
+    expect(screen.queryByRole('button', { name: /Terminer l’entretien/ })).not.toBeInTheDocument()
+
+    fireEvent.click(button(/^Retenu/))
+    fireEvent.change(screen.getByLabelText('Commentaire'), { target: { value: 'Revu après échange' } })
+    save()
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/entreprise/apprenants')
+    expect(api.patches().map((b) => Object.keys(b).filter((k) => k !== 'save_id'))).toEqual([['outcome'], ['comment']])
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+
+    // Réouverture : les nouvelles valeurs, jamais une copie ancienne du cache.
+    await act(async () => router.navigate('/entreprise/entretien/7'))
+    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true))
+    expect(screen.getByLabelText('Commentaire')).toHaveValue('Revu après échange')
+  })
+
+  it('rien en attente : retour direct, aucune requête d’écriture', async () => {
+    const api = evaluated()
+    const router = renderAt()
+    await screen.findByRole('heading', { name: 'Modifier l’évaluation' })
+    save()
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/entreprise/apprenants')
+    expect(api.calls.filter((c) => c.method !== 'GET')).toHaveLength(0)
+  })
+
+  it('sauvegarde lente au clic : aucune navigation avant sa confirmation', async () => {
+    const slow = deferred()
+    evaluated(undefined, { 'PATCH /me/passages/7/evaluation': () => slow.promise })
+    const router = renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    save()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
+    expect(screen.getByText('Sauvegarde des choix…')).toBeInTheDocument()
+    await act(async () => slow.resolve(json(200, { data: evaluation({ outcome: 'retenu', level_fit: 2 }), saved_at: 'x', replayed: false })))
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+  })
+
+  it('refus reçu AVANT le clic, clic sans correction : pas de retour ; correction confirmée : retour', async () => {
+    const api = evaluated(undefined, {
+      'PATCH /me/passages/7/evaluation': (body, n) =>
+        n === 1 ? json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } }) : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude', level_fit: 2 }), body ?? {}), saved_at: 'x', replayed: false }),
+    })
+    const router = renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    await screen.findByText('Étiquette refusée.')
+    await screen.findByText(/modifications sauvegardées/)
+
+    save()
+    expect(await screen.findByText(/Un choix a été refusé : les modifications n’ont pas toutes été enregistrées/)).toBeInTheDocument()
+    expect(screen.getByText('Étiquette refusée.')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
+    expect(screen.queryByText(SAVED)).not.toBeInTheDocument()
+
+    fireEvent.click(button('Projets solides'))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    await waitFor(() => expect(screen.queryByText('Étiquette refusée.')).not.toBeInTheDocument())
+    // Recette du 05/12 : le message du haut disparaît aussi dès la correction, sans attendre un nouveau clic.
+    await waitFor(() => expect(screen.queryByText(/Un choix a été refusé/)).not.toBeInTheDocument())
+    save()
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+  })
+
+  it('refus pendant un premier essai, second clic sans correction : toujours pas de retour', async () => {
+    const pending = deferred()
+    // Première sauvegarde retenue puis refusée ; les suivantes sont acceptées (une réponse ne se lit qu'une fois).
+    evaluated(undefined, {
+      'PATCH /me/passages/7/evaluation': (body, n) =>
+        n === 1 ? pending.promise : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude', level_fit: 2 }), body ?? {}), saved_at: 'x', replayed: false }),
+    })
+    const router = renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    save()
+    await act(async () => pending.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } })))
+    expect(await screen.findByText(/Un choix a été refusé/)).toBeInTheDocument()
+    await waitFor(() => expect(button('Enregistrer les modifications')).toBeEnabled())
+    save()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByText(/Un choix a été refusé/)).toBeInTheDocument()
+    expect(screen.getByText('Étiquette refusée.')).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
+    // Correction pendant l'attente (refus reçu PENDANT la finalisation) : le message du haut disparaît aussi.
+    fireEvent.click(button('Projets solides'))
+    await waitFor(() => expect(screen.queryByText('Étiquette refusée.')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText(/Un choix a été refusé/)).not.toBeInTheDocument())
+  })
+
+  it.each([
+    ['passage_closed', json(409, { message: 'Fermé.', code: 'passage_closed' }), 'Les entretiens de cet événement sont fermés : la grille est désormais en lecture seule.'],
+    ['passage_cancelled', json(409, { message: 'Annulé.', code: 'passage_cancelled' }), 'Ce passage a été annulé entre-temps.'],
+    ['404', json(404, { message: 'Introuvable.' }), 'Ce passage n’est plus accessible : la grille est en lecture seule.'],
+  ])('fermeture %s au clic puis relecture en échec : grille bloquée, raison conservée, aucun retour', async (_code, response, reason) => {
+    let reads = 0
+    const comment = deferred()
+    const api = evaluated(undefined, {
+      'GET /me/passages/7': () => {
+        reads += 1
+        return reads === 1 ? json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: evaluation({ outcome: 'a_l_etude' }) }) }) : json(503, { message: 'Indisponible.' })
+      },
+      'PATCH /me/passages/7/evaluation': () => comment.promise,
+    })
+    const router = renderAt()
+    fireEvent.change(await screen.findByLabelText('Commentaire'), { target: { value: 'Dernier mot' } })
+    save()
+    await act(async () => comment.resolve(response.clone()))
+    expect(await screen.findByText(reason)).toBeInTheDocument()
+    await waitFor(() => expect(reads).toBe(2))
+    expect(await screen.findByText(/n’a pas pu être relu/)).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(screen.queryByText(/Réessayez/)).not.toBeInTheDocument()
+    expect(button('Enregistrer les modifications')).toBeDisabled()
+    expect(button(/^Retenu/)).toBeDisabled()
+    expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
+    expect(api.patches()).toHaveLength(1)
+  })
+
+  it('422 au clic, relecture en échec, puis correction et nouvel essai réussi', async () => {
+    let reads = 0
+    const api = evaluated(undefined, {
+      'GET /me/passages/7': () => {
+        reads += 1
+        return reads === 1 ? json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: evaluation({ outcome: 'a_l_etude' }) }) }) : json(503, { message: 'Indisponible.' })
+      },
+      'PATCH /me/passages/7/evaluation': (body, n) =>
+        n === 1 ? json(422, { message: 'Refus.', errors: { improvement_ids: ['Valeur refusée.'] } }) : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude' }), body ?? {}), saved_at: 'x', replayed: false }),
+    })
+    const router = renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'CV à améliorer' }))
+    save()
+    expect(await screen.findByText(/Un choix a été refusé/)).toBeInTheDocument()
+    await waitFor(() => expect(reads).toBe(2))
+    // Les deux messages restent : le refus et l'échec de la relecture.
+    expect(await screen.findByText(/n’a pas pu être relu/)).toBeInTheDocument()
+    expect(screen.getByText(/Un choix a été refusé/)).toBeInTheDocument()
+    expect(pressed(button('CV à améliorer'))).toBe(false)
+    expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
+
+    fireEvent.click(button(/^Retenu/))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    // Le refus de la rubrique n'est pas corrigé : le retour reste refusé tant qu'il est affiché.
+    save()
+    expect(await screen.findByText(/Un choix a été refusé/)).toBeInTheDocument()
+    fireEvent.click(button('CV à améliorer'))
+    await waitFor(() => expect(api.patches()).toHaveLength(3))
+    await waitFor(() => expect(screen.queryByText('Valeur refusée.')).not.toBeInTheDocument())
+    save()
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+  })
+
+  it('incident réseau au clic, puis reprise automatique et nouvel essai', async () => {
+    const api = evaluated(undefined, {
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) throw new TypeError('Failed to fetch')
+        return json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude', level_fit: 2 }), body ?? {}), saved_at: 'x', replayed: false })
+      },
+    })
     renderAt()
-    const retenu = await screen.findByRole('button', { name: /^Retenu/ })
+    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    save()
+    expect(await screen.findByText(/Des choix ne sont pas encore sauvegardés : les modifications n’ont pas toutes été enregistrées/)).toBeInTheDocument()
+    await waitFor(() => expect(api.patches()).toHaveLength(2), { timeout: 3000 })
+    expect(api.patches()[1].save_id).toBe(api.patches()[0].save_id)
+    await screen.findByText(/modifications sauvegardées/)
+    save()
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+  })
+
+  it('départ avec un choix non sauvegardé : confirmation, comme en cours d’entretien', async () => {
+    const slow = deferred()
+    evaluated(undefined, { 'PATCH /me/passages/7/evaluation': () => slow.promise })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(button('Apprenants'))
+    expect(await screen.findByText('Des choix ne sont pas encore sauvegardés.')).toBeInTheDocument()
+    fireEvent.click(button('Rester'))
+    expect(screen.getByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
+  })
+
+  it('après le jour J : lecture seule avec le message explicite, aucune écriture', async () => {
+    const api = mockApi({ 'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', can_write: false, ended_at: END, evaluation: evaluation({ outcome: 'retenu', level_fit: 3 }) }) }) })
+    renderAt()
+    expect(await screen.findByRole('heading', { name: 'Évaluation' })).toBeInTheDocument()
+    expect(screen.getByText('Les modifications ne sont plus possibles après le jour de l’événement.')).toBeInTheDocument()
+    const retenu = button(/^Retenu/)
     expect(pressed(retenu)).toBe(true)
     expect(retenu).toBeDisabled()
-    expect(screen.queryByRole('button', { name: /Terminer l’entretien/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Terminer l’entretien|Enregistrer les modifications|Annuler ce passage/ })).not.toBeInTheDocument()
     expect(api.patches()).toHaveLength(0)
   })
 
+  it('passage terminé ailleurs (décision 7) : saisie faite pendant la relecture conservée, mode « Modifier »', async () => {
+    let reads = 0
+    const reread = deferred()
+    let current = evaluation({ outcome: 'a_l_etude' })
+    const api = mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return reads === 1 ? json(200, { data: passage({ evaluation: current }) }) : reread.promise
+      },
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return json(422, { message: 'Refus.', errors: { strength_ids: ['Refusé.'] } })
+        current = applyBody(current, body ?? {})
+        return json(200, { data: current, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    await waitFor(() => expect(reads).toBe(2))
+    // Saisie APRÈS le départ de la relecture, confirmée avant sa réponse.
+    fireEvent.click(button('2 sur 4 : Correcte'))
+    fireEvent.change(screen.getByLabelText('Commentaire'), { target: { value: 'Saisie locale' } })
+    await waitFor(() => expect(api.patches()).toHaveLength(3))
+    // Réponse ancienne : passage « Évalué » ailleurs, niveau et commentaire d'avant, opportunité nouvelle.
+    await act(async () =>
+      reread.resolve(json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: evaluation({ outcome: 'retenu', opportunities: [OPTIONS.opportunities[1]], level_communication: 4, comment: 'Ancien' }) }) })),
+    )
+    expect(await screen.findByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
+    expect(pressed(button('2 sur 4 : Correcte'))).toBe(true)
+    expect(screen.getByLabelText('Commentaire')).toHaveValue('Saisie locale')
+    // Rubriques libres reprises depuis la relecture.
+    expect(pressed(button(/^Retenu/))).toBe(true)
+    expect(pressed(button('Emploi fictif'))).toBe(true)
+    await screen.findByText(/modifications sauvegardées/)
+  })
+
+  // Revue du code T-32, constat 1, scénario A : relecture de récupération de Terminer / Annuler.
+  const other = evaluation({ outcome: 'a_l_etude', strengths: [OPTIONS.strengths[0], OPTIONS.strengths[1]], comment: 'Ajouté ailleurs' })
+
+  it('Terminer sans réponse, relecture réussie : la grille montre l’état relu ; un retrait garde l’autre étiquette', async () => {
+    let reads = 0
+    const api = mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return json(200, { data: reads === 1 ? passage({ evaluation: evaluation({ outcome: 'a_l_etude', strengths: [OPTIONS.strengths[0]] }) }) : passage({ status: 'evalue', ended_at: END, evaluation: other }) })
+      },
+      'POST /me/passages/7/finish': () => {
+        throw new TypeError('Failed to fetch')
+      },
+      'PATCH /me/passages/7/evaluation': (body) => json(200, { data: applyBody(other, body ?? {}), saved_at: 'x', replayed: false }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /Terminer l’entretien/ }))
+    expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
+    await waitFor(() => expect(pressed(button('Projets solides'))).toBe(true))
+    expect(screen.getByLabelText('Commentaire')).toHaveValue('Ajouté ailleurs')
+
+    fireEvent.click(button('Curieux'))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    expect(api.patches()[0]).toMatchObject({ strength_ids: [12] })
+  })
+
+  it('Annuler sans effet sur un passage « Évalué », relecture réussie : la grille montre l’état relu', async () => {
+    let reads = 0
+    mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: reads === 1 ? evaluation({ outcome: 'a_l_etude', strengths: [OPTIONS.strengths[0]] }) : other }) })
+      },
+      'POST /me/passages/7/cancel': () => json(503, { message: 'Indisponible.' }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'Annuler ce passage' }))
+    fireEvent.click(button('Confirmer l’annulation'))
+    expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()
+    await waitFor(() => expect(pressed(button('Projets solides'))).toBe(true))
+    expect(screen.getByLabelText('Commentaire')).toHaveValue('Ajouté ailleurs')
+  })
+
+  it('Annuler sans réponse pendant une sauvegarde en vol : la relecture ne remplace pas le choix en vol', async () => {
+    let reads = 0
+    const flight = deferred()
+    const api = mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: reads === 1 ? evaluation({ outcome: 'a_l_etude' }) : other }) })
+      },
+      'POST /me/passages/7/cancel': () => json(503, { message: 'Indisponible.' }),
+      'PATCH /me/passages/7/evaluation': () => flight.promise,
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(button('Annuler ce passage'))
+    fireEvent.click(button('Confirmer l’annulation'))
+    expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()
+    await waitFor(() => expect(pressed(button('Projets solides'))).toBe(true))
+    expect(pressed(button(/^Retenu/))).toBe(true)
+    await act(async () => flight.resolve(json(200, { data: { ...other, outcome: 'retenu' }, saved_at: 'x', replayed: false })))
+    expect(pressed(button(/^Retenu/))).toBe(true)
+    expect(api.patches()).toHaveLength(1)
+  })
+
+  it('« Enregistrer » réussi, relecture en échec, réouverture : les valeurs confirmées (scénario B)', async () => {
+    let reads = 0
+    let current = evaluation({ outcome: 'a_l_etude' })
+    mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return reads === 1 ? json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: current }) }) : json(503, { message: 'Indisponible.' })
+      },
+      'PATCH /me/passages/7/evaluation': (body) => {
+        current = applyBody(current, body ?? {})
+        return json(200, { data: current, saved_at: 'x', replayed: false })
+      },
+    })
+    const router = renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    await screen.findByText(/modifications sauvegardées/)
+    save()
+    expect(await screen.findByText(SAVED)).toBeInTheDocument()
+    await act(async () => router.navigate('/entreprise/entretien/7'))
+    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true))
+    expect(pressed(button(/^À l’étude/))).toBe(false)
+  })
+
+  it('ouverture sur une copie en cache ancienne : la lecture fraîche réussie est reprise par la grille', async () => {
+    let current = evaluation({ outcome: 'a_l_etude' })
+    mockApi({ 'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: current }) }) })
+    const router = renderAt()
+    await waitFor(() => expect(pressed(button(/^À l’étude/))).toBe(true))
+    await act(async () => router.navigate('/entreprise/apprenants'))
+    // Une autre session modifie l'évaluation ; le cache garde l'ancienne.
+    current = evaluation({ outcome: 'retenu', comment: 'Autre session' })
+    await act(async () => router.navigate('/entreprise/entretien/7'))
+    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true))
+    expect(screen.getByLabelText('Commentaire')).toHaveValue('Autre session')
+  })
+
+  it('fermeture pendant Terminer, relecture en échec : la raison reste, Terminer n’est pas envoyé', async () => {
+    let reads = 0
+    const comment = deferred()
+    const api = mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return reads === 1 ? json(200, { data: passage() }) : json(503, { message: 'Indisponible.' })
+      },
+      'PATCH /me/passages/7/evaluation': () => comment.promise,
+    })
+    renderAt()
+    fireEvent.change(await screen.findByLabelText('Commentaire'), { target: { value: 'Fin' } })
+    fireEvent.click(button(/Terminer l’entretien/))
+    await act(async () => comment.resolve(json(409, { message: 'Annulé.', code: 'passage_cancelled' })))
+    expect(await screen.findByText('Ce passage a été annulé entre-temps.')).toBeInTheDocument()
+    await waitFor(() => expect(reads).toBe(2))
+    expect(await screen.findByText(/n’a pas pu être relu/)).toBeInTheDocument()
+    expect(screen.getByText('Ce passage a été annulé entre-temps.')).toBeInTheDocument()
+    expect(screen.queryByText(/Réessayez/)).not.toBeInTheDocument()
+    expect(api.posts('/me/passages/7/finish')).toHaveLength(0)
+  })
+})
+
+describe('Téléphone', () => {
   it('bascule « CV | Évaluation »', async () => {
     mockApi()
     renderAt()

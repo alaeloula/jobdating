@@ -5,17 +5,23 @@ import { useBlocker, useLocation, useNavigate, useParams } from 'react-router'
 import { CvCard } from '../companies/CompanyLearnerSheet'
 import EvaluationGrid, { EvaluationRecap, RubricPills } from '../companies/EvaluationGrid'
 import { EMPTY_LABELS, evaluationOptionsKey, mergeLabels, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
-import { useEvaluationAutosave, type Versions } from '../companies/useEvaluationAutosave'
+import { useEvaluationAutosave, type FlushResult, type Versions } from '../companies/useEvaluationAutosave'
 import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
-import { AlertGlyph, ArrowLeftGlyph, Avatar, CheckGlyph, ClockGlyph, EmptyState, MailGlyph, Spinner, XGlyph } from '../companies/ui'
+import { AlertGlyph, ArrowLeftGlyph, Avatar, CheckGlyph, ClockGlyph, EmptyState, MailGlyph, PencilGlyph, Spinner, XGlyph } from '../companies/ui'
 import { ApiError } from '../lib/api'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
 
-const TITLES = { a_evaluer: 'Entretien en cours', evalue: 'Entretien terminé', annule: 'Passage annulé' } as const
+/** Titre selon le mode (plan T-32 v1.2, § 3.1) : le jour J, « Évalué » s'ouvre en « Modifier l'évaluation ». */
+function titleOf(p: Passage): string {
+  if (p.status === 'annule') return 'Passage annulé'
+  if (!p.can_write) return 'Évaluation'
+  return p.status === 'evalue' ? 'Modifier l’évaluation' : 'Entretien en cours'
+}
 
 /**
  * Écran « Entretien en cours » (ENT-04 ; maquettes entreprise-05 et entreprise-ordi-03 ; plan T-30 v1.3,
- * § 3.2 ; plan T-31 v1.2, § 3). Le passage existe déjà côté serveur : cet écran ne fait que le LIRE (jamais
+ * § 3.2 ; plan T-31 v1.2, § 3), aussi « Modifier l'évaluation » d'un passage « Évalué » le jour J et lecture
+ * après le jour J (ENT-06, maquette entreprise-06 ; plan T-32 v1.2). Le passage existe déjà côté serveur : cet écran ne fait que le LIRE (jamais
  * de nouveau démarrage au rechargement ou au retour arrière), l'évaluer, le terminer ou l'annuler.
  * Ordinateur : CV TOUJOURS visible à gauche (largeur réglable), grille à droite ; téléphone : bascule
  * « CV | Évaluation » (validé le 04/12 : le premier contact se fait CV en main).
@@ -55,8 +61,17 @@ function Interview({ passageId }: { passageId: number }) {
   }, [])
 
   const back = (notice?: string) => navigate(listUrl, { replace: true, state: notice ? { passageNotice: notice } : undefined })
+  /** Départ voulu après une issue confirmée : jamais retenu par la confirmation de départ. */
+  const leave = (notice: string) => {
+    leaving.current = true
+    back(notice)
+  }
 
-  const write = async (kind: 'finish' | 'cancel', p: Passage) => {
+  /**
+   * `prepareReread` : appelé au LANCEMENT de la relecture de récupération ; rend la fonction qui reprend
+   * l'évaluation relue dans la grille, avec l'instantané pris à ce moment (revue du code T-32, constat 1).
+   */
+  const write = async (kind: 'finish' | 'cancel', p: Passage, prepareReread?: () => (evaluation: Passage['evaluation']) => void) => {
     if (busy.current) return
     busy.current = true
     setAction(kind)
@@ -78,9 +93,11 @@ function Interview({ passageId }: { passageId: number }) {
       setConfirming(false)
       setChecking(true)
       setMessage(null)
+      const reconcile = prepareReread?.()
       const reread = await passage.refetch()
       if (!mounted.current) return
       setChecking(false)
+      if (reread.isSuccess && reread.data) reconcile?.(reread.data.evaluation)
       if (reread.isError) {
         setUnverified(true)
         setMessage(null)
@@ -167,6 +184,7 @@ function Interview({ passageId }: { passageId: number }) {
       passage={passage.data as Passage}
       header={header}
       write={write}
+      leave={leave}
       action={action}
       confirming={confirming}
       setConfirming={setConfirming}
@@ -175,6 +193,8 @@ function Interview({ passageId }: { passageId: number }) {
       setMessage={setMessage}
       isLeaving={() => leaving.current}
       refetch={() => passage.refetch()}
+      fetching={passage.isFetching}
+      updatedAt={passage.dataUpdatedAt}
     />
   )
 }
@@ -196,13 +216,19 @@ function readCvWidth(): number {
 const CLOSED_MESSAGES: Record<string, string> = {
   passage_closed: 'Les entretiens de cet événement sont fermés : la grille est désormais en lecture seule.',
   passage_cancelled: 'Ce passage a été annulé entre-temps.',
-  evaluation_locked: 'Cet entretien a été terminé depuis un autre appareil : la grille est en lecture seule.',
+}
+
+/** Raison d'une fermeture définitive de la sauvegarde (409 métier, 404). */
+function closedReason(error: ApiError | null): string {
+  if (error?.status === 404) return 'Ce passage n’est plus accessible : la grille est en lecture seule.'
+  return (error?.code ? CLOSED_MESSAGES[error.code] : undefined) ?? error?.message ?? 'La sauvegarde est arrêtée : la grille est en lecture seule.'
 }
 
 function Body({
   passage: p,
   header,
   write,
+  leave,
   action,
   confirming,
   setConfirming,
@@ -211,10 +237,13 @@ function Body({
   setMessage,
   isLeaving,
   refetch,
+  fetching,
+  updatedAt,
 }: {
   passage: Passage
   header: (title: string) => ReactNode
-  write: (kind: 'finish' | 'cancel', p: Passage) => Promise<void>
+  write: (kind: 'finish' | 'cancel', p: Passage, prepareReread?: () => (evaluation: Passage['evaluation']) => void) => Promise<void>
+  leave: (notice: string) => void
   action: 'finish' | 'cancel' | null
   confirming: boolean
   setConfirming: (v: boolean) => void
@@ -223,14 +252,26 @@ function Body({
   setMessage: (m: string | null) => void
   isLeaving: () => boolean
   refetch: () => Promise<{ data?: Passage; isSuccess: boolean }>
+  /** Lecture du passage en cours, et heure des dernières données (ouverture depuis une copie en cache). */
+  fetching: boolean
+  updatedAt: number
 }) {
   const queryClient = useQueryClient()
   const l = p.learner
   const name = `${l.first_name} ${l.last_name}`
-  const editable = p.can_write && p.status === 'a_evaluer'
+  // « Évalué » reste modifiable le jour J (T-32, décision 4) : même grille, même sauvegarde automatique.
   const writable = p.can_write && p.status !== 'annule'
+  const editable = writable
+  const editing = writable && p.status === 'evalue'
   const options = useEvaluationOptions(p.status !== 'annule')
   const [finalizing, setFinalizing] = useState(false)
+  /**
+   * Raison d'une fermeture définitive (fin du jour J, annulation ailleurs, 404), gardée À PART : ni l'échec
+   * d'une relecture, ni celui d'une finalisation ne la remplacent (revue du plan T-32, constat 1).
+   */
+  const [closedNotice, setClosedNotice] = useState<string | null>(null)
+  /** Avertissement d'une relecture demandée en échec : s'ajoute aux autres messages, sans les remplacer. */
+  const [rereadNotice, setRereadNotice] = useState<string | null>(null)
   const [mobileView, setMobileView] = useState<'cv' | 'grille'>('grille')
   const [cvWidth, setCvWidth] = useState(readCvWidth)
   // Carnet des libellés des valeurs choisies : une relecture (CV compris) n'en retire jamais un élément.
@@ -257,9 +298,12 @@ function Body({
    */
   const reread = (since: Versions) => {
     void refetch().then((result) => {
-      if (result.isSuccess && result.data) autosaveRef.current?.reconcile(result.data.evaluation, since)
+      if (result.isSuccess && result.data) {
+        autosaveRef.current?.reconcile(result.data.evaluation, since)
+        setRereadNotice(null)
+      }
       // Relecture en échec : la grille et ses choix restent, l'utilisateur est prévenu.
-      else setMessage('L’état du passage n’a pas pu être relu : les choix affichés n’ont peut-être pas tous été vérifiés.')
+      else setRereadNotice('L’état du passage n’a pas pu être relu : les choix affichés n’ont peut-être pas tous été vérifiés.')
     })
   }
   const autosaveRef = useRef<ReturnType<typeof useEvaluationAutosave> | null>(null)
@@ -267,11 +311,16 @@ function Body({
     passageId: p.id,
     initial: p.evaluation,
     onClosed: (error, since) => {
+      setClosedNotice(closedReason(error))
       reread(since)
-      setMessage(error?.code ? (CLOSED_MESSAGES[error.code] ?? error.message) : (error?.message ?? null))
     },
     // Carnet des libellés : nourri aussi par chaque sauvegarde acceptée (troisième vérification T-31, constat 2).
-    onSaved: (evaluation) => setLabels((book) => mergeLabels(book, evaluation)),
+    // Copie du passage en cache tenue à jour par chaque sauvegarde acceptée (revue du code T-32, constat 1) :
+    // une réouverture montre les valeurs confirmées même si la relecture qui suit a échoué.
+    onSaved: (evaluation) => {
+      setLabels((book) => mergeLabels(book, evaluation))
+      queryClient.setQueryData<Passage>(passageKey(p.id), (old) => (old ? { ...old, evaluation } : old))
+    },
     onRejected: (since) => {
       void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })
       reread(since)
@@ -280,6 +329,24 @@ function Body({
   useEffect(() => {
     autosaveRef.current = autosave
   })
+
+  /**
+   * Ouverture sur une copie en cache pendant qu'une lecture est en cours : sa réponse est reprise UNE fois
+   * par la grille, avec l'instantané pris à l'ouverture (rubriques touchées depuis protégées). Les autres
+   * relectures passives (CV) ne touchent toujours pas la grille.
+   */
+  const firstRead = useRef<{ at: number; since: Versions | null } | null>(fetching ? { at: updatedAt, since: null } : null)
+  useEffect(() => {
+    if (firstRead.current) firstRead.current.since = autosave.snapshot()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    const pending = firstRead.current
+    if (!pending || fetching) return
+    firstRead.current = null
+    if (updatedAt !== pending.at && pending.since) autosave.reconcile(p.evaluation, pending.since)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetching, updatedAt])
   const unsaved = editable && autosave.busy
 
   // Départ avec des choix non confirmés (décision 12) : routeur (bouton, menu, retour) et onglet.
@@ -319,19 +386,72 @@ function Body({
     window.addEventListener('pointerup', up)
   }
 
+  /**
+   * Message « choix refusé » d'une finalisation : retiré dès que plus aucun refus n'est affiché sous les
+   * rubriques (recette du 05/12 : il restait visible après la correction, jusqu'au clic suivant).
+   * `seen` : un refus a bien été affiché depuis ce message ; sans cela, rien n'est retiré.
+   */
+  const refusal = useRef<{ seen: boolean } | null>(null)
+  const hasErrors = Object.keys(autosave.errors).length > 0
+  useEffect(() => {
+    const current = refusal.current
+    if (!current) return
+    if (hasErrors) current.seen = true
+    else if (current.seen) {
+      refusal.current = null
+      setMessage(null)
+    }
+    // `message` : relu après l'affichage du message, quand le refus est arrivé pendant l'attente.
+  }, [hasErrors, message, setMessage])
+
+  /** Message d'une finalisation qui n'a pas abouti ; fermeture : la raison déjà affichée suffit. */
+  const failure = (result: Exclude<FlushResult, 'saved'>, what: string): string | null => {
+    refusal.current = result === 'rejected' ? { seen: false } : null
+    if (result === 'closed') return null
+    if (result === 'rejected') return `Un choix a été refusé : ${what}. Corrigez-le ou choisissez une autre valeur.`
+    return `Des choix ne sont pas encore sauvegardés : ${what}. Réessayez dans un instant.`
+  }
+
   /** Finalisation : tout ce qui est saisi est confirmé AVANT d'envoyer Terminer. */
   const finish = async () => {
     if (finalizing || action) return
     setFinalizing(true)
     setMessage(null)
-    const ok = await autosave.flush()
-    if (!ok) {
+    const result = await autosave.flush()
+    if (result !== 'saved') {
       setFinalizing(false)
-      setMessage('Des choix ne sont pas encore sauvegardés : l’entretien n’a pas été terminé. Réessayez dans un instant.')
+      setMessage(failure(result, 'l’entretien n’a pas été terminé'))
       return
     }
-    await write('finish', p)
+    await write('finish', p, prepareReread)
     setFinalizing(false)
+  }
+
+  /** Relecture de récupération de Terminer / Annuler : reprise par la grille avec son instantané. */
+  const prepareReread = () => {
+    const since = autosave.snapshot()
+    return (evaluation: Passage['evaluation']) => autosaveRef.current?.reconcile(evaluation, since)
+  }
+
+  /**
+   * « Enregistrer les modifications » (T-32, décisions 1 et 8) : même barrière que Terminer, en mode strict,
+   * SANS appel `finish` (statut et heure de fin inchangés). Rien en attente et aucun refus affiché : retour
+   * direct, chaque choix ayant déjà été confirmé par le serveur.
+   */
+  const saveChanges = async () => {
+    if (finalizing || action) return
+    setFinalizing(true)
+    setMessage(null)
+    const result = await autosave.flush({ strict: true })
+    setFinalizing(false)
+    if (result !== 'saved') {
+      setMessage(failure(result, 'les modifications n’ont pas toutes été enregistrées'))
+      return
+    }
+    // Caches relus (passage, liste, fiche) : la réouverture montre les valeurs confirmées, jamais une copie ancienne.
+    void queryClient.invalidateQueries({ queryKey: passageKey(p.id) })
+    invalidateAfterPassage(queryClient, l.id)
+    leave(`Évaluation de ${name} enregistrée.`)
   }
 
   const pending = action !== null || finalizing
@@ -362,7 +482,7 @@ function Body({
 
   return (
     <section className={`space-y-3 ${writable ? 'pb-44 lg:pb-0' : ''}`}>
-      {header(TITLES[p.status])}
+      {header(titleOf(p))}
       <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">{identity}</div>
       {checking && (
         <p role="status" className="flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
@@ -370,17 +490,26 @@ function Body({
           Vérification de l’état du passage…
         </p>
       )}
-      {message && (
+      {closedNotice && (
         <p role="alert" className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           <AlertGlyph className="h-4 w-4 shrink-0" />
-          {message}
+          {closedNotice}
         </p>
       )}
-      {p.status !== 'a_evaluer' && <StatusBanner passage={p} />}
+      {[message, rereadNotice].map(
+        (text) =>
+          text && (
+            <p key={text} role="alert" className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+              <AlertGlyph className="h-4 w-4 shrink-0" />
+              {text}
+            </p>
+          ),
+      )}
+      {editing ? <EditBanner passage={p} /> : p.status !== 'a_evaluer' && <StatusBanner passage={p} />}
       {!p.can_write && p.status !== 'annule' && (
         <p className="flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
           <ClockGlyph className="h-4 w-4 shrink-0" />
-          Événement terminé : ce passage est en lecture seule.
+          Les modifications ne sont plus possibles après le jour de l’événement.
         </p>
       )}
 
@@ -439,7 +568,6 @@ function Body({
                 flushComment={autosave.flushComment}
                 startedAt={p.started_at}
               />
-              {p.status === 'evalue' && <p className="text-sm text-slate-500">« Modifier l’évaluation » arrive dans une prochaine version.</p>}
               {writable && (
                 <div className="fixed inset-x-0 bottom-16 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:sticky lg:bottom-0 lg:rounded-2xl lg:border lg:shadow-sm">
                   {confirming ? (
@@ -457,7 +585,7 @@ function Body({
                           disabled={pending}
                           // La protection de départ reste active pendant l'envoi : `write` ne la lève qu'après
                           // une annulation RÉUSSIE (revue du code T-31, constat 5).
-                          onClick={() => void write('cancel', p)}
+                          onClick={() => void write('cancel', p, prepareReread)}
                         >
                           {action === 'cancel' ? <Spinner className="h-4 w-4" /> : <XGlyph className="h-4 w-4" />}
                           Confirmer l’annulation
@@ -478,6 +606,14 @@ function Body({
                           {finalizing && !action ? 'Sauvegarde des choix…' : action === 'finish' ? 'Enregistrement…' : 'Terminer l’entretien'}
                         </ActionButton>
                       )}
+                      {editing && (
+                        <ActionButton tone="primary" disabled={pending || autosave.status === 'closed'} onClick={() => void saveChanges()} grow label="Enregistrer les modifications">
+                          {finalizing ? <Spinner className="h-4 w-4" /> : <CheckGlyph className="h-4 w-4" />}
+                          {/* Libellé complet seulement si la colonne est assez large (nom accessible complet partout). */}
+                          <span className="xl:hidden">{finalizing ? 'Sauvegarde…' : 'Enregistrer'}</span>
+                          <span className="hidden xl:inline">{finalizing ? 'Sauvegarde des choix…' : 'Enregistrer les modifications'}</span>
+                        </ActionButton>
+                      )}
                     </div>
                   )}
                   {p.status === 'a_evaluer' && !confirming && (
@@ -486,6 +622,7 @@ function Body({
                       <p>Chaque choix est sauvegardé automatiquement. Si vous quittez l’écran sans terminer, le passage reste « À évaluer ».</p>
                     </div>
                   )}
+                  {editing && !confirming && <p className="hidden text-xs text-slate-500 sm:block">Chaque choix est sauvegardé automatiquement.</p>}
                 </div>
               )}
             </div>
@@ -565,6 +702,21 @@ function LeaveDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => v
       </div>
     </div>,
     document.body,
+  )
+}
+
+/** Bandeau du mode « Modifier l'évaluation » (maquette entreprise-06). */
+function EditBanner({ passage: p }: { passage: Passage }) {
+  return (
+    <div role="status" className="flex items-start gap-3 rounded-2xl bg-indigo-50 p-4 ring-1 ring-indigo-200">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700">
+        <PencilGlyph className="h-5 w-5" />
+      </span>
+      <div>
+        <p className="font-bold text-indigo-900">Passage du {hhmm(p.started_at)} · évalué</p>
+        <p className="text-sm text-indigo-800">Vous modifiez l’évaluation de ce passage. L’apprenant, l’heure et la session ne changent pas. Chaque modification est tracée.</p>
+      </div>
+    </div>
   )
 }
 

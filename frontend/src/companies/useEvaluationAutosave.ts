@@ -4,6 +4,12 @@ import { OUTCOMES_WITH_OPPORTUNITIES, saveEvaluation, sameValue, valuesOf, type 
 
 export type AutosaveStatus = 'saved' | 'saving' | 'retrying' | 'closed'
 
+/**
+ * Issue de la barrière de finalisation (plan T-32 v1.2, § 3.1) : tout confirmé ; nouvelle tentative en
+ * cours ; choix refusé (pendant l'attente, ou encore non corrigé en mode strict) ; fermeture définitive.
+ */
+export type FlushResult = 'saved' | 'retrying' | 'rejected' | 'closed'
+
 type Changes = Partial<GridValues>
 
 /** Versions des rubriques (une par changement local) : instantané pris au lancement d'une relecture. */
@@ -68,7 +74,13 @@ export function useEvaluationAutosave({
 }) {
   const [values, setValues] = useState<GridValues>(() => valuesOf(initial))
   const [status, setStatus] = useState<AutosaveStatus>('saved')
-  const [errors, setErrors] = useState<Partial<Record<GridField, string>>>({})
+  const [errors, setErrorsState] = useState<Partial<Record<GridField, string>>>({})
+  // Copie synchrone des refus affichés : la barrière stricte la lit sans attendre un rendu.
+  const errorsRef = useRef<Partial<Record<GridField, string>>>({})
+  const setErrors = useCallback((update: (prev: Partial<Record<GridField, string>>) => Partial<Record<GridField, string>>) => {
+    errorsRef.current = update(errorsRef.current)
+    setErrorsState(errorsRef.current)
+  }, [])
   const [busy, setBusy] = useState(false)
 
   const valuesRef = useRef(values)
@@ -209,7 +221,7 @@ export function useEvaluationAutosave({
       callbacks.current.onClosed(e, snapshot())
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [passageId, apply])
+  }, [passageId, apply, setErrors])
 
   const enqueue = useCallback(
     (changes: Changes) => {
@@ -247,7 +259,7 @@ export function useEvaluationAutosave({
       apply(next)
       enqueue(changes)
     },
-    [apply, enqueue],
+    [apply, enqueue, setErrors],
   )
 
   /** Commentaire : envoyé après une pause de frappe, ou tout de suite par `flushComment`. */
@@ -276,27 +288,42 @@ export function useEvaluationAutosave({
 
   /**
    * Barrière de finalisation (décision 12) : commentaire envoyé tout de suite, puis attente que tout soit
-   * confirmé. Résout `true` si tout est sauvegardé, `false` à la première difficulté (nouvelle tentative,
-   * refus, fermeture) : Terminer ne doit alors pas partir.
+   * confirmé. Résout `'saved'` si tout est sauvegardé, sinon l'issue de la première difficulté : Terminer
+   * ou « Enregistrer les modifications » ne doit alors rien annoncer.
+   * `strict` (« Enregistrer les modifications », contre-revue du plan T-32) : un refus encore affiché, reçu
+   * AVANT l'appel et non corrigé, fait aussi échouer la barrière ; la file vide ne suffit pas.
    */
-  const flush = useCallback((): Promise<boolean> => {
-    flushComment()
-    const refusedBefore = rejections.current
-    return new Promise((resolve) => {
-      const check = () => {
-        const idle = inflight.current === null && Object.keys(pending.current).length === 0 && commentTimer.current === null
-        // Un refus 422 pendant l'attente fait échouer la finalisation (revue du code T-31, constat 2),
-        // même si les autres rubriques sont ensuite enregistrées.
-        const failed = closed.current || retryTimer.current !== null || rejections.current !== refusedBefore
-        if (idle || failed) {
-          listeners.current.delete(check)
-          resolve(idle && !failed)
+  const flush = useCallback(
+    ({ strict = false }: { strict?: boolean } = {}): Promise<FlushResult> => {
+      flushComment()
+      const refusedBefore = rejections.current
+      return new Promise((resolve) => {
+        const check = () => {
+          const idle = inflight.current === null && Object.keys(pending.current).length === 0 && commentTimer.current === null
+          // Un refus 422 pendant l'attente fait échouer la finalisation (revue du code T-31, constat 2),
+          // même si les autres rubriques sont ensuite enregistrées.
+          const result: FlushResult | null = closed.current
+            ? 'closed'
+            : rejections.current !== refusedBefore
+              ? 'rejected'
+              : retryTimer.current !== null
+                ? 'retrying'
+                : idle && strict && Object.keys(errorsRef.current).length > 0
+                  ? 'rejected'
+                  : idle
+                    ? 'saved'
+                    : null
+          if (result !== null) {
+            listeners.current.delete(check)
+            resolve(result)
+          }
         }
-      }
-      listeners.current.add(check)
-      check()
-    })
-  }, [flushComment])
+        listeners.current.add(check)
+        check()
+      })
+    },
+    [flushComment],
+  )
 
   /**
    * État relu sur le serveur (relecture du passage après un refus, revue du code T-31, constat 3) : il
@@ -341,5 +368,5 @@ export function useEvaluationAutosave({
     }
   }, [])
 
-  return { values, status, errors, busy, set, setComment, flushComment, flush, reconcile }
+  return { values, status, errors, busy, set, setComment, flushComment, flush, reconcile, snapshot }
 }
