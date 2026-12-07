@@ -7,8 +7,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-  # PROVISOIRE (décision 9) : valider ce job sur la PR de T-34 ; à RETIRER avant la fusion.
-  pull_request:
 
 concurrency:
   group: e2e-${{ github.ref }}
