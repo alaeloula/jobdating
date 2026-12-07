@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { useLogout, useMe } from '../auth/queries'
 import type { CurrentUser, FlashLocationState, RoleName } from '../auth/types'
+import { usePassagesSummary } from '../companies/myPassagesApi'
 import { CompanyEventCard } from '../pages/CompanyHomePage'
 import { CloseIcon, FileIcon, HomeIcon, ListIcon, LogoutIcon, MenuIcon, SearchIcon, UserIcon } from './icons'
 
@@ -24,6 +25,10 @@ interface NavItem {
   label: string
   icon?: (props: { className?: string }) => ReactNode
   end?: boolean
+  /** Barre latérale seulement (téléphone : bouton « Mon compte » de l'en-tête, T-33 décision 11). */
+  desktopOnly?: boolean
+  /** Pastille du nombre de passages « À évaluer » (T-33). */
+  badge?: boolean
 }
 
 /**
@@ -37,7 +42,8 @@ function navItems(user: CurrentUser): NavItem[] {
     return [
       { to: user.home, label: 'Accueil', icon: HomeIcon, end: true },
       { to: '/entreprise/apprenants', label: 'Apprenants', icon: SearchIcon },
-      { to: '/profil', label: 'Profil entreprise', icon: UserIcon },
+      { to: '/entreprise/passages', label: 'Mes passages', icon: ListIcon, badge: true },
+      { to: '/profil', label: 'Profil entreprise', icon: UserIcon, desktopOnly: true },
     ]
   }
   if (user.role === 'apprenant') {
@@ -107,6 +113,10 @@ function Brand({ user, onClick }: { user: CurrentUser; onClick?: () => void }) {
 /** Mise en page commune des espaces connectés : navigation par rôle, identité, déconnexion. */
 export default function AppLayout() {
   const { data: user } = useMe()
+  // Pastille « À évaluer » (T-33) : résumé serveur ; inconnu ou en échec → aucune pastille (jamais un faux 0).
+  const summary = usePassagesSummary(user?.role === 'entreprise')
+  // Relecture en échec : l'ancien nombre n'est plus affiché (revue du code T-33, constat 2).
+  const toEvaluate = summary.data?.state === 'open' && !summary.isError ? summary.data.counts.to_evaluate : null
   const logout = useLogout()
   const location = useLocation()
   const flash = (location.state as FlashLocationState | null)?.flash
@@ -242,15 +252,20 @@ export default function AppLayout() {
       <div className="min-h-screen bg-slate-100 pb-20 text-slate-900 md:flex md:pb-0">
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 md:hidden">
           <Brand user={user} />
-          <button
-            type="button"
-            aria-label={logoutLabel}
-            onClick={handleLogout}
-            disabled={logout.isPending}
-            className="rounded-xl bg-slate-100 p-3 text-slate-700 hover:bg-slate-200 disabled:opacity-60"
-          >
-            <LogoutIcon />
-          </button>
+          <div className="flex items-center gap-2">
+            <Link to="/profil" aria-label="Mon compte" title="Mon compte" className="rounded-xl bg-slate-100 p-3 text-slate-700 hover:bg-slate-200">
+              <UserIcon />
+            </Link>
+            <button
+              type="button"
+              aria-label={logoutLabel}
+              onClick={handleLogout}
+              disabled={logout.isPending}
+              className="rounded-xl bg-slate-100 p-3 text-slate-700 hover:bg-slate-200 disabled:opacity-60"
+            >
+              <LogoutIcon />
+            </button>
+          </div>
         </header>
         <aside
           className={`contents md:sticky md:top-0 md:flex md:h-screen md:shrink-0 md:flex-col md:border-r md:border-slate-200 md:bg-white md:transition-[width] ${
@@ -279,8 +294,8 @@ export default function AppLayout() {
           >
             <ul className="flex justify-around md:flex-col md:gap-1">
               {items.map((item) => (
-                <li key={item.to} className="flex-1 md:flex-none">
-                  <EntrepriseLink item={item} compact={compact} />
+                <li key={item.to} className={item.desktopOnly ? 'hidden md:block' : 'flex-1 md:flex-none'}>
+                  <EntrepriseLink item={item} compact={compact} badge={item.badge ? toEvaluate : null} />
                 </li>
               ))}
             </ul>
@@ -396,8 +411,9 @@ function TabLink({ item }: { item: NavItem }) {
 }
 
 /** Lien entreprise : onglet sur mobile, ligne avec icône dans la barre latérale sur ordinateur. */
-function EntrepriseLink({ item, compact = false }: { item: NavItem; compact?: boolean }) {
+function EntrepriseLink({ item, compact = false, badge = null }: { item: NavItem; compact?: boolean; badge?: number | null }) {
   const Icon = item.icon
+  const shown = badge !== null && badge > 0
   return (
     <NavLink
       to={item.to}
@@ -409,8 +425,24 @@ function EntrepriseLink({ item, compact = false }: { item: NavItem; compact?: bo
         }`
       }
     >
-      {Icon && <Icon className="h-6 w-6 md:h-5 md:w-5" />}
-      <span className={compact ? 'md:sr-only' : undefined}>{item.label}</span>
+      <span className="relative">
+        {Icon && <Icon className="h-6 w-6 md:h-5 md:w-5" />}
+        {/* Téléphone : nombre posé sur l'icône ; menu replié : simple point. */}
+        {shown && (
+          <span aria-hidden="true" className={`absolute -right-2.5 -top-1.5 min-w-5 rounded-full bg-amber-500 px-1 text-center text-[11px] font-bold leading-5 text-white ring-2 ring-white ${compact ? 'md:-right-1 md:-top-1 md:h-2.5 md:w-2.5 md:min-w-0 md:p-0 md:text-[0px]' : 'md:hidden'}`}>
+            {badge}
+          </span>
+        )}
+      </span>
+      <span className={compact ? 'md:sr-only' : 'md:flex-1'}>{item.label}</span>
+      {shown && (
+        <>
+          <span aria-hidden="true" className={`hidden rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800 ${compact ? '' : 'md:inline'}`}>
+            {badge}
+          </span>
+          <span className="sr-only">, {badge} à évaluer</span>
+        </>
+      )}
     </NavLink>
   )
 }

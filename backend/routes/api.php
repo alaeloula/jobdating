@@ -27,6 +27,7 @@ use App\Http\Controllers\MyCompanyController;
 use App\Http\Controllers\MyEvaluationController;
 use App\Http\Controllers\MyEventController;
 use App\Http\Controllers\MyPassageController;
+use App\Http\Controllers\MyPassageListController;
 use App\Http\Controllers\ReferentialController;
 use App\Http\Controllers\StaffAccountController;
 use Illuminate\Support\Facades\Route;
@@ -176,6 +177,9 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
     // courant déduits du compte ; inexistant, étranger ou hors événement courant → même 404.
     Route::middleware('role:entreprise')->group(function () {
         Route::middleware('permission:'.Permission::PassagesCreate->value)->group(function () {
+            // « Mes passages » et résumé du tableau de bord (ENT-01, ENT-07, T-33) : lecture seule.
+            Route::get('/me/passages', [MyPassageListController::class, 'index'])->name('me.passages.index');
+            Route::get('/me/passages/summary', [MyPassageListController::class, 'summary'])->name('me.passages.summary');
             Route::post('/me/passages', [MyPassageController::class, 'store'])->name('me.passages.store');
             Route::get('/me/passages/{id}', [MyPassageController::class, 'show'])->whereNumber('id')->name('me.passages.show');
             Route::post('/me/passages/{id}/finish', [MyPassageController::class, 'finish'])->whereNumber('id')->name('me.passages.finish');

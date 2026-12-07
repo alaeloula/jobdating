@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import CompanyLearnerDialog from '../companies/CompanyLearnerDialog'
+import { PassagesReminder } from '../companies/CompanyDay'
+import FilterSelect from '../companies/FilterSelect'
+import { usePassageNotice } from '../companies/usePassageNotice'
 import { eventLearnersQuery, useDebouncedValue, useEventLearners, type EventLearnerFilters } from '../companies/learnersApi'
 import { AlertGlyph, ArrowRightGlyph, Avatar, CalendarGlyph, CapGlyph, CheckGlyph, ChevronGlyph, CvBadge, EmptyState, FileGlyph, GridGlyph, ListGlyph, MeetingBadge, PinGlyph, SearchGlyph, SkeletonRows, UsersGlyph, XGlyph } from '../companies/ui'
 import { formatDate, placementLabel } from '../events/api'
 import { ApiError } from '../lib/api'
-import type { ReferentialType } from '../referentials/config'
-import { useReferentialOptions } from '../referentials/api'
 
 const secondary = 'min-h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50'
 const primary = 'min-h-10 cursor-pointer rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white transition hover:bg-indigo-700'
@@ -52,18 +53,8 @@ function fromParams(params: URLSearchParams): { filters: EventLearnerFilters; se
 export default function CompanyLearnersPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
-  // Message laissé par l'écran d'entretien (T-30) : lu une seule fois, à l'arrivée.
-  const location = useLocation()
-  const [notice, setNotice] = useState<string | null>(() => {
-    const text = (location.state as { passageNotice?: unknown } | null)?.passageNotice
-    return typeof text === 'string' ? text : null
-  })
-  // Le message n'est montré qu'une fois : il est retiré de l'historique (pas de retour au rechargement).
-  useEffect(() => {
-    if ((location.state as { passageNotice?: unknown } | null)?.passageNotice !== undefined) {
-      navigate({ pathname: location.pathname, search: location.search }, { replace: true, state: null })
-    }
-  }, [location, navigate])
+  // Message laissé par l'écran d'entretien (T-30) : lu une seule fois, à l'arrivée (code commun, T-33).
+  const [notice, setNotice] = usePassageNotice()
   const [initial] = useState(() => fromParams(params))
   const [filters, setFilters] = useState<EventLearnerFilters>(initial.filters)
   const [searchInput, setSearchInput] = useState(initial.search)
@@ -263,6 +254,7 @@ export default function CompanyLearnersPage() {
         )}
       </div>
 
+      <PassagesReminder />
       {notice && (
         <p role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900 ring-1 ring-emerald-200 motion-safe:animate-fade-in">
           <CheckGlyph className="h-4 w-4 shrink-0" />
@@ -483,31 +475,5 @@ export default function CompanyLearnersPage() {
         />
       )}
     </section>
-  )
-}
-
-/** Filtre en pastille, alimenté par un référentiel (RG-ENT-03), valeurs inactives comprises et signalées. */
-function FilterSelect({ type, label, all, value, onChange }: { type: ReferentialType; label: string; all: string; value: string; onChange: (value: string) => void }) {
-  const options = useReferentialOptions(type, true)
-  return (
-    <div className="relative">
-      <select
-        aria-label={label}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className={`min-h-9 cursor-pointer appearance-none rounded-full border py-1.5 pl-3.5 pr-9 text-sm font-medium transition ${value ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'}`}
-      >
-        <option value="">
-          {label} : {all}
-        </option>
-        {(options.data ?? []).map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-            {o.active ? '' : ' (inactive)'}
-          </option>
-        ))}
-      </select>
-      <ChevronGlyph className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 rotate-90 text-slate-500" />
-    </div>
   )
 }

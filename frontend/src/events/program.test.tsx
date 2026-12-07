@@ -501,7 +501,9 @@ describe('Programme : participants', () => {
     expect(screen.queryByText('L’événement n’a pas pu être chargé.')).not.toBeInTheDocument()
 
     answer = () => json(200, { data: null })
-    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+    // Bouton de l'encadré de l'événement (le résumé des passages, non simulé ici, a le sien : T-33).
+    const stale = screen.getByText(/Actualisation impossible : vous voyez les dernières informations connues/).closest('[role="alert"]') as HTMLElement
+    fireEvent.click(within(stale).getByRole('button', { name: 'Réessayer' }))
     expect(await screen.findByText(/ne participe pas à l’événement de cette année/)).toBeInTheDocument()
     expect(screen.queryByText('Ouverture des portes')).not.toBeInTheDocument()
     expect(screen.queryByText(/Actualisation impossible/)).not.toBeInTheDocument()
