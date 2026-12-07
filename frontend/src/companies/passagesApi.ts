@@ -58,11 +58,18 @@ export function usePassage(id: number) {
   })
 }
 
-/** Après une écriture réussie (même si l'écran a été quitté) : liste, fiche et passage relus. */
+/** Après une écriture réussie (même si l'écran a été quitté) : listes, fiche, résumé et passage relus. */
 export function invalidateAfterPassage(queryClient: QueryClient, learnerId: number, passage?: Passage): void {
   if (passage) queryClient.setQueryData(passageKey(passage.id), passage)
   void queryClient.invalidateQueries({ queryKey: ['event-learners'] })
   void queryClient.invalidateQueries({ queryKey: eventLearnerKey(learnerId) })
+  invalidatePassageLists(queryClient)
+}
+
+/** « Mes passages » et résumé du tableau de bord (T-33) : relus après toute écriture d'un passage. */
+export function invalidatePassageLists(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: ['my-passages'] })
+  void queryClient.invalidateQueries({ queryKey: ['my-passages-summary'] })
 }
 
 const TIME = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Casablanca' })
@@ -72,8 +79,11 @@ export function hhmm(iso: string): string {
   return TIME.format(new Date(iso))
 }
 
-/** Adresse de la liste à retrouver au retour (recherche, filtres, page), portée par l'état de navigation. */
+/**
+ * Adresse à retrouver au retour (recherche, filtres, page), portée par l'état de navigation. Chemins
+ * acceptés EXACTEMENT (plan T-33 v1.2, § 3.2) : accueil, « Apprenants » et « Mes passages », requête comprise.
+ */
 export function listUrlFrom(state: unknown): string {
   const url = (state as { listUrl?: unknown } | null)?.listUrl
-  return typeof url === 'string' && url.startsWith('/entreprise/apprenants') ? url : '/entreprise/apprenants'
+  return typeof url === 'string' && /^\/entreprise(\/apprenants|\/passages)?(\?[^#]*)?$/.test(url) ? url : '/entreprise/apprenants'
 }

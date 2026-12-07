@@ -1,19 +1,30 @@
 import { useMe } from '../auth/queries'
+import CompanyDay from '../companies/CompanyDay'
+import PassageNotice from '../companies/PassageNotice'
+import { usePassageNotice } from '../companies/usePassageNotice'
 import { formatDate, placementLabel, useMyCompanyEvent } from '../events/api'
 import { ParticipantProgram } from '../events/ProgramPanel'
 
 /**
  * Accueil de l'entreprise (ENT-01, maquette entreprise-ordi-01) : uniquement l'événement COURANT
- * (décisions 10 et 12 du 23/11) et son programme (T-15). Compteurs et passages arrivent avec leurs tâches.
+ * (décisions 10 et 12 du 23/11), la journée de l'entreprise (T-33 : recherche, à évaluer, compteurs, derniers
+ * passages, fin de l'événement) et le programme (T-15).
  */
 export default function CompanyHomePage() {
   const { data: me } = useMe()
   const event = useMyCompanyEvent()
   const place = event.data ? placementLabel(event.data.floor, event.data.table_label) : null
+  // Retour d'un passage ouvert depuis « Derniers passages » (revue du code T-33, constat 3).
+  const [notice, setNotice] = usePassageNotice()
 
   return (
     <section>
       <h1 className="text-3xl font-bold">Bonjour, {`${me?.first_name ?? ''} ${me?.last_name ?? ''}`.trim()}</h1>
+      {notice && (
+        <div className="mt-3">
+          <PassageNotice notice={notice} onClose={() => setNotice(null)} />
+        </div>
+      )}
       {event.isPending && <p className="mt-2 text-slate-600">Chargement…</p>}
       {/* Erreur complète seulement sans données ; sinon dernières informations signalées (revue du plan T-15, constat 3). */}
       {event.isError && !event.data && (
@@ -39,7 +50,8 @@ export default function CompanyHomePage() {
           <p className="mt-2 text-slate-600">
             {event.data.name} · {formatDate(event.data.date)} · {event.data.location} · Votre emplacement : {place ?? 'à venir'}
           </p>
-          <div className="mt-4 max-w-3xl">
+          <div className="mt-5 max-w-3xl space-y-6">
+            <CompanyDay eventId={event.data.id} />
             <ParticipantProgram items={event.data.program} />
           </div>
         </>

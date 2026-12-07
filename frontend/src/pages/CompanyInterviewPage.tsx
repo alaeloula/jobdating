@@ -6,7 +6,7 @@ import { CvCard } from '../companies/CompanyLearnerSheet'
 import EvaluationGrid, { EvaluationRecap, RubricPills } from '../companies/EvaluationGrid'
 import { EMPTY_LABELS, evaluationOptionsKey, mergeLabels, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
 import { useEvaluationAutosave, type FlushResult, type Versions } from '../companies/useEvaluationAutosave'
-import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
+import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, invalidatePassageLists, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
 import { AlertGlyph, ArrowLeftGlyph, Avatar, CheckGlyph, ClockGlyph, EmptyState, MailGlyph, PencilGlyph, Spinner, XGlyph } from '../companies/ui'
 import { ApiError } from '../lib/api'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
@@ -120,7 +120,8 @@ function Interview({ passageId }: { passageId: number }) {
         className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 active:scale-[0.98]"
       >
         <ArrowLeftGlyph className="h-4 w-4" />
-        Apprenants
+        {/* Retour vers l'écran d'origine (T-33) : « Mes passages », accueil ou « Apprenants ». */}
+        {listUrl.startsWith('/entreprise/passages') ? 'Mes passages' : listUrl.startsWith('/entreprise/apprenants') ? 'Apprenants' : 'Accueil'}
       </button>
       <h1 className="text-lg font-bold text-slate-900 sm:text-xl">{title}</h1>
     </div>
@@ -320,6 +321,8 @@ function Body({
     onSaved: (evaluation) => {
       setLabels((book) => mergeLabels(book, evaluation))
       queryClient.setQueryData<Passage>(passageKey(p.id), (old) => (old ? { ...old, evaluation } : old))
+      // « Mes passages » et résumé (T-33) : suite envisagée affichée dans la liste. La grille n'en dépend pas.
+      invalidatePassageLists(queryClient)
     },
     onRejected: (since) => {
       void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })

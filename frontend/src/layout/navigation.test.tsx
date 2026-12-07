@@ -67,7 +67,8 @@ describe('Navigation par rôle', () => {
     ['administrateur', ['Tableau de bord', 'Entreprises participantes', 'Apprenants', 'Import des apprenants', 'Comptes CME et Direction', 'Référentiels', 'Journal d’audit']],
     ['cme', ['Tableau de bord', 'Programme de la journée', 'Entreprises participantes', 'Apprenants', 'Référentiels']],
     ['direction', ['Tableau de bord', 'Programme de la journée', 'Apprenants']],
-    ['entreprise', ['Accueil', 'Apprenants', 'Profil entreprise']],
+    // T-33 : « Mes passages » ; « Profil entreprise » reste dans la barre latérale (téléphone : « Mon compte »).
+    ['entreprise', ['Accueil', 'Apprenants', 'Mes passages', 'Profil entreprise']],
     ['apprenant', ['Ma journée', 'Entreprises', 'Mon CV']],
   ] as [RoleName, string[]][])('%s : liens dans l’ordre des maquettes, écrans existants seulement', async (role, expected) => {
     renderAs(role)
