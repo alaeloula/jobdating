@@ -4,4 +4,8 @@
 **/.env
 **/.env.*
 !**/.env.example
+# Test de bout en bout (T-34) : valeurs fictives seulement, commitées volontairement.
+!/backend/.env.e2e
+/frontend/test-results/
+/frontend/playwright-report/
 /Microsoft/

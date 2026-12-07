@@ -1,0 +1,45 @@
+name: E2E
+
+# Test de bout en bout du parcours entreprise du jour J, à 375 px (T-34, plan v1.2, décisions 4 et 9).
+# Job SÉPARÉ de la CI : à la demande et après chaque mise à jour de main (avant une mise en production).
+# Même montage Docker isolé qu'en local (décision 7) : npm run e2e.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parcours-entreprise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - name: Navigateur Chromium (Playwright)
+        run: npx playwright install --with-deps chromium
+      # Prépare l'environnement isolé (MySQL, conteneur e2e, dépendances PHP, base fictive), lance le
+      # scénario, puis arrête tout. Aucun cache de dépendances PHP requis (décision 10).
+      - name: Parcours entreprise (375 px)
+        run: npm run e2e
+      - name: Captures et traces (échec seulement, données fictives)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-traces
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
