@@ -30,6 +30,7 @@ use App\Http\Controllers\MyPassageController;
 use App\Http\Controllers\MyPassageListController;
 use App\Http\Controllers\ReferentialController;
 use App\Http\Controllers\StaffAccountController;
+use App\Http\Controllers\StatsController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/login', LoginController::class)
@@ -239,6 +240,26 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
         // Consultation (CV-03, T-21) : lien temporaire ; droits fins dans CvAccess (Direction comprise).
         Route::post('/learners/{id}/cv/link', [CvConsultationController::class, 'link'])->whereNumber('id')
             ->middleware(['permission:'.Permission::CvView->value, 'no.store'])->name('learners.cv.link');
+    });
+
+    // Statistiques (STAT-01 à 04, T-60) : RÔLES administrateur et CME (Direction : T-62). L'entreprise a
+    // `stats.companies` et `evaluations.view` pour ses propres écrans et n'accède jamais à ces routes.
+    Route::middleware('role:administrateur|cme')->prefix('stats')->group(function () {
+        Route::middleware('permission:'.Permission::DashboardGlobal->value)->group(function () {
+            Route::get('/overview', [StatsController::class, 'overview'])->name('stats.overview');
+            Route::get('/options', [StatsController::class, 'options'])->name('stats.options');
+            Route::get('/learner-options', [StatsController::class, 'learnerOptions'])->name('stats.learner-options');
+        });
+        Route::middleware('permission:'.Permission::StatsCompanies->value)->group(function () {
+            Route::get('/companies', [StatsController::class, 'companies'])->name('stats.companies');
+            Route::get('/companies/{id}', [StatsController::class, 'company'])->where('id', '[1-9][0-9]{0,17}')
+                ->middleware('permission:'.Permission::EvaluationsView->value)->name('stats.companies.show');
+        });
+        Route::middleware('permission:'.Permission::StatsLearners->value)->group(function () {
+            Route::get('/learners', [StatsController::class, 'learners'])->name('stats.learners');
+            Route::get('/learners/{id}', [StatsController::class, 'learner'])->where('id', '[1-9][0-9]{0,17}')
+                ->middleware('permission:'.Permission::EvaluationsView->value)->name('stats.learners.show');
+        });
     });
 
     // Import de groupe des CV depuis la plateforme CME (CV-02, T-22) : administrateur et CME.

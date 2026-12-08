@@ -26,6 +26,7 @@ import ProfilePage from './pages/ProfilePage'
 import ProgramPage from './pages/ProgramPage'
 import ReferentialsPage from './pages/ReferentialsPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
+import StatsPage from './pages/StatsPage'
 
 /**
  * Routes de l'application. Chaque rôle a sa page d'accueil (AUTH-01) ;
@@ -77,6 +78,8 @@ export default function AppRoutes() {
               <Route path="/entreprises" element={<CompaniesPage />} />
               <Route path="/emplacements" element={<LocationsPage />} />
               <Route path="/cv" element={<CvPage />} />
+              {/* Statistiques (T-60) : administrateur et CME ; Direction : T-62. */}
+              <Route path="/statistiques" element={<StatsPage />} />
             </Route>
             {/* Programme du courant (T-15) : CME (gestion) et Direction (lecture). */}
             <Route element={<RequireAuth roles={['cme', 'direction']} />}>
