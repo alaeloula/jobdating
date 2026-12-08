@@ -1,43 +1,40 @@
-# Tâche courante – T-34 (JD-31) : test de bout en bout du parcours entreprise sur mobile (375 px)
+# Tâche courante – T-60 (JD-40) : service de statistiques unique et filtres
 
-Branche : `feature/T-34-e2e-mobile` (base `develop`, `d54d709`).
+Branche : `feature/T-60-statistiques` (base `develop`, `2e1bc95`).
 
-Pas de `US-XXX.md` : ce fichier sert de référence (processus du 14/11). Sprint S4 « Rencontre et évaluation ».
+Pas de `US-XXX.md` : ce fichier sert de référence (processus du 14/11). Sprint **S5 – Statistiques, exports et suivi** (08 → 13/12, replanification du 07/12 : tout avant le 25/12). Première tâche du sprint : T-61 (exports), T-44 (suivi CME) et T-62 (Direction) réutiliseront ce service.
 
 ## Références
 
-- CDC V2 : **11.1** (« tests de bout en bout des parcours de la section 6.5, au minimum le parcours entreprise du jour J ») ; **6.5** « Entreprise, le jour J » ; ENT-01 à ENT-07.
-- ARCHITECTURE 1.2 : tests frontend « **Playwright** pour le parcours entreprise de bout en bout » (§ outils, choix **proposé**, ARCH-02) ; « Test de bout en bout Playwright du parcours entreprise du jour J : avant chaque mise en production » (§ CI).
-- DECISIONS : 23/11 (événement courant), 30/11, 03/12 (T-30), 04/12 (T-31, T-32), 07/12 (T-33).
-- Code : parcours livré par T-04 (connexion), T-23 / T-24 (liste, fiche, CV), T-30 à T-33 (passage, grille, compléter / modifier / annuler, « Mes passages », tableau de bord).
+- CDC V2 : **5.1** (RG-STAT-01 à 10 et exemple de référence), **5.2** STAT-01 (tableau de bord général), **5.3** STAT-02 (par entreprise), **5.4** STAT-03 (par apprenant), 5.5 (vue « Passages »), **5.6** STAT-04 (filtres, RG-FIL-01 à 06), 5.7 STAT-05 (exports : T-61), **5.8** (droits), 11.4 (tests des statistiques : jeu de référence, filtres seuls / par paires / combinés, bornes de dates).
+- Maquettes : `stats-01-vue-globale`, `stats-02-par-entreprise`, `stats-03-par-apprenant` (menu administrateur « Statistiques »).
+- DECISIONS : 16/11 et 20/11 (suivi CME = T-44), 23/11 (un événement par année scolaire ; événement courant), 03/12 (passages annulés exclus des statistiques), 07/12 (T-33 : comptage des passages de l'entreprise).
+- Code : passages (T-30), évaluations et référentiels (T-31), `CompanyPassageList` (T-33, même comptage RG-STAT-01 / 02 pour une entreprise), filtres des apprenants (`LearnerFilters`).
 
-## Ce que dit la référence (parcours 6.5, entreprise, jour J)
+## Ce que dit la référence
 
-1. Connexion sur mobile → accueil de l'événement en cours.
-2. Recherche de l'apprenant par nom ou e-mail → fiche avec son CV validé.
-3. « Démarrer l'entretien » → suite envisagée, niveaux, commentaire → « Terminer l'entretien ».
-4. Interrompue, l'entreprise reprend plus tard le passage « À évaluer » avec « Compléter ».
-5. Fin de journée → « Mes passages » → vue par apprenant → export Excel (**T-61**, pas encore livré).
-
-## But de la tâche
-
-Un test **automatique** qui pilote un **vrai navigateur à 375 px** contre l'application **réelle** (API Laravel, base de **test**, session et CSRF Sanctum, écran React), sans faux serveur, et rejouable avant chaque mise en production. Les tests Vitest (faux serveur) et PHPUnit (serveur seul) restent en place ; ce test vérifie la **chaîne complète**.
+- **Un seul calcul** pour l'écran et l'export (RG-EXP-01) : le service de T-60 sera appelé tel quel par T-61.
+- **Comptage** : passages non annulés ; apprenants et entreprises **distincts** ; taux d'évaluation = évalués ÷ passages ; niveaux : répartition 1 à 4, moyenne et nombre de valeurs (critère renseigné seulement) ; intéressants = au moins une évaluation « Retenu » ou « À l'étude », retenus = au moins une « Retenu », avec le nombre de passages correspondants ; un total n'est **jamais** une somme de lignes ; 0 pour un compteur vide, « — » pour une moyenne vide.
+- **Filtres** (RG-FIL) : ET entre filtres, OU entre valeurs d'un même filtre ; recalcul automatique ; dans l'adresse ; résumé lisible ; « Réinitialiser » ; jamais d'élargissement du périmètre.
+- **Droits** : tableau de bord, par entreprise et par apprenant : administrateur et CME (Direction : T-62) ; ni entreprise ni apprenant.
 
 ## Points à trancher (proposés le 07/12)
 
-1. **Outil : Playwright** (`@playwright/test`, dépendance de **développement**, avec le navigateur Chromium téléchargé par Playwright). Nouvelle dépendance : **accord requis** ; vaut validation de ce choix « proposé » d'ARCHITECTURE (ARCH-02). Un seul navigateur (Chromium, profil téléphone 375 × 812).
-2. **Données** : un seeder **dédié et fictif** (`E2eSeeder`) sur une base **`jobdating_e2e`** séparée (jamais `jobdating`, ni `jobdating_test` utilisée par PHPUnit) : un événement courant **daté du jour où le test tourne** (le parcours exige le jour J), une entreprise participante avec ses identifiants, 2 à 3 apprenants inscrits dont un avec un **CV PDF factice** généré, les valeurs de référentiels nécessaires (suites, opportunités, étiquettes). Base remise à zéro au début de chaque exécution (`migrate:fresh --seed`).
-3. **Parcours couvert** (6.5 étapes 1 à 4, plus T-32 / T-33) : connexion → tableau de bord → recherche → fiche + CV → Démarrer → grille (suite, opportunité, niveau, commentaire) avec sauvegarde automatique → Terminer → « Mes passages » (« Évalué », compteurs) → Modifier → Enregistrer ; second apprenant : Démarrer, quitter (reste « À évaluer »), **Compléter** depuis « Mes passages », Terminer ; troisième passage annulé ; retour au tableau de bord (« 2 passages », le troisième étant annulé ; compteurs justes) ; vue par apprenant. **Export : hors périmètre** (T-61), ajouté au test avec T-61.
-4. **Où et comment il tourne** : commande locale unique (`npm run e2e`) qui démarre l'API (`php artisan serve` dans le conteneur, sur la base e2e) et Vite, puis lance Playwright. **CI** : nouveau job GitHub séparé, à la demande et sur `main` (pas à chaque push, pour ne pas allonger la CI de chaque PR) — ou à chaque PR si tu préfères.
-5. **Sur échec** : capture d'écran et trace Playwright conservées (artefact CI, dossier local ignoré par git). Aucune donnée réelle dans ces traces (seeder fictif uniquement).
+1. **Écran** : page **« Statistiques »** (administrateur et CME) avec trois onglets **Vue globale · Par entreprise · Par apprenant** (maquettes). Pas de bouton « Exporter » (T-61). La vue « Passages » (5.5) relève de **T-44**, qui la remplace (décision du 16/11).
+2. **Filtres** : événement (choix multiple, défaut : courant), entreprise, apprenant (recherche), filière, campus, classe, suite envisagée (dont « Non renseignée »), opportunité, statut du passage (À évaluer / Évalué) — **et la période** (intervalle de dates, RG-STAT-08) ? Proposition : **sans période** (un événement dure un jour ; l'événement suffit), comme pour « Mes passages ».
+3. **Vue globale** : compteurs du CDC (passages, apprenants distincts, entreprises distinctes, passages évalués, taux d'évaluation, apprenants intéressants, apprenants retenus) **avec** les rappels de la maquette (« sur N inscrits », « sur N participantes », « à évaluer ») ; répartitions : suite envisagée, opportunités, **niveaux par critère** (moyenne, répartition 1 à 4, nombre de valeurs), points forts et points à améliorer les plus cités, passages par filière et par campus ; classements : entreprises et apprenants par nombre de passages (10 premiers).
+4. **Alertes (STAT-06)** : hors T-60, avec **T-42** (qui réutilisera ce service et ses seuils).
+5. **Par entreprise** : tableau de la maquette (passages, apprenants distincts, retenus, à l'étude, non retenus, à évaluer) + intéressants ; **toutes les entreprises participantes**, même sans passage ; ligne **Total recalculée** ; tri par colonne. Détail d'une entreprise (historique, STAT-02) : en filtrant sur elle (Vue globale) ; la liste de ses passages arrive avec T-44.
+6. **Par apprenant** : tableau de la maquette (filière, campus, passages, « retenu par N entreprises », CV) ; **tous les inscrits**, même sans passage ; raccourcis « Sans passage (n) » et « Retenus au moins une fois (n) » ; pagination (≈ 400 apprenants). **Détail d'un apprenant** (STAT-03 : entreprises rencontrées, évaluations reçues et commentaires, par entreprise) dans un **volet** au clic — proposé dans T-60.
+7. **Menu** : entrée « Statistiques » pour l'administrateur et la CME.
+8. **Jeu de référence versionné** (CDC 11.4) : données fictives reprenant l'exemple 5.1 + passages répétés, annulés, plusieurs événements, inscrits sans passage, évaluations incomplètes ; résultats attendus écrits à la main et comparés automatiquement.
 
 ## Hors périmètre
 
-- Export (T-61) ; parcours CME, administrateur, apprenant (autres tâches) ; tests de charge ; corrections fonctionnelles autres que celles qu'éventuellement révèle le test (signalées d'abord).
+- Exports (T-61), alertes (T-42), suivi CME et vue « Passages » (T-44), espace Direction (T-62), statistiques de l'entreprise elle-même (déjà couvertes par T-33).
 
 ## Contrôles locaux (MySQL Docker démarré ; une seule suite backend à la fois)
 
 - Pendant le développement : `docker compose run --rm -T php php artisan test --exclude-group=lent`
 - Avant la PR, seule : `docker compose run --rm -T php php artisan test`
-- Frontend : `npm run lint`, `npx vitest run`, `npm run build`
-- Nouveau : `npm run e2e` (après validation du point 1)
+- Frontend : `npm run lint`, `npx vitest run`, `npm run build` ; `npm run e2e` (parcours entreprise inchangé)
