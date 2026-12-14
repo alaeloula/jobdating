@@ -61,3 +61,71 @@ export function useAuditFilterOptions() {
     staleTime: 60_000,
   })
 }
+
+/** Export du journal d'audit (T-61) : filtres actifs, jamais la page (toutes les lignes filtrées). */
+export function auditExportUrl(filters: AuditFilters, format: 'xlsx' | 'csv'): string {
+  const params = new URLSearchParams(auditQueryString(filters))
+  params.delete('page')
+  params.delete('per_page')
+  params.set('format', format)
+  return `/audit-logs/export?${params.toString()}`
+}
+
+// ------------------------------------------------------------------ Journal des exports (TRA-02, T-61)
+
+export interface ExportLogEntry {
+  id: number
+  created_at: string
+  actor: { id: number | null; label: string }
+  type: 'statistiques' | 'mes_passages' | 'journal_audit'
+  type_label: string
+  view: string | null
+  format: 'xlsx' | 'csv'
+  filters: { label: string; values: string[] }[]
+  row_count: number
+}
+
+export interface ExportLogPage {
+  data: ExportLogEntry[]
+  meta: { current_page: number; last_page: number; per_page: number; total: number }
+}
+
+export interface ExportLogFilters {
+  user_id?: string
+  type?: string
+  from?: string
+  to?: string
+  page: number
+}
+
+export interface ExportLogFilterOptions {
+  authors: { id: number; label: string }[]
+  types: { value: string; label: string }[]
+}
+
+export function exportLogQueryString(filters: ExportLogFilters): string {
+  const params = new URLSearchParams()
+  if (filters.user_id) params.set('user_id', filters.user_id)
+  if (filters.type) params.set('type', filters.type)
+  if (filters.from) params.set('from', filters.from)
+  if (filters.to) params.set('to', filters.to)
+  params.set('page', String(filters.page))
+  params.set('per_page', String(PER_PAGE))
+  return params.toString()
+}
+
+export function useExportLogs(filters: ExportLogFilters) {
+  return useQuery({
+    queryKey: ['export-logs', filters],
+    queryFn: () => apiRequest<ExportLogPage>(`/export-logs?${exportLogQueryString(filters)}`),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useExportLogFilterOptions() {
+  return useQuery({
+    queryKey: ['export-logs', 'filters'],
+    queryFn: async () => (await apiRequest<{ data: ExportLogFilterOptions }>('/export-logs/filters')).data,
+    staleTime: 60_000,
+  })
+}

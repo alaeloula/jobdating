@@ -3,6 +3,7 @@
 namespace App\Services\Imports;
 
 use App\Models\LearnerImport;
+use App\Services\Exports\ExportCell;
 use App\Support\PrivateTemp;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Options;
@@ -45,6 +46,6 @@ class PasswordFileExporter
     /** Une cellule commençant par =, +, - ou @ est préfixée d'une apostrophe (pas de formule). */
     public static function neutralize(string $value): string
     {
-        return preg_match('/^[=+\-@\t\r]/', $value) === 1 ? "'".$value : $value;
+        return ExportCell::neutralize($value); // règle unique (plan T-61 v1.4, décision 6)
     }
 }

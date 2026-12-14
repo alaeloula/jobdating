@@ -21,6 +21,7 @@ use App\Http\Controllers\CvImportController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventParticipantController;
 use App\Http\Controllers\EventProgramController;
+use App\Http\Controllers\ExportLogController;
 use App\Http\Controllers\LearnerController;
 use App\Http\Controllers\LearnerImportController;
 use App\Http\Controllers\MyCompanyController;
@@ -31,6 +32,7 @@ use App\Http\Controllers\MyPassageListController;
 use App\Http\Controllers\ReferentialController;
 use App\Http\Controllers\StaffAccountController;
 use App\Http\Controllers\StatsController;
+use App\Http\Controllers\StatsExportController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/login', LoginController::class)
@@ -65,6 +67,11 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
     Route::middleware('permission:'.Permission::AuditView->value)->group(function () {
         Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('audit-logs.index');
         Route::get('/audit-logs/filters', [AuditLogController::class, 'filters'])->name('audit-logs.filters');
+        // Export du journal d'audit et journal des exports (TRA-02, T-61).
+        Route::get('/audit-logs/export', [AuditLogController::class, 'export'])
+            ->middleware(['permission:'.Permission::ExportsCreate->value, 'no.head', 'throttle:exports'])->name('audit-logs.export');
+        Route::get('/export-logs', [ExportLogController::class, 'index'])->name('export-logs.index');
+        Route::get('/export-logs/filters', [ExportLogController::class, 'filters'])->name('export-logs.filters');
     });
 
     // Comptes de l'équipe : CME, Direction, administrateur (ADM-01, T-10). Administrateur seul.
@@ -181,6 +188,9 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
             // « Mes passages » et résumé du tableau de bord (ENT-01, ENT-07, T-33) : lecture seule.
             Route::get('/me/passages', [MyPassageListController::class, 'index'])->name('me.passages.index');
             Route::get('/me/passages/summary', [MyPassageListController::class, 'summary'])->name('me.passages.summary');
+            // Export de « Mes passages » (ENT-09, T-61) : mêmes barrières que la liste, plus exports.create.
+            Route::get('/me/passages/export', [MyPassageListController::class, 'export'])
+                ->middleware(['permission:'.Permission::ExportsCreate->value, 'no.head', 'throttle:exports'])->name('me.passages.export');
             Route::post('/me/passages', [MyPassageController::class, 'store'])->name('me.passages.store');
             Route::get('/me/passages/{id}', [MyPassageController::class, 'show'])->whereNumber('id')->name('me.passages.show');
             Route::post('/me/passages/{id}/finish', [MyPassageController::class, 'finish'])->whereNumber('id')->name('me.passages.finish');
@@ -255,6 +265,9 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
             Route::get('/companies/{id}', [StatsController::class, 'company'])->where('id', '[1-9][0-9]{0,17}')
                 ->middleware('permission:'.Permission::EvaluationsView->value)->name('stats.companies.show');
         });
+        // Export (STAT-05, T-61) : + `exports.create` et limiteur ; permissions de chaque vue vérifiées par le contrôleur.
+        Route::get('/export', [StatsExportController::class, 'export'])
+            ->middleware(['permission:'.Permission::ExportsCreate->value, 'no.head', 'throttle:exports'])->name('stats.export');
         Route::middleware('permission:'.Permission::StatsLearners->value)->group(function () {
             Route::get('/learners', [StatsController::class, 'learners'])->name('stats.learners');
             Route::get('/learners/{id}', [StatsController::class, 'learner'])->where('id', '[1-9][0-9]{0,17}')

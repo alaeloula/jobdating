@@ -455,3 +455,118 @@ describe('Menu et écran « Apprenants »', () => {
     await waitFor(() => expect(router.state.location.state).toBeNull())
   })
 })
+
+describe('export de « Mes passages » (T-61)', () => {
+  let saved: string[]
+  beforeEach(() => {
+    saved = []
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:fictif'), revokeObjectURL: vi.fn() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download)
+    })
+  })
+  afterEach(() => {
+    COMPANY.permissions = COMPANY.permissions.filter((p) => p !== 'exports.create')
+  })
+
+  it('nouveau filtre en cours de chargement : export indisponible, puis disponible (revue T-61, constat 2)', async () => {
+    COMPANY.permissions = [...COMPANY.permissions, 'exports.create']
+    const later = deferred()
+    mockApi({ 'GET /me/passages': (url) => (url.includes('view=learners') ? later.promise : json(200, list(ROWS))) })
+    renderAt('/entreprise/passages')
+    await screen.findByText('Prénom5 Nom5')
+    expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Vue par apprenant' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).toHaveAttribute('aria-disabled', 'true'))
+    act(() => later.resolve(json(200, list([], { view: 'learners' }))))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('relecture du MÊME filtre en cours : export indisponible jusqu’à la réponse (2e contre-revue T-61, suggestion 5)', async () => {
+    COMPANY.permissions = [...COMPANY.permissions, 'exports.create']
+    const later = deferred()
+    const api = mockApi({ 'GET /me/passages': (_url, n) => (n === 2 ? later.promise : json(200, list(ROWS))) })
+    const { queryClient } = renderAt('/entreprise/passages')
+    await screen.findByText('Prénom5 Nom5')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+
+    act(() => {
+      void queryClient.invalidateQueries()
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).toHaveAttribute('aria-disabled', 'true'))
+    // Mêmes filtres : la liste reste affichée, mais l'export attend la relecture.
+    expect(screen.getByText('Prénom5 Nom5')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(api.count('/me/passages/export')).toBe(0)
+    act(() => later.resolve(json(200, list(ROWS))))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+  })
+
+  it('refus 409 (événement courant changé) : rien d’enregistré, liste relue, l’essai suivant transmet le nouvel événement (3e contre-revue T-61, suggestion 3)', async () => {
+    COMPANY.permissions = [...COMPANY.permissions, 'exports.create']
+    const e2 = { ...EVENT, id: 2, name: 'JobDating 2027/2028' }
+    const csv = '\uFEFFExport : Mes passages\n'
+    const api = mockApi({
+      'GET /me/passages': (_url, n) => json(200, n === 1 ? list(ROWS) : list(ROWS, { event: e2 })),
+      'GET /me/passages/export': (_url, n) => n === 1
+        ? json(409, { message: 'L’événement courant a changé depuis l’affichage : actualisez la page avant d’exporter.', code: 'current_event_changed' })
+        : new Response(csv, { status: 200, headers: { 'Content-Type': 'text/csv; charset=UTF-8', 'X-Export-Size': String(new TextEncoder().encode(csv).byteLength), 'Content-Disposition': 'attachment; filename="jobdating-mes-passages-20261214-1000.csv"' } }),
+    })
+    renderAt('/entreprise/passages')
+    await screen.findByText('Prénom5 Nom5')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /CSV/ }))
+    expect(await screen.findByText(/L’événement courant a changé depuis l’affichage/)).toBeInTheDocument()
+    expect(saved).toEqual([])
+    // Liste relue : elle affiche maintenant le nouvel événement courant.
+    await waitFor(() => expect(api.count('/me/passages')).toBe(2))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /CSV/ }))
+    expect(await screen.findByRole('status')).toHaveTextContent('jobdating-mes-passages-20261214-1000.csv')
+    expect(api.calls.filter((c) => c.url.startsWith('/api/v1/me/passages/export')).map((c) => c.url)).toEqual([
+      '/api/v1/me/passages/export?format=csv&current_event_id=1',
+      '/api/v1/me/passages/export?format=csv&current_event_id=2',
+    ])
+    expect(saved).toEqual(['jobdating-mes-passages-20261214-1000.csv'])
+  })
+
+  it('sans exports.create : aucun bouton', async () => {
+    mockApi({ 'GET /me/passages': () => json(200, list(ROWS)) })
+    renderAt('/entreprise/passages')
+    await screen.findByText('Prénom5 Nom5')
+    expect(screen.queryByRole('button', { name: /Exporter/ })).not.toBeInTheDocument()
+  })
+
+  it('CSV et Excel : filtres et vue actifs envoyés ; erreur 500 affichée ; fichier enregistré', async () => {
+    COMPANY.permissions = [...COMPANY.permissions, 'exports.create']
+    const csv = '﻿Export : Mes passages\n'
+    const api = mockApi({
+      'GET /me/passages': (url) => json(200, url.includes('view=learners') ? list([], { view: 'learners' }) : list(ROWS)),
+      'GET /me/passages/export': (_url, n) => n === 1
+        ? json(500, { message: 'L’export n’a pas pu être préparé. Réessayez dans quelques instants.' })
+        : new Response(csv, { status: 200, headers: { 'Content-Type': 'text/csv; charset=UTF-8', 'X-Export-Size': String(new TextEncoder().encode(csv).byteLength), 'Content-Disposition': 'attachment; filename="jobdating-mes-passages-par-apprenant-20261215-1100.csv"' } }),
+    })
+    renderAt('/entreprise/passages?status=evalue&campus_id=1&outcome=retenu&view=learners')
+    await waitFor(() => expect(api.count('/me/passages')).toBeGreaterThan(0))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Exporter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Excel/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('L’export n’a pas pu être préparé.')
+    expect(saved).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /CSV/ }))
+    expect(await screen.findByRole('status')).toHaveTextContent('jobdating-mes-passages-par-apprenant-20261215-1100.csv')
+    expect(saved).toEqual(['jobdating-mes-passages-par-apprenant-20261215-1100.csv'])
+    expect(api.calls.filter((c) => c.url.startsWith('/api/v1/me/passages/export')).map((c) => c.url)).toEqual([
+      '/api/v1/me/passages/export?status=evalue&campus_id=1&outcome=retenu&view=learners&format=xlsx&current_event_id=1',
+      '/api/v1/me/passages/export?status=evalue&campus_id=1&outcome=retenu&view=learners&format=csv&current_event_id=1',
+    ])
+  })
+})

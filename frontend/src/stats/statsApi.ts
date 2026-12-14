@@ -309,6 +309,33 @@ export function learnersUrl(state: StatsState): string {
   return `/stats/learners${query(params)}`
 }
 
+/**
+ * Export (plan T-61 v1.4, décisions 2 à 4) : MÊMES filtres que les lectures de l'écran (`filterParams`),
+ * raccourci et tri de l'onglet affiché ; jamais de page (le fichier contient toute la sélection).
+ * CSV : la vue de l'onglet (Vue globale → détail des passages).
+ */
+export function exportUrl(state: StatsState, format: 'xlsx' | 'csv', shownEventIds?: number[]): string {
+  const params = filterParams(state)
+  params.set('format', format)
+  // Sans événement choisi : l'événement courant AFFICHÉ (ou « none ») ; le serveur refuse (409) s'il a changé
+  // depuis (2e contre-revue du code T-61, constat 2).
+  if (state.event_ids.length === 0 && shownEventIds) params.set('current_event_id', shownEventIds.length ? String(shownEventIds[0]) : 'none')
+  if (format === 'csv') params.set('view', state.tab === 'overview' ? 'passages' : state.tab)
+  if (state.tab !== 'overview') params.set('tab', state.tab)
+  if (state.tab === 'learners' && state.quick) params.set('quick', state.quick)
+  if (state.tab !== 'overview' && state.sort) params.set('sort', state.sort)
+  if (state.tab !== 'overview' && state.direction) params.set('direction', state.direction)
+  return `/stats/export${query(params)}`
+}
+
+/** Permissions exigées par export (tableau 2.4 du plan T-61 ; le serveur les vérifie de toute façon). */
+export const EXPORT_PERMISSIONS: Record<'complet' | 'passages' | 'companies' | 'learners', string[]> = {
+  complet: ['exports.create', 'dashboard.global', 'stats.companies', 'stats.learners', 'evaluations.view'],
+  passages: ['exports.create', 'dashboard.global', 'stats.learners', 'evaluations.view'],
+  companies: ['exports.create', 'stats.companies'],
+  learners: ['exports.create', 'stats.learners'],
+}
+
 export function companyUrl(id: string, state: StatsState): string {
   return `/stats/companies/${id}${query(filterParams(state))}`
 }

@@ -76,6 +76,15 @@ export function passagesQuery(filters: PassageFilters): string {
   return text ? `?${text}` : ''
 }
 
+/** Export de « Mes passages » (ENT-09, T-61) : mêmes paramètres que la liste, plus le format. */
+export function passagesExportUrl(filters: PassageFilters, format: 'xlsx' | 'csv', shownEventId: number | null): string {
+  const params = new URLSearchParams(passagesQuery(filters).slice(1))
+  params.set('format', format)
+  // Événement courant de la liste affichée : refus (409) s'il a changé depuis (2e contre-revue, constat 2).
+  params.set('current_event_id', shownEventId === null ? 'none' : String(shownEventId))
+  return `/me/passages/export?${params.toString()}`
+}
+
 export function filtersFrom(params: URLSearchParams): PassageFilters {
   const pick = <T extends string>(value: string | null, allowed: readonly T[]): T | '' => (allowed.includes(value as T) ? (value as T) : '')
   const id = (value: string | null) => (value && /^[1-9]\d*$/.test(value) ? value : '')

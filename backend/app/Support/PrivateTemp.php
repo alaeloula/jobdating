@@ -39,6 +39,20 @@ final class PrivateTemp
         }
     }
 
+    /**
+     * Dossier privé à durée de vie EXPLICITE (exports, plan T-61 v1.4, décision 11) : il survit au retour
+     * du contrôleur et n'est supprimé que par `release()` (fin de l'envoi, ou échec de préparation) ; le
+     * balayage `sweep()` reste le secours après un arrêt brutal.
+     */
+    public static function allocate(): PrivateTempDir
+    {
+        $dir = self::root().DIRECTORY_SEPARATOR.Str::uuid()->toString();
+        File::ensureDirectoryExists($dir, 0700);
+        @chmod($dir, 0700);
+
+        return new PrivateTempDir($dir);
+    }
+
     /** Supprime les dossiers abandonnés (arrêt brutal). Renvoie le nombre de dossiers supprimés. */
     public static function sweep(): int
     {

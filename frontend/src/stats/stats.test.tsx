@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
@@ -564,5 +564,125 @@ describe('écran « Statistiques »', () => {
     await act(async () => router.navigate('/statistiques?tab=learners&learner=9'))
     expect(await screen.findByText('Cet apprenant ne fait pas partie de la sélection actuelle.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull()
+  })
+})
+
+describe('export des statistiques (T-61)', () => {
+  const EXPORTER = [...STAFF, 'exports.create']
+  const file = (name: string) =>
+    new Response('PK fictif', { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'X-Export-Size': '9', 'Content-Disposition': `attachment; filename="${name}"` } })
+  let saved: string[]
+  beforeEach(() => {
+    saved = []
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:fictif'), revokeObjectURL: vi.fn() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download)
+    })
+  })
+
+  it('Excel complet : mêmes filtres que l’écran, raccourci et tri, jamais la page ; bouton occupé puis fichier enregistré', async () => {
+    let release: (r: Response) => void = () => undefined
+    const api = mockApi({
+      'GET /stats/learners': () => json(200, learners()),
+      'GET /stats/export': () => new Promise<Response>((r) => {
+        release = r
+      }),
+    }, user('administrateur', EXPORTER))
+    renderAt('/statistiques?tab=learners&campus_ids=1&outcomes=none&quick=retenus&sort=passages&direction=desc&page=2')
+    await screen.findByText('Prénom A Fictif-A')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    const menu = screen.getByRole('menu', { name: 'Formats d’export' })
+    expect(within(menu).getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
+      'xlsxExcel complet (.xlsx)Tous les onglets, filtres appliqués',
+      'csvCSV de cette vue (.csv)Par apprenant',
+    ])
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Excel complet/ }))
+
+    expect(await screen.findByRole('button', { name: 'Préparation…' })).toHaveAttribute('aria-busy', 'true')
+    expect(api.last('/stats/export')).toBe('/api/v1/stats/export?campus_ids[]=1&outcomes[]=none&format=xlsx&current_event_id=1&tab=learners&quick=retenus&sort=passages&direction=desc')
+    act(() => release(file('jobdating-statistiques-20261216-1200.xlsx')))
+    expect(await screen.findByRole('status')).toHaveTextContent('Fichier enregistré : jobdating-statistiques-20261216-1200.xlsx')
+    expect(saved).toEqual(['jobdating-statistiques-20261216-1200.xlsx'])
+    // Filtres de l'écran inchangés.
+    expect(api.last('/stats/learners')).toContain('page=2')
+  })
+
+  it('CSV de la vue globale = détail des passages ; erreur 429 affichée sous le bouton, rien enregistré', async () => {
+    const api = mockApi({
+      'GET /stats/overview': () => json(200, overview()),
+      'GET /stats/export': () => json(429, { message: 'Too Many Attempts.' }),
+    }, user('cme', EXPORTER))
+    renderAt('/statistiques?event_ids=1,2')
+    await screen.findByText('80 %')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /CSV de cette vue/ }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Trop d’exports à la suite. Réessayez dans une minute.')
+    expect(api.last('/stats/export')).toBe('/api/v1/stats/export?event_ids[]=1&event_ids[]=2&format=csv&view=passages')
+    expect(saved).toEqual([])
+    expect(screen.getByRole('button', { name: 'Exporter' })).toHaveFocus()
+  })
+
+  it('vue en échec d’actualisation : export indisponible avec sa raison, puis disponible après « Réessayer » (contre-revue T-61, constat 1)', async () => {
+    const api = mockApi({
+      'GET /stats/companies': (_url, n) => (n === 2 ? json(500, { message: 'Erreur fictive.' }) : json(200, companies())),
+      'GET /stats/learners': () => json(200, learners()),
+      'GET /stats/export': () => file('jobdating-statistiques-companies-20261211-1000.csv'),
+    }, user('administrateur', EXPORTER))
+    renderAt('/statistiques?tab=companies')
+    await screen.findByText('Entreprise Y fictive')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+
+    // Aller-retour : la relecture de « Par entreprise » échoue, l'ancien résultat reste affiché avec un avertissement.
+    fireEvent.click(screen.getByRole('tab', { name: 'Par apprenant' }))
+    await screen.findByText('Prénom A Fictif-A')
+    fireEvent.click(screen.getByRole('tab', { name: 'Par entreprise' }))
+    expect(await screen.findByText(/Actualisation impossible/)).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'Exporter' })
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveAccessibleDescription('Chiffres non actualisés : réessayez.')
+    fireEvent.click(button)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(api.last('/stats/export')).toBe('')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+    await waitFor(() => expect(screen.queryByText(/Actualisation impossible/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /CSV de cette vue/ }))
+    expect(await screen.findByRole('status')).toHaveTextContent('jobdating-statistiques-companies-20261211-1000.csv')
+    expect(api.last('/stats/export')).toContain('view=companies')
+  })
+
+  it('événement courant changé depuis l’affichage : refus 409 affiché, rien d’enregistré, chiffres relus (2e contre-revue T-61, constat 2)', async () => {
+    const api = mockApi({
+      'GET /stats/overview': () => json(200, overview()),
+      'GET /stats/export': () => json(409, { message: 'L’événement courant a changé depuis l’affichage : actualisez la page avant d’exporter.', code: 'current_event_changed' }),
+    }, user('administrateur', EXPORTER))
+    renderAt('/statistiques')
+    await screen.findByText('80 %')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Exporter' })).not.toHaveAttribute('aria-disabled'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exporter' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Excel complet/ }))
+    expect(await screen.findByText(/L’événement courant a changé depuis l’affichage/)).toBeInTheDocument()
+    // L'écran affichait l'événement courant 1 : il est transmis pour être comparé dans l'instantané.
+    expect(api.last('/stats/export')).toBe('/api/v1/stats/export?format=xlsx&current_event_id=1')
+    expect(saved).toEqual([])
+    await waitFor(() => expect(api.urls.filter((u) => u.includes('/stats/overview'))).toHaveLength(2))
+  })
+
+  it('options selon les droits : sans exports.create aucun bouton ; seul stats.learners → CSV de la vue « Par apprenant »', async () => {
+    mockApi({ 'GET /stats/overview': () => json(200, overview()), 'GET /stats/learners': () => json(200, learners()) }, user('administrateur', STAFF))
+    renderAt('/statistiques')
+    await screen.findByText('80 %')
+    expect(screen.queryByRole('button', { name: /Exporter/ })).not.toBeInTheDocument()
+    cleanup()
+
+    mockApi({ 'GET /stats/learners': () => json(200, learners()) }, user('cme', ['exports.create', 'stats.learners']))
+    renderAt('/statistiques?tab=learners')
+    await screen.findByText('Prénom A Fictif-A')
+    expect(screen.getByRole('button', { name: 'Exporter (CSV)' })).not.toHaveAttribute('aria-haspopup')
   })
 })
