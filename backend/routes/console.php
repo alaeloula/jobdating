@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\ExportLog;
 use App\Services\AuditLogger;
 use App\Services\Passwords\PasswordTokenService;
 use Illuminate\Foundation\Inspiring;
@@ -26,6 +27,15 @@ Artisan::command('password-tokens:purge', function (PasswordTokenService $tokens
 })->purpose('Supprime les liens d’activation et de réinitialisation expirés');
 
 Schedule::command('password-tokens:purge')->dailyAt('03:15')->withoutOverlapping();
+
+// Purge annuelle du journal des exports (TRA-02, EXI-DATA-02 ; plan T-61 v1.4, § 2.3) : lignes de plus
+// d'un an exactement, et rien d'autre.
+Artisan::command('export-logs:purge', function () {
+    $count = ExportLog::query()->where('created_at', '<', now()->subYear())->toBase()->delete();
+    $this->info("Journal des exports : {$count} ligne(s) de plus d'un an supprimée(s).");
+})->purpose("Supprime les lignes du journal des exports de plus d'un an (et rien d'autre)");
+
+Schedule::command('export-logs:purge')->dailyAt('03:30')->withoutOverlapping();
 
 // Imports d'apprenants abandonnés et dossiers temporaires privés (T-13, plan v2.1).
 Schedule::command('imports:cleanup')->everyFiveMinutes()->withoutOverlapping();

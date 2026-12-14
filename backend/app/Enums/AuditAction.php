@@ -53,6 +53,9 @@ enum AuditAction: string
     case CompanyImportCredentialsPrinted = 'company_import.credentials_printed';
     case CompanyImportCredentialsDeleted = 'company_import.credentials_deleted';
 
+    // Fichier d'export préparé pour téléchargement (TRA-01 et TRA-02, T-61) ; détail dans export_logs.
+    case ExportPrepared = 'export.prepared';
+
     case CvUploaded = 'cv.uploaded';
     case CvReplaced = 'cv.replaced';
     case CvRemoved = 'cv.removed';
@@ -111,7 +114,7 @@ enum AuditAction: string
             self::LearnerImportPasswordsDownloaded, self::LearnerImportPasswordsDeleted,
             self::CompanyImportConfirmed, self::CompanyImportCompleted, self::CompanyImportFailed,
             self::CompanyImportCredentialsViewed, self::CompanyImportCredentialsPrinted,
-            self::CompanyImportCredentialsDeleted => AuditCategory::ImportsExports,
+            self::CompanyImportCredentialsDeleted, self::ExportPrepared => AuditCategory::ImportsExports,
             self::CvUploaded, self::CvReplaced, self::CvRemoved, self::CvViewed, self::CvDownloaded,
             self::CvImported, self::CvImportCompleted, self::CvImportFailed => AuditCategory::Cv,
             self::EventCreated, self::EventUpdated, self::EventCurrentSet, self::EventCurrentUnset,
@@ -166,6 +169,7 @@ enum AuditAction: string
             self::CompanyImportCredentialsViewed => 'Fiches de connexion de l’import affichées',
             self::CompanyImportCredentialsPrinted => 'Fiches de connexion de l’import imprimées',
             self::CompanyImportCredentialsDeleted => 'Mots de passe de l’import supprimés',
+            self::ExportPrepared => 'Export préparé',
             self::CvUploaded => 'CV téléversé',
             self::CvReplaced => 'CV remplacé',
             self::CvRemoved => 'CV retiré',

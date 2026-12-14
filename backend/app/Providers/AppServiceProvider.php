@@ -59,6 +59,11 @@ class AppServiceProvider extends ServiceProvider
             ->by('password-token:'.$request->ip())
             ->response(fn (Request $r, array $headers) => self::tooManyRequests($headers)));
 
+        // T-61 : exports, 10 / min par compte, tous types et formats confondus (plan T-61 v1.4, décision 7).
+        RateLimiter::for('exports', fn (Request $request) => Limit::perMinute(10)
+            ->by('exports:'.($request->user()?->getAuthIdentifier() ?? $request->ip()))
+            ->response(fn (Request $r, array $headers) => self::tooManyRequests($headers)));
+
         // T-05 : changement depuis le profil, 5 tentatives / min par compte (RG-AUTH-11).
         RateLimiter::for('password-change', fn (Request $request) => Limit::perMinute(5)
             ->by('password-change:'.($request->user()?->getAuthIdentifier() ?? $request->ip()))

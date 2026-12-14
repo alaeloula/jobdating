@@ -261,6 +261,47 @@ final class StatsService
         return ['company' => ['id' => (int) $company->id, 'name' => (string) $company->name], 'passages' => $rows->count(), 'learners' => array_values($learners)];
     }
 
+    /**
+     * Détail des passages pour l'export (onglet « Détail », CSV `passages` ; plan T-61 v1.4, § 2.2) : MÊME
+     * base `passages()` que toutes les vues (aucune autre définition des filtres), ordre chronologique,
+     * parcours par morceaux et chargement groupé (nombre de requêtes borné par morceau).
+     *
+     * @return \Generator<int, array<string, mixed>>
+     */
+    public function passageRows(StatsFilters $f, int $chunk = 200): \Generator
+    {
+        $ids = $this->passages($f)->orderBy('p.started_at')->orderBy('p.id')->pluck('p.id')->map(fn ($id) => (int) $id)->all();
+
+        foreach (array_chunk($ids, $chunk) as $slice) {
+            $models = Passage::query()->whereKey($slice)->with([
+                'company:id,name', 'event:id,name,school_year,date',
+                'learner.user' => fn ($q) => $q->withTrashed(),
+                'learner.campus', 'learner.schoolClass.filiere',
+                'evaluation.opportunities', 'evaluation.tags',
+            ])->get()->keyBy('id');
+
+            foreach ($slice as $id) {
+                /** @var Passage $passage */
+                $passage = $models[$id];
+                $detail = self::passageDetail($passage);
+                $learner = $passage->learner;
+                $user = $learner->user;
+                yield $detail + [
+                    'learner' => [
+                        'id' => $learner->id,
+                        'first_name' => (string) $user->first_name,
+                        'last_name' => (string) $user->last_name,
+                        'account' => self::accountState($user->deleted_at, $user->deactivated_at),
+                        'filiere' => $learner->schoolClass->filiere->displayLabel(),
+                        'campus' => $learner->campus->name,
+                        'class' => $learner->schoolClass->name,
+                    ],
+                    'started' => $passage->started_at,
+                ];
+            }
+        }
+    }
+
     /** Requête des lignes « par apprenant » (sans tri ni pagination). */
     public function learnerRows(StatsFilters $f): Builder
     {

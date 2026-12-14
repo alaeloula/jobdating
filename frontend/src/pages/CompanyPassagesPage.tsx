@@ -1,10 +1,12 @@
 import { Link, useSearchParams } from 'react-router'
+import { useMe } from '../auth/queries'
 import FilterSelect, { ChoiceSelect } from '../companies/FilterSelect'
 import {
   EMPTY_FILTERS,
   filtersFrom,
   outcomeText,
   passageActionLabel,
+  passagesExportUrl,
   passagesQuery,
   rankLabel,
   useMyPassages,
@@ -17,6 +19,7 @@ import { hhmm } from '../companies/passagesApi'
 import PassageNotice from '../companies/PassageNotice'
 import { usePassageNotice } from '../companies/usePassageNotice'
 import { AlertGlyph, Avatar, ClipboardGlyph, EmptyState, ListGlyph, SkeletonRows, UsersGlyph } from '../companies/ui'
+import ExportMenu from '../exports/ExportMenu'
 import { ApiError } from '../lib/api'
 
 const OUTCOME_OPTIONS = [
@@ -52,6 +55,7 @@ export default function CompanyPassagesPage() {
   // Nouveau filtre en cours de chargement (revue du code T-33, constat 1) : les données affichées sont celles
   // de l'ANCIEN filtre ; ni lignes, ni compteurs, ni nombres d'onglets ne sont montrés comme les nouveaux.
   const stale = list.isPlaceholderData
+  const canExport = useMe().data?.permissions.includes('exports.create') ?? false
 
   return (
     <section className="space-y-5">
@@ -94,8 +98,9 @@ export default function CompanyPassagesPage() {
           )}
           {stale ? <div aria-hidden="true" className="h-24 rounded-2xl bg-slate-200/70 motion-safe:animate-pulse" /> : <Counters counts={data.counts} />}
 
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div role="group" aria-label="Statut" className="grid grid-cols-3 rounded-xl bg-slate-200/70 p-1 sm:inline-grid">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+            <div role="group" aria-label="Statut" className="grid w-full shrink-0 grid-cols-3 rounded-xl bg-slate-200/70 p-1 sm:inline-grid sm:w-auto">
               {TABS.map((tab) => (
                 <button
                   key={tab.value}
@@ -108,6 +113,23 @@ export default function CompanyPassagesPage() {
                   {stale ? '' : ` (${data.tabs[tab.count]})`}
                 </button>
               ))}
+            </div>
+            <div className="ml-auto">
+              {canExport && (
+                <ExportMenu
+                  options={[
+                    { key: 'csv', label: 'CSV (.csv)', hint: filters.view === 'learners' ? 'Vue par apprenant, filtres actifs' : 'Liste des passages, filtres actifs', format: 'csv', path: passagesExportUrl(filters, 'csv', data.event?.id ?? null) },
+                    { key: 'xlsx', label: 'Excel (.xlsx)', hint: filters.view === 'learners' ? 'Vue par apprenant, filtres actifs' : 'Liste des passages, filtres actifs', format: 'xlsx', path: passagesExportUrl(filters, 'xlsx', data.event?.id ?? null) },
+                  ]}
+                  // Liste affichée pas encore à jour des filtres : pas d'export (revue du code T-61, constat 2).
+                  unavailable={list.isError ? 'Liste non actualisée : réessayez.' : stale || list.isFetching ? 'Mise à jour de la liste…' : undefined}
+                  // Refus 409 (événement courant changé depuis l'affichage) : liste relue (2e contre-revue, constat 2).
+                  onSettled={(error) => {
+                    if (error?.status === 409) void list.refetch()
+                  }}
+                />
+              )}
+            </div>
             </div>
             {/* Téléphone : une seule ligne qui défile ; ordinateur : retour à la ligne si besoin. */}
             <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0 [&>*]:shrink-0">

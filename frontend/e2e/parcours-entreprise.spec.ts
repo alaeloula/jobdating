@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type Page, type Response } from '@playwright/test'
 
 /**
@@ -122,6 +123,28 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
     await bottomNav(page).getByRole('link', { name: /^Mes passages/ }).click()
     await expect(page.getByRole('list', { name: 'Passages' }).getByRole('listitem')).toHaveCount(2)
     await expect(page.getByText('Prénom E2E Trois')).toHaveCount(0)
+  })
+
+  await test.step('6 bis. Export CSV de « Mes passages » (T-61)', async () => {
+    await page.getByRole('button', { name: 'Exporter' }).click()
+    const download = page.waitForEvent('download')
+    await page.getByRole('menuitem', { name: /CSV/ }).click()
+    const file = await download
+    expect(file.suggestedFilename()).toMatch(/^jobdating-mes-passages-\d{8}-\d{4}\.csv$/)
+    await expect(page.getByRole('status')).toContainText('Fichier enregistré')
+    const text = await readFile(await file.path(), 'utf8')
+    const lines = text.replace(/^﻿/, '').trim().split(/\r?\n/)
+    expect(lines[0]).toBe('"Export : Mes passages – liste des passages"')
+    expect(lines[1]).toContain('JobDating E2E')
+    expect(lines[2]).toMatch(/^"Généré le \d{2}\/\d{2}\/\d{4} à \d{2}:\d{2} \(heure du Maroc\) par /)
+    expect(lines[3]).toBe('')
+    expect(lines[4]).toBe('Nom;Prénom;Filière;Campus;"Date et heure";"Rencontre n°";Statut;"Suite envisagée";Opportunités')
+    // Lignes = passages affichés (le passage annulé n'y figure pas).
+    const rows = lines.slice(5)
+    expect(rows).toHaveLength(2)
+    expect(rows.join('\n')).toContain('E2E Un')
+    expect(rows.join('\n')).toContain('E2E Deux')
+    expect(rows.join('\n')).not.toContain('E2E Trois')
   })
 
   await test.step('7. Tableau de bord et vue par apprenant', async () => {

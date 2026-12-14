@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router'
-import type { UseQueryResult } from '@tanstack/react-query'
+import { useMe } from '../auth/queries'
+import ExportMenu, { type ExportOption } from '../exports/ExportMenu'
+import { useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { AlertGlyph, ArrowLeftGlyph, ListGlyph, ArrowRightGlyph, CalendarGlyph, CheckGlyph, ClipboardGlyph, EmptyState, UsersGlyph, XGlyph } from '../companies/ui'
 import { ApiError } from '../lib/api'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
@@ -10,12 +12,15 @@ import StatsCharts from '../stats/StatsCharts'
 import {
   ACCOUNT_LABELS,
   EMPTY_STATE,
+  EXPORT_PERMISSIONS,
   OUTCOMES,
+  STATS_KEY,
   STATUSES,
   addressFrom,
   average,
   companiesUrl,
   companyUrl,
+  exportUrl,
   hasFilters,
   learnerUrl,
   learnersUrl,
@@ -88,7 +93,8 @@ export default function StatsPage() {
 
       <FilterBar state={state} setIds={setIds} go={go} />
 
-      <div role="tablist" aria-label="Vues" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200 [scrollbar-width:none]">
+      <div className="flex flex-col-reverse gap-3 lg:flex-row lg:items-end lg:justify-between lg:border-b lg:border-slate-200">
+      <div role="tablist" aria-label="Vues" className="flex min-w-0 gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200 [scrollbar-width:none] lg:border-b-0">
         {TABS.map((tab) => (
           <button
             key={tab.value}
@@ -104,6 +110,10 @@ export default function StatsPage() {
           </button>
         ))}
       </div>
+        <div className="self-end lg:pb-2">
+          <StatsExportMenu state={state} />
+        </div>
+      </div>
 
       {state.tab === 'overview' && <OverviewView state={state} go={go} />}
       {state.tab === 'companies' && <CompaniesView state={state} go={go} />}
@@ -113,6 +123,38 @@ export default function StatsPage() {
       )}
       {state.tab === 'learners' && state.learner !== null && <LearnerPanel id={state.learner} state={state} onClose={() => go({ learner: null }, true)} />}
     </section>
+  )
+}
+
+// ------------------------------------------------------------------ Export
+
+/** « Exporter » (décision 4) : Excel complet, ou CSV de l'onglet affiché ; option absente si un droit manque. */
+function StatsExportMenu({ state }: { state: StatsState }) {
+  const me = useMe().data
+  const queryClient = useQueryClient()
+  const can = (key: keyof typeof EXPORT_PERMISSIONS) => EXPORT_PERMISSIONS[key].every((p) => me?.permissions.includes(p))
+  const csvView = state.tab === 'overview' ? 'passages' : state.tab
+  const csvHint = { passages: 'Détail des passages', companies: 'Par entreprise', learners: 'Par apprenant' }[csvView]
+  const allowed = { xlsx: can('complet'), csv: can(csvView) }
+  // Même lecture que la vue affichée (même clé : aucune requête en plus). Tant qu'elle n'a pas de réponse à jour
+  // (chargement, relecture, erreur avec ancien résultat), pas d'export (contre-revue du code T-61, constat 1).
+  const url = state.tab === 'companies' ? companiesUrl(state) : state.tab === 'learners' ? learnersUrl(state) : overviewUrl(state)
+  const view = useStats<{ event_ids: number[] }>(url, allowed.xlsx || allowed.csv)
+  // Événement courant affiché, transmis pour refuser un export si le courant a changé depuis (2e contre-revue, constat 2).
+  const shown = view.data?.event_ids
+  const options: ExportOption[] = []
+  if (allowed.xlsx) options.push({ key: 'xlsx', label: 'Excel complet (.xlsx)', hint: 'Tous les onglets, filtres appliqués', format: 'xlsx', path: exportUrl(state, 'xlsx', shown) })
+  if (allowed.csv) options.push({ key: 'csv', label: 'CSV de cette vue (.csv)', hint: csvHint, format: 'csv', path: exportUrl(state, 'csv', shown) })
+  const unavailable = view.isError ? 'Chiffres non actualisés : réessayez.' : view.isFetching || view.data === undefined ? 'Mise à jour des chiffres…' : undefined
+  return (
+    <ExportMenu
+      options={options}
+      unavailable={unavailable}
+      // Refus 409 (événement courant changé) : les chiffres affichés sont relus.
+      onSettled={(error) => {
+        if (error?.status === 409) void queryClient.invalidateQueries({ queryKey: STATS_KEY })
+      }}
+    />
   )
 }
 

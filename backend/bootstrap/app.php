@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\EnsureSessionIsValid;
 use App\Http\Middleware\NoStore;
+use App\Http\Middleware\RejectHead;
 use App\Services\Cv\CvService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -41,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'permission' => PermissionMiddleware::class,
             'session.valid' => EnsureSessionIsValid::class,
             'no.store' => NoStore::class,
+            'no.head' => RejectHead::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
