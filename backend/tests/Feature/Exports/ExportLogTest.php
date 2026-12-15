@@ -75,7 +75,8 @@ class ExportLogTest extends TestCase
 
         $this->actingAs($this->admin, 'web')->getJson('/api/v1/export-logs/filters')->assertOk()
             ->assertJsonPath('data.authors.0.label', 'Admin Fictif')->assertJsonPath('data.authors.1.label', 'Cme Fictive')
-            ->assertJsonCount(3, 'data.types')->assertJsonPath('data.types.1.value', 'mes_passages');
+            ->assertJsonCount(4, 'data.types')->assertJsonPath('data.types.1.value', 'mes_passages')
+            ->assertJsonPath('data.types.3', ['value' => 'suivi_passages', 'label' => 'Suivi des passages']);
     }
 
     public function test_reserve_a_l_administrateur(): void

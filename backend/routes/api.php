@@ -22,6 +22,7 @@ use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventParticipantController;
 use App\Http\Controllers\EventProgramController;
 use App\Http\Controllers\ExportLogController;
+use App\Http\Controllers\FollowUpController;
 use App\Http\Controllers\LearnerController;
 use App\Http\Controllers\LearnerImportController;
 use App\Http\Controllers\MyCompanyController;
@@ -274,6 +275,26 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
                 ->middleware('permission:'.Permission::EvaluationsView->value)->name('stats.learners.show');
         });
     });
+
+    // Suivi des passages (T-44 ; DECISIONS 16/11, 20/11) : RÔLES administrateur, CME, Direction ET `follow_up.view` ;
+    // statut et commentaires : `follow_up.manage` (administrateur, CME) ; jamais l'entreprise ni l'apprenant.
+    $passageId = '[1-9][0-9]{0,17}';
+    Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::FollowUpView->value])->prefix('follow-ups')
+        ->group(function () use ($passageId) {
+            Route::get('/', [FollowUpController::class, 'index'])->name('follow-ups.index');
+            Route::get('/options', [FollowUpController::class, 'options'])->name('follow-ups.options');
+            Route::get('/export', [FollowUpController::class, 'export'])
+                ->middleware(['permission:'.Permission::ExportsCreate->value, 'no.head', 'throttle:exports'])->name('follow-ups.export');
+            Route::get('/{passage}', [FollowUpController::class, 'show'])->where('passage', $passageId)->name('follow-ups.show');
+            Route::middleware('permission:'.Permission::FollowUpManage->value)->group(function () use ($passageId) {
+                Route::patch('/{passage}/status', [FollowUpController::class, 'status'])->where('passage', $passageId)->name('follow-ups.status');
+                Route::post('/{passage}/comments', [FollowUpController::class, 'addComment'])->where('passage', $passageId)->name('follow-ups.comments.store');
+                Route::patch('/{passage}/comments/{comment}', [FollowUpController::class, 'updateComment'])
+                    ->where(['passage' => $passageId, 'comment' => $passageId])->name('follow-ups.comments.update');
+                Route::delete('/{passage}/comments/{comment}', [FollowUpController::class, 'deleteComment'])
+                    ->where(['passage' => $passageId, 'comment' => $passageId])->name('follow-ups.comments.destroy');
+            });
+        });
 
     // Import de groupe des CV depuis la plateforme CME (CV-02, T-22) : administrateur et CME.
     Route::middleware(['role:administrateur|cme', 'permission:'.Permission::CvUpload->value])->group(function () {

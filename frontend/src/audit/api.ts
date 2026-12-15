@@ -77,7 +77,7 @@ export interface ExportLogEntry {
   id: number
   created_at: string
   actor: { id: number | null; label: string }
-  type: 'statistiques' | 'mes_passages' | 'journal_audit'
+  type: 'statistiques' | 'mes_passages' | 'journal_audit' | 'suivi_passages'
   type_label: string
   view: string | null
   format: 'xlsx' | 'csv'

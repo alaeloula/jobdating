@@ -12,6 +12,7 @@ import CompanyInterviewPage from './pages/CompanyInterviewPage'
 import CompanyPassagesPage from './pages/CompanyPassagesPage'
 import CompanyLearnersPage from './pages/CompanyLearnersPage'
 import EventsPage from './pages/EventsPage'
+import FollowUpsPage from './pages/FollowUpsPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import HomePage from './pages/HomePage'
 import LearnerCompaniesPage from './pages/LearnerCompaniesPage'
@@ -80,6 +81,10 @@ export default function AppRoutes() {
               <Route path="/cv" element={<CvPage />} />
               {/* Statistiques (T-60) : administrateur et CME ; Direction : T-62. */}
               <Route path="/statistiques" element={<StatsPage />} />
+            </Route>
+            {/* Suivi des passages (T-44) : administrateur et CME (gestion), Direction (lecture). */}
+            <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>
+              <Route path="/suivi-passages" element={<FollowUpsPage />} />
             </Route>
             {/* Programme du courant (T-15) : CME (gestion) et Direction (lecture). */}
             <Route element={<RequireAuth roles={['cme', 'direction']} />}>

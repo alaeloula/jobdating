@@ -17,6 +17,7 @@ const COMPANIES_PERMISSIONS = ['companies.manage', 'companies.profiles.manage']
 const EVENTS_MANAGE = 'events.manage'
 const LOCATIONS_MANAGE = 'locations.manage'
 const DASHBOARD_GLOBAL = 'dashboard.global'
+const FOLLOW_UP_VIEW = 'follow_up.view'
 
 export const LOGOUT_FAILED_MESSAGE =
   "La déconnexion a échoué : votre session est peut-être encore ouverte. Vérifiez votre connexion et réessayez."
@@ -65,6 +66,7 @@ function navItems(user: CurrentUser): NavItem[] {
   if (can(LEARNERS_VIEW)) items.push({ to: '/apprenants', label: 'Apprenants', end: true })
   // Selon le RÔLE et la permission : la Direction a `dashboard.global` mais son écran vient avec T-62.
   if ((user.role === 'administrateur' || user.role === 'cme') && can(DASHBOARD_GLOBAL)) items.push({ to: '/statistiques', label: 'Statistiques' })
+  if (can(FOLLOW_UP_VIEW)) items.push({ to: '/suivi-passages', label: 'Suivi des passages' })
   if (can(CV_UPLOAD)) items.push({ to: '/cv', label: 'CV des apprenants' })
   if (can(LEARNERS_IMPORT)) items.push({ to: '/apprenants/import', label: 'Import des apprenants' })
   if (can(USERS_MANAGE)) items.push({ to: '/comptes', label: 'Comptes CME et Direction' })

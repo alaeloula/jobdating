@@ -5,6 +5,7 @@ namespace App\Services\Events;
 use App\Contracts\EventUsage;
 use App\Enums\AuditAction;
 use App\Models\Event;
+use App\Models\FollowUpReminder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Database\QueryException;
@@ -82,6 +83,9 @@ class EventService
                 $year = Event::schoolYearFor($date);
                 $this->assertYearFree($year, $locked->id);
                 $locked->forceFill(['school_year' => $year]);
+                // Jalons de rappel calculés sur l'ANCIENNE date (T-44, revue du code, constat 1) : retirés sous le même
+                // verrou que leur mémorisation. Sans passage, aucun n'a de suivi ouvert ni n'a pu être notifié.
+                FollowUpReminder::query()->where('event_id', $locked->id)->delete();
             }
 
             $locked->fill($data);

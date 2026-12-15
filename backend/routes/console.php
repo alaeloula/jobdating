@@ -2,6 +2,7 @@
 
 use App\Models\ExportLog;
 use App\Services\AuditLogger;
+use App\Services\FollowUps\FollowUpReminderService;
 use App\Services\Passwords\PasswordTokenService;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -36,6 +37,15 @@ Artisan::command('export-logs:purge', function () {
 })->purpose("Supprime les lignes du journal des exports de plus d'un an (et rien d'autre)");
 
 Schedule::command('export-logs:purge')->dailyAt('03:30')->withoutOverlapping();
+
+// Rappels J+7, J+30, J+90 du suivi des passages (T-44 ; plan v1.2, décisions 7 et 17) : mémorise les jalons
+// atteints, avec rattrapage sans doublon. Aucune notification ici (T-41).
+Artisan::command('follow-ups:reminders', function (FollowUpReminderService $reminders) {
+    $count = $reminders->record();
+    $this->info("Suivi des passages : {$count} jalon(s) de rappel mémorisé(s).");
+})->purpose('Mémorise les jalons J+7, J+30 et J+90 atteints du suivi des passages');
+
+Schedule::command('follow-ups:reminders')->dailyAt('08:00')->timezone('Africa/Casablanca')->withoutOverlapping();
 
 // Imports d'apprenants abandonnés et dossiers temporaires privés (T-13, plan v2.1).
 Schedule::command('imports:cleanup')->everyFiveMinutes()->withoutOverlapping();

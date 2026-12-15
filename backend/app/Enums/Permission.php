@@ -95,4 +95,10 @@ enum Permission: string
 
     /** Consulter le journal d'audit. */
     case AuditView = 'audit.view';
+
+    /** Consulter le suivi des passages (T-44 : administrateur, CME, Direction ; DECISIONS 16/11). */
+    case FollowUpView = 'follow_up.view';
+
+    /** Mettre à jour le statut de suivi et commenter (T-44 : administrateur, CME ; DECISIONS 16/11, 20/11). */
+    case FollowUpManage = 'follow_up.manage';
 }
