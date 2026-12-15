@@ -1,33 +1,46 @@
-# Tâche courante – T-61 (JD-41) : exports CSV et Excel, journal des exports
+# Tâche courante – T-44 (JD-50) : suivi des passages par l'équipe CME
 
-Branche : `feature/T-61-export` (base `develop`, `774cb82`).
+Branche : `feature/T-44-suivi-passages` (base `develop`, `dc20353`).
 
-Pas de `US-XXX.md` : ce fichier sert de référence (processus du 14/11). Sprint **S5 – Statistiques, exports et suivi** (08 → 13/12). Suit T-60 (service de statistiques unique, fusionné le 08/12).
+Pas de `US-XXX.md` : ce fichier sert de référence (processus du 14/11). Sprint **S5 – Statistiques, exports et suivi** (prévu 08 → 13/12 ; débordement sur S6). Suit T-60 (statistiques) et T-61 (exports, fusionné le 14/12).
 
 ## Références
 
-- CDC V2 : **5.7** STAT-05 (CSV et Excel, RG-EXP-01 à 06), **5.8** (droits : exports administrateur et CME ; entreprise : ses données ; apprenant : aucun), **ENT-09** (export de l'entreprise depuis « Mes passages »), **TRA-02** (journal des exports : auteur, type, format, filtres, nombre de lignes, date), 11.5 (comparaison automatique écran / export pour chaque vue et chaque format), PC-43 (modèle Excel de la CME), PC-32 (pas de PDF).
-- ARCHITECTURE : 7.2 (`StatsFilters` → `StatsService` → JSON pour l'écran ou flux OpenSpout pour l'export), table `export_logs`, limitation de débit des exports.
-- DECISIONS : 16/11 (bouton « Exporter » du journal d'audit `admin-13` reporté à T-61), 07/12 (T-33 « Mes passages »), 07/12 (T-34 : l'export ENT-09 sera ajouté au scénario de bout en bout), 07/12 et 08/12 (T-60, décisions 11 et 14 : vue croisée apprenant × entreprise calculée par `cross()`, « Done » dans chaque case rencontrée, un onglet par campus).
-- Code : `StatsService` (`overview`, `byCompany`, `byLearner()->all()`, `cross()`, `passages()`), `CompanyPassageList` (T-33), `AuditLogController` (T-06), import Excel / CSV existant avec **OpenSpout** (déjà installé : aucune dépendance à ajouter).
+- **Présentation fonctionnelle V3** (20/11 ; copiée le 14/12 dans `docs/reference/PRESENTATION_FONCTIONNELLE_V3.pdf`, point 1) : « Évolution 3 – Commentaires de l'équipe CME dans le suivi des passages », **maquette Figure 7** (`v3-cme-suivi-commentaires.png`, données de remplacement uniquement), règles de gestion et droits des commentaires, « Reste à préciser » (suppression définitive ou masquée).
+- DECISIONS **16/11 « Suivi des passages (équipe CME) »** (remplace SUIVI-01 « Entretiens complémentaires demandés ») ; **16/11 « Rappels J+7, J+30, J+90 »** ; **20/11 « Suivi des passages : commentaires de l'équipe CME »** ; 16/11 « Évolutions V2 » (maquette validée `CmeSuiviPassages`) ; 14/12 « Exports (T-61) » (outillage d'export commun, journal des exports).
+- CDC V2 : **5.5** « Suivi des passages » (une ligne par passage, évaluation résumée, auteur de la saisie, indicateur de modification, filtrable et exportable) ; 5.6 (filtres combinables, RG-FIL-01 à 06) ; 5.7 (RG-EXP-01 à 06) ; TRA-01 (journal) ; matrice des droits (Direction en lecture seule ; jamais l'entreprise ni l'apprenant).
+- Code existant : `passages`, `evaluations` (suite, opportunités, `followup_requested`, `recruiter_id`), `company_recruiters`, référentiel des opportunités, `AuditLogger`, outillage d'export de T-61 (`ExportRunner`, `ExportDefinition`, `export_logs`), service de statistiques de T-60 (filtres), notifications par e-mail existantes (`app/Notifications`). Aucune permission « suivi » n'existe encore.
 
-## Ce que dit la référence
+## Ce que disent les décisions
 
-- **Même calcul que l'écran, mêmes filtres** ; une vue paginée est exportée **en entier** (RG-EXP-01).
-- Le fichier indique **les filtres, la date et l'heure, l'auteur** (RG-EXP-02) ; droits identiques à l'écran (RG-EXP-03).
-- **Téléchargé directement, jamais conservé sur le serveur** (RG-EXP-04) : génération en flux.
-- Valeurs commençant par `=`, `+`, `-`, `@` **neutralisées** (RG-EXP-05).
-- **Chaque export journalisé** (RG-EXP-06, TRA-02).
-- CSV : une ligne par passage (détail) ou par entité (vue agrégée), UTF-8 lisible par Excel. Excel : modèle de la CME (PC-43), à défaut onglets « Filtres appliqués », « Indicateurs », « Détail ».
-- Entreprise (ENT-09) : ses seules données, depuis « Mes passages » filtré ; jamais envoyé par e-mail.
+- **Un seul écran** liste **tous les passages** de l'événement ; il **remplace** « Passages des entreprises » dans le menu de la CME.
+- **Par passage** : apprenant, entreprise, **choix du jour J** (suite envisagée de l'entreprise, lecture seule, « Non renseigné » si vide), **entretien complémentaire** (Oui avec recruteur et coordonnées ; ou « Recruteur non précisé » avec le contact de l'entreprise ; sinon Non), **statut de suivi**.
+- **Détail** au clic, dans un volet : évaluation de l'entreprise (lecture seule), entretien complémentaire, statut de suivi, type final, **historique des changements**, **commentaires**.
+- **Statut de suivi** : « En cours » au départ pour tout passage (rien n'est signé, même pour un apprenant retenu). La CME et l'administrateur le passent à **Concluant** (**type final obligatoire**, parmi les opportunités) ou **Abandonné**, à tout moment et dans les deux sens. Il ne modifie **jamais** l'évaluation de l'entreprise. **Passage annulé** : dans la liste, « Abandonné (annulé) » au jour J et « Abandonné » en suivi, toujours modifiable. Chaque changement est journalisé.
+- **Commentaires** : CME et administrateur ajoutent des commentaires datés (auteur, date, 2 000 caractères au plus) ; correction ou suppression par **leur auteur ou un administrateur** ; chaque ajout, correction, suppression journalisé ; ils figurent dans l'export.
+- **Lecture** : CME, administrateur, **Direction** ; **jamais** l'entreprise ni l'apprenant.
+- **Filtres** : événement, statut de suivi, choix du jour J, entretien complémentaire, type, entreprise, filière, campus. **Compteurs** : passages, en cours, concluants, abandonnés, entretiens complémentaires demandés. **Export CSV et Excel journalisé**.
+- **Maquette V3 (Figure 7)** : colonnes Apprenant (filière · campus), Entreprise, Choix du jour J, Suivi, **Commentaires CME** (nombre · début du dernier · date ; « Aucun · Ajouter ») ; filtre supplémentaire **« Avec commentaires »** ; boutons « Exporter (CSV) » et « Exporter (Excel) » ; **volet à droite** : commentaires du plus récent au plus ancien (auteur, date, « vous », « corrigé », « Corriger · Supprimer »), zone de saisie « 0 / 2 000 · jamais visible par l'entreprise ni l'apprenant ». Journal des commentaires : **auteur et date** (V3, « Traçabilité »).
+- **Rappels J+7, J+30, J+90** : **bandeau groupé** dans la liste (« [n] suivis sont encore En cours ») et **notification groupée par jalon** à l'équipe CME, pour tous les passages encore « En cours » ; **commande planifiée quotidienne, avec rattrapage** si le serveur était arrêté.
 
-## Points à trancher (proposés le 08/12)
+## Points à trancher (proposés le 14/12, mis à jour avec la V3) — **validés le 14/12**
 
-1. **Modèle Excel (PC-43)** : le classeur réel de la CME ne doit pas être ouvert (données réelles). On reprend la **forme** vue sur la capture du 07/12 (sans ses données) pour la vue croisée : un onglet par campus, colonnes « Nom et prénom », « Entretiens » (nombre de passages), puis une colonne par entreprise avec « Done ». Est-ce que cela vaut validation de PC-43, ou faut-il un modèle vierge de la CME ?
-2. **Contenu de l'Excel des statistiques** (un seul fichier, **exactement les filtres affichés à l'écran** : une CME qui filtre sur son campus obtient un fichier limité à ce campus — indicateurs, entreprises, apprenants, détail, et un seul onglet de vue croisée ; remarque de l'utilisateur du 08/12 : chaque campus a sa propre équipe CME, mais **chaque compte CME garde la liberté de voir tous les campus** — aucune restriction par compte, le filtre suffit) : onglets « Filtres appliqués » (filtres, date, heure, auteur), « Indicateurs » (compteurs et répartitions de la vue globale), « Par entreprise » (avec Total), « Par apprenant » (toute la sélection, raccourci compris), « Détail » (une ligne par passage : événement, date et heure, entreprise, apprenant, filière, campus, classe, statut, suite, opportunités, niveaux, points forts / à améliorer, commentaire, entretien complémentaire), puis la **vue croisée** (un onglet par campus).
-3. **CSV des statistiques** : un fichier par vue (un CSV n'a qu'une feuille) — « Détail des passages », « Par entreprise », « Par apprenant » ; séparateur `;` et UTF-8 avec BOM pour Excel en français.
-4. **Boutons** : page « Statistiques » → bouton **« Exporter »** (Excel complet ; CSV de l'onglet affiché) ; « Mes passages » (entreprise) → **« Exporter »** (CSV ou Excel, filtres et vue actifs, événement courant) ; « Journal d'audit » (administrateur) → **« Exporter »** (filtres actifs).
-5. **Journal des exports (TRA-02)** : table `export_logs` (auteur, type, format, filtres, nombre de lignes, date). Consultation : un onglet **« Exports »** dans la page « Journal d'audit » (administrateur), avec filtres auteur / type / dates ?
-6. **Neutralisation (RG-EXP-05)** : apostrophe ajoutée devant tout **texte** commençant par `=`, `+`, `-`, `@` (aussi tabulation et retour chariot) ; les nombres restent des nombres.
-7. **Limitation de débit** : 10 exports par minute et par compte (au-delà : message « réessayez dans une minute »).
-8. **Tests** : pour chaque vue et chaque format, comparaison automatique écran / fichier sur le jeu de référence de T-60 (CDC 11.5) ; neutralisation ; droits (entreprise limitée à ses données, apprenant et Direction refusés) ; journal ; scénario de bout en bout complété par l'export de l'entreprise (décision T-34).
+1. **Maquette** : trouvée dans la présentation V3 (Figure 7). Copier la V3 (`.pdf`) dans `docs/reference/` pour qu'elle fasse partie des sources du projet ? L'écran suit cette maquette, avec un aperçu visuel soumis avant tout code d'écran.
+2. **Événement** : filtre à choix multiple, **événement courant par défaut** (comme « Statistiques »), et non un seul événement ?
+3. **Droits** : deux nouvelles permissions — `follow_up.view` (administrateur, CME, Direction) et `follow_up.manage` (statut et commentaires : administrateur, CME). La Direction voit l'écran en **lecture seule dès T-44** (sans boutons), son espace propre restant pour T-62 ?
+4. **Stockage du statut** : une ligne de suivi créée **au premier changement** (sans ligne : « En cours », ou « Abandonné » pour un passage annulé) ; **historique** dans une table dédiée (ancien et nouveau statut, type final, auteur, date), affiché dans le volet, en plus du journal d'audit ?
+5. **Type final** : **un seul** type, parmi les opportunités du référentiel (actives), obligatoire pour « Concluant » et effacé si on revient à « En cours » ou « Abandonné » ?
+6. **Suppression d'un commentaire** (« Reste à préciser » de la V3) : **définitive** (le texte disparaît ; le journal garde auteur et date), ou **masquée** (texte conservé en base, invisible à l'écran et dans l'export) ? Proposition : définitive, comme le laisse entendre la décision du 20/11.
+7. **Rappels J+7, J+30, J+90** — **contradiction signalée** : la décision du 16/11 prévoit une « notification groupée » à l'équipe CME, mais le CDC (4.7, NOTIF-01) n'admet que des **notifications internes** (cloche et compteur), dont le module (**T-41**, sprint S6) n'existe pas encore. Proposition :
+   - T-44 : jalons comptés depuis la **date de l'événement** ; **bandeau** dès le premier jalon passé, tant qu'il reste des suivis « En cours » ; **commande quotidienne** (par exemple 08:00, heure du Maroc) qui **mémorise** chaque jalon atteint par événement (rattrapage sans doublon) ;
+   - T-41 : la notification interne groupée de chaque jalon mémorisé, à l'équipe CME (pas d'e-mail).
+8. **Compteurs et passages annulés** : les annulés sont **dans la liste** (décision) ; le compteur « Passages » les **exclut** (même règle que les statistiques, RG-STAT-01) avec une mention « dont n annulés » ?
+9. **CDC 5.5** (« auteur de la saisie », « indicateur de modification ») : la décision du 16/11 et la maquette ne les reprennent pas. Proposition : dans le volet, le recruteur ou le compte entreprise ayant saisi l'évaluation et la date de sa dernière modification ; rien de plus ?
+10. **Export** : CSV et Excel avec l'outillage de T-61 (même chemin sûr, mentions, journal des exports, type `suivi_passages`), mêmes filtres que l'écran ; colonnes = liste + type final + commentaires (auteur, date, texte) ; disponible pour CME et administrateur — et la **Direction** (la décision ne le précise pas) ?
+11. **Menu** : entrée « **Suivi des passages** » pour CME, administrateur et Direction. L'écran « Passages des entreprises » cité par la décision n'existe pas dans le code : rien à retirer.
+
+Précisions de la validation du 14/12 :
+- point 1 : V3 copiée dans `docs/reference/PRESENTATION_FONCTIONNELLE_V3.pdf` ;
+- point 6 : suppression **définitive** ; le journal garde l'auteur et la date ;
+- point 7 : T-44 sans e-mail ; la notification interne de chaque jalon mémorisé sera branchée dans T-41 ;
+- point 10 : la **Direction exporte aussi** (CDC, matrice des droits « Exporter : ✅ » ; PC-09 « consultation complète (…) et export Excel ») ; elle a déjà `exports.create`.

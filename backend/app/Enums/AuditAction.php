@@ -88,6 +88,12 @@ enum AuditAction: string
     case PassageCancelled = 'passage.cancelled';
     // Évaluations (ENT-05, T-31) : une ligne par sauvegarde qui change quelque chose (RG-EVA-06).
     case EvaluationUpdated = 'evaluation.updated';
+
+    // Suivi des passages par l'équipe CME (T-44) : jamais le texte d'un commentaire dans le journal.
+    case FollowUpStatusChanged = 'follow_up.status_changed';
+    case FollowUpCommentAdded = 'follow_up.comment_added';
+    case FollowUpCommentUpdated = 'follow_up.comment_updated';
+    case FollowUpCommentDeleted = 'follow_up.comment_deleted';
     // Recruteurs de l'entreprise (RG-EVA-12, T-31).
     case CompanyRecruiterAdded = 'company.recruiter_added';
 
@@ -122,7 +128,9 @@ enum AuditAction: string
             self::EventCompanyRemoved, self::EventCompanyLocationUpdated, self::EventLearnerRemoved,
             self::EventLearnerReinstated, self::ProgramItemCreated, self::ProgramItemUpdated,
             self::ProgramItemDeleted => AuditCategory::Evenements,
-            self::PassageStarted, self::PassageFinished, self::PassageCancelled, self::EvaluationUpdated => AuditCategory::Passages,
+            self::PassageStarted, self::PassageFinished, self::PassageCancelled, self::EvaluationUpdated,
+            self::FollowUpStatusChanged, self::FollowUpCommentAdded, self::FollowUpCommentUpdated,
+            self::FollowUpCommentDeleted => AuditCategory::Passages,
             self::ReferentialCreated, self::ReferentialUpdated, self::ReferentialDeactivated,
             self::ReferentialReactivated, self::ReferentialReordered => AuditCategory::Referentiels,
         };
@@ -197,6 +205,10 @@ enum AuditAction: string
             self::PassageFinished => 'Entretien terminé',
             self::PassageCancelled => 'Passage annulé',
             self::EvaluationUpdated => 'Évaluation enregistrée',
+            self::FollowUpStatusChanged => 'Statut de suivi modifié',
+            self::FollowUpCommentAdded => 'Commentaire de suivi ajouté',
+            self::FollowUpCommentUpdated => 'Commentaire de suivi corrigé',
+            self::FollowUpCommentDeleted => 'Commentaire de suivi supprimé',
             self::CompanyRecruiterAdded => 'Recruteur ajouté par l’entreprise',
             self::ReferentialCreated => 'Référentiel : valeur ajoutée',
             self::ReferentialUpdated => 'Référentiel : valeur modifiée',

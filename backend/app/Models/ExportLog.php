@@ -27,6 +27,7 @@ class ExportLog extends Model implements HasAuditLabel
         'statistiques' => 'Statistiques',
         'mes_passages' => 'Mes passages',
         'journal_audit' => 'Journal d’audit',
+        'suivi_passages' => 'Suivi des passages',
     ];
 
     /** Vues exportées, par type (libellés du journal). */

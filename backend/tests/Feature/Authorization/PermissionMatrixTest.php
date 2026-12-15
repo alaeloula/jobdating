@@ -58,6 +58,8 @@ class PermissionMatrixTest extends TestCase
         'cv.upload' => [true, true, false, false, false],                // Téléverser ou importer le CV d'un apprenant
         'cv.history' => [true, true, false, false, false],               // Consulter l'historique des ajouts de CV
         'audit.view' => [true, false, false, false, false],              // Consulter le journal d'audit
+        'follow_up.view' => [true, true, false, false, true],            // Suivi des passages : consulter (T-44, DECISIONS 16/11)
+        'follow_up.manage' => [true, true, false, false, false],         // Suivi des passages : statut et commentaires (16/11, 20/11)
     ];
 
     protected function setUp(): void

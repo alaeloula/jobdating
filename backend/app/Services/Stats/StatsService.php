@@ -403,7 +403,7 @@ final class StatsService
     }
 
     /** @return array<string, mixed> */
-    private static function passageDetail(Passage $passage): array
+    public static function passageDetail(Passage $passage): array
     {
         $evaluation = $passage->evaluation;
         $levels = [];
