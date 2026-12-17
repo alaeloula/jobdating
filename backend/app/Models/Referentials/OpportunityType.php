@@ -15,6 +15,14 @@ class OpportunityType extends ReferentialModel
 
     protected $table = 'opportunity_types';
 
+    /** Clé fixe de la valeur « Autre », qui ouvre un texte libre (T-65) ; le libellé reste modifiable. */
+    public const OTHER_KEY = 'opportunity.autre';
+
+    public function isOther(): bool
+    {
+        return $this->seed_key === self::OTHER_KEY;
+    }
+
     public function displayLabel(): string
     {
         return $this->label;

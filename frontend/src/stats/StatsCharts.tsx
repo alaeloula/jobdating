@@ -264,7 +264,7 @@ export default function StatsCharts({ d }: { d: Overview }) {
         />
         <Legend items={[{ label: 'Passages (filière)', color: '#6366f1' }, { label: 'Passages (campus)', color: '#10b981' }, { label: 'Apprenants (teinte claire)', color: '#cbd5e1' }]} />
       </ChartCard>
-      <ChartCard title="Opportunités et points cités" unit="en passages ; un passage peut en citer plusieurs">
+      <ChartCard title="Opportunités et points cités" unit="en passages ; une opportunité au plus par passage, plusieurs points forts ou à améliorer possibles">
         <HBars rows={opportunityAndTags} grown={grown} max={Math.max(1, d.counters.passages)} />
       </ChartCard>
       <ChartCard title="Classements" unit="10 premiers, en passages">

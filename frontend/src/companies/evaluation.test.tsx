@@ -23,9 +23,10 @@ const COMPANY: CurrentUser = {
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ref = (id: number, label: string) => ({ id, label })
+const other = (id: number, label: string) => ({ id, label, is_other: true })
 
 const OPTIONS: EvaluationOptions = {
-  opportunities: [ref(1, 'Stage fictif'), ref(2, 'Emploi fictif')],
+  opportunities: [ref(1, 'Stage fictif'), ref(2, 'Emploi fictif'), other(3, 'Autre fictive')],
   strengths: [ref(11, 'Curieux'), ref(12, 'Projets solides')],
   improvements: [ref(21, 'CV à améliorer')],
   recruiters: [{ id: 31, name: 'Recruteur Fictif', email: 'recruteur@example.test', phone: '0600000000', job_title: 'RH' }],
@@ -41,7 +42,7 @@ function sheet(): EventLearnerSheet {
 function evaluation(extra: Partial<Evaluation> = {}): Evaluation {
   return {
     outcome: null, level_technical: null, level_communication: null, level_motivation: null, level_fit: null, comment: null,
-    opportunities: [], strengths: [], improvements: [], followup_requested: false, recruiter: null, updated_at: '2026-12-15T10:00:00Z', ...extra,
+    opportunity: null, opportunity_other: null, strengths: [], improvements: [], followup_requested: false, recruiter: null, updated_at: '2026-12-15T10:00:00Z', ...extra,
   }
 }
 function passage(extra: Partial<Passage> = {}): Passage {
@@ -101,13 +102,14 @@ function applyBody(e: Evaluation, body: Body): Evaluation {
   const next = { ...e }
   for (const [k, v] of Object.entries(body)) {
     if (k === 'save_id') continue
-    if (k === 'opportunity_ids') next.opportunities = OPTIONS.opportunities.filter((o) => (v as number[]).includes(o.id))
+    if (k === 'opportunity_id') next.opportunity = OPTIONS.opportunities.find((o) => o.id === v) ?? null
     else if (k === 'strength_ids') next.strengths = OPTIONS.strengths.filter((o) => (v as number[]).includes(o.id))
     else if (k === 'improvement_ids') next.improvements = OPTIONS.improvements.filter((o) => (v as number[]).includes(o.id))
     else if (k === 'recruiter_id') next.recruiter = OPTIONS.recruiters.find((r) => r.id === v) ?? null
     else (next as Record<string, unknown>)[k] = v === '' ? null : v
   }
-  if (next.outcome !== 'retenu' && next.outcome !== 'a_l_etude') next.opportunities = []
+  if (next.outcome !== 'retenu' && next.outcome !== 'a_l_etude') next.opportunity = null
+  if (!next.opportunity?.is_other) next.opportunity_other = null
   if (!next.followup_requested) next.recruiter = null
   return next
 }
@@ -129,7 +131,9 @@ function renderAt(path = '/entreprise/entretien/7', state: unknown = { listUrl: 
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
-const pressed = (el: HTMLElement) => el.getAttribute('aria-pressed') === 'true'
+const pressed = (el: HTMLElement) => el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-checked') === 'true'
+/** Pastille d'opportunité (choix unique, T-65). */
+const opp = (name: string | RegExp) => screen.getByRole('radio', { name })
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }))
@@ -145,15 +149,15 @@ describe('Rubriques de la grille', () => {
     const api = mockApi()
     renderAt()
     const retenu = await screen.findByRole('button', { name: /^Retenu/ })
-    expect(screen.queryByRole('group', { name: 'Opportunité envisagée' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Opportunité envisagée' })).not.toBeInTheDocument()
 
     fireEvent.click(retenu)
     expect(pressed(retenu)).toBe(true)
-    fireEvent.click(await screen.findByRole('button', { name: 'Stage fictif' }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
     fireEvent.click(button('3 sur 4 : Opérationnel avec accompagnement'))
     await waitFor(() => expect(api.patches()).toHaveLength(3))
     expect(api.patches()[0]).toEqual({ outcome: 'retenu', save_id: expect.stringMatching(UUID) })
-    expect(api.patches()[1]).toMatchObject({ opportunity_ids: [1] })
+    expect(api.patches()[1]).toMatchObject({ opportunity_id: 1 })
     expect(screen.getAllByText('Opérationnel avec accompagnement').length).toBeGreaterThan(0)
     const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
     expect(within(recap).getByText('Retenu')).toBeInTheDocument()
@@ -162,7 +166,7 @@ describe('Rubriques de la grille', () => {
     // Nouvel appui : retrait ; les opportunités disparaissent (vidées par le serveur).
     fireEvent.click(retenu)
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ outcome: null }))
-    expect(screen.queryByRole('group', { name: 'Opportunité envisagée' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Opportunité envisagée' })).not.toBeInTheDocument()
     expect(within(recap).getByText('Suite non renseignée')).toBeInTheDocument()
     await screen.findByText(/modifications sauvegardées/)
   })
@@ -414,7 +418,7 @@ describe('File de sauvegarde', () => {
     const first = deferred()
     const reread = deferred()
     let reads = 0
-    const start = evaluation({ outcome: 'retenu', opportunities: [ref(1, 'Stage fictif')] })
+    const start = evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') })
     const api = mockApi({
       'GET /me/passages/7': () => {
         reads += 1
@@ -510,7 +514,7 @@ describe('File de sauvegarde', () => {
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     await screen.findByText(/modifications sauvegardées/)
     // Ancienne réponse : une autre session avait choisi Stage avant ce « Non retenu ».
-    await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ outcome: 'a_l_etude', opportunities: [ref(1, 'Stage fictif')], comment: 'Témoin relu' }) }) })))
+    await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ outcome: 'a_l_etude', opportunity: ref(1, 'Stage fictif'), comment: 'Témoin relu' }) }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
     const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
     expect(within(recap).queryByText('Stage fictif')).not.toBeInTheDocument()
@@ -528,7 +532,7 @@ describe('File de sauvegarde', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     fireEvent.click(button(/^Non retenu/))
-    await act(async () => first.resolve(json(200, { data: evaluation({ outcome: 'a_l_etude', opportunities: [ref(1, 'Stage fictif')], strengths: [ref(11, 'Curieux')] }), saved_at: 'x', replayed: false })))
+    await act(async () => first.resolve(json(200, { data: evaluation({ outcome: 'a_l_etude', opportunity: ref(1, 'Stage fictif'), strengths: [ref(11, 'Curieux')] }), saved_at: 'x', replayed: false })))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
     expect(within(recap).queryByText('Stage fictif')).not.toBeInTheDocument()
@@ -609,7 +613,8 @@ describe('File de sauvegarde', () => {
     fireEvent.change(within(form).getByLabelText('E-mail'), { target: { value: 'nouveau@example.test' } })
     fireEvent.change(within(form).getByLabelText('Téléphone'), { target: { value: '06' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Ajouter' }))
-    await waitFor(() => expect(optionReads).toBe(2))
+    // Relecture après la création, puis après le choix confirmé (contre-revue 2 du code T-65) : toutes en échec.
+    await waitFor(() => expect(optionReads).toBeGreaterThanOrEqual(2))
     await screen.findByText(/modifications sauvegardées/)
     expect(screen.getByRole('radio', { name: /Nouveau Fictif/ })).toBeChecked()
   })
@@ -636,7 +641,7 @@ describe('File de sauvegarde', () => {
     await screen.findByText('Refusé.')
     await waitFor(() => expect(reads).toBe(2))
     // Choix enfant fait après le départ de la relecture, confirmé avec le parent compatible.
-    if (kind === 'opportunites') fireEvent.click(button('Stage fictif'))
+    if (kind === 'opportunites') fireEvent.click(opp('Stage fictif'))
     else fireEvent.click(screen.getByRole('radio', { name: /Recruteur Fictif/ }))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     await screen.findByText(/modifications sauvegardées/)
@@ -644,7 +649,7 @@ describe('File de sauvegarde', () => {
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
     if (kind === 'opportunites') {
       expect(pressed(button(/^Retenu/))).toBe(true)
-      expect(pressed(button('Stage fictif'))).toBe(true)
+      expect(pressed(opp('Stage fictif'))).toBe(true)
     } else {
       expect(screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })).toHaveAttribute('aria-checked', 'true')
       expect(screen.getByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
@@ -1099,14 +1104,14 @@ describe('Modifier l’évaluation (T-32)', () => {
     await waitFor(() => expect(api.patches()).toHaveLength(3))
     // Réponse ancienne : passage « Évalué » ailleurs, niveau et commentaire d'avant, opportunité nouvelle.
     await act(async () =>
-      reread.resolve(json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: evaluation({ outcome: 'retenu', opportunities: [OPTIONS.opportunities[1]], level_communication: 4, comment: 'Ancien' }) }) })),
+      reread.resolve(json(200, { data: passage({ status: 'evalue', ended_at: END, evaluation: evaluation({ outcome: 'retenu', opportunity: OPTIONS.opportunities[1], level_communication: 4, comment: 'Ancien' }) }) })),
     )
     expect(await screen.findByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
     expect(pressed(button('2 sur 4 : Correcte'))).toBe(true)
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Saisie locale')
     // Rubriques libres reprises depuis la relecture.
     expect(pressed(button(/^Retenu/))).toBe(true)
-    expect(pressed(button('Emploi fictif'))).toBe(true)
+    expect(pressed(opp('Emploi fictif'))).toBe(true)
     await screen.findByText(/modifications sauvegardées/)
   })
 
@@ -1257,5 +1262,604 @@ describe('Libellés fixes', () => {
       ['level_motivation', 'Motivation pour l’entreprise', ['Faible', 'Moyenne', 'Réelle', 'Très forte, s’est renseigné sur l’entreprise']],
       ['level_fit', 'Adéquation au poste', ['Faible', 'Partielle', 'Bonne', 'Excellente']],
     ])
+  })
+})
+
+describe('Opportunité à choix unique (T-65)', () => {
+  const T = { timeout: 3000 }
+  /** Passage ouvert sur `e` ; le faux serveur applique ensuite chaque sauvegarde à cet état. */
+  const startedWith = (e: Evaluation): Record<string, Handler> => {
+    let state = e
+    return {
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: e }) }),
+      'PATCH /me/passages/7/evaluation': (body) => {
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    }
+  }
+
+  it('un seul choix, remplacé puis retiré par un nouvel appui ; récapitulatif', async () => {
+    const api = mockApi(startedWith(evaluation({ outcome: 'retenu' })))
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
+    fireEvent.click(opp('Emploi fictif'))
+    await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: 2 }))
+    expect(pressed(opp('Stage fictif'))).toBe(false)
+    expect(pressed(opp('Emploi fictif'))).toBe(true)
+    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
+    expect(within(recap).getByText('Emploi fictif')).toBeInTheDocument()
+    fireEvent.click(opp('Emploi fictif'))
+    await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: null }))
+    expect(within(recap).queryByText('Emploi fictif')).not.toBeInTheDocument()
+  })
+
+  it('« Autre » : texte après une pause, récapitulatif « Autre : texte », effacé en quittant « Autre »', async () => {
+    const api = mockApi(startedWith(evaluation({ outcome: 'retenu' })))
+    renderAt()
+    expect(screen.queryByLabelText('Précisez (facultatif)')).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Autre fictive' }))
+    fireEvent.change(await screen.findByLabelText('Précisez (facultatif)'), { target: { value: 'Mission fictive' } })
+    expect(screen.getByText('15 / 150')).toBeInTheDocument()
+    await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_other: 'Mission fictive' }), T)
+    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
+    expect(within(recap).getByText('Autre fictive : Mission fictive')).toBeInTheDocument()
+
+    fireEvent.click(opp('Stage fictif'))
+    await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: 1, opportunity_other: '' }))
+    expect(screen.queryByLabelText('Précisez (facultatif)')).not.toBeInTheDocument()
+    fireEvent.click(opp('Autre fictive'))
+    expect(await screen.findByLabelText('Précisez (facultatif)')).toHaveValue('')
+  })
+
+  it('texte « Autre » déjà enregistré, « Emploi » puis retour à « Autre » pendant une sauvegarde : l’effacement part', async () => {
+    const slow = deferred()
+    const api = mockApi({
+      ...startedWith(evaluation({ outcome: 'retenu', opportunity: other(3, 'Autre fictive'), opportunity_other: 'Texte enregistré' })),
+      'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? slow.promise : json(200, { data: applyBody(evaluation({ outcome: 'retenu' }), body ?? {}), saved_at: 'x', replayed: false })),
+    })
+    renderAt()
+    expect(await screen.findByLabelText('Précisez (facultatif)')).toHaveValue('Texte enregistré')
+    fireEvent.click(button('3 sur 4 : Opérationnel avec accompagnement'))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(opp('Emploi fictif'))
+    fireEvent.click(opp('Autre fictive'))
+    await act(async () => slow.resolve(json(200, { data: evaluation({ outcome: 'retenu', opportunity: other(3, 'Autre fictive'), opportunity_other: 'Texte enregistré', level_technical: 3 }), saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1]).toMatchObject({ opportunity_id: 3, opportunity_other: '' })
+    expect(screen.getByLabelText('Précisez (facultatif)')).toHaveValue('')
+  })
+
+  it('règle simple : refus de l’opportunité, abandon annoncé AVANT la relecture, groupe désactivé, état relu rétabli', async () => {
+    const reread = deferred()
+    let reads = 0
+    const api = mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return reads === 1 ? json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu' }) }) }) : reread.promise
+      },
+      'PATCH /me/passages/7/evaluation': (_b, n) => (n === 1 ? json(422, { message: 'Refus.', errors: { opportunity_id: ['L’opportunité choisie n’est plus proposée : actualisez la liste.'] } }) : json(200, { data: evaluation(), saved_at: 'x', replayed: false })),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Autre fictive' }))
+    fireEvent.change(await screen.findByLabelText('Précisez (facultatif)'), { target: { value: 'Tapé pendant l’envoi' } })
+    expect(await screen.findByText('Les modifications de la suite, de l’opportunité et de son texte n’ont pas été enregistrées.')).toBeInTheDocument()
+    expect(opp('Stage fictif')).toBeDisabled()
+    expect(button(/^Retenu/)).toBeDisabled()
+    expect(screen.queryByLabelText('Précisez (facultatif)')).not.toBeInTheDocument()
+    // Aucune autre requête du groupe avant la relecture, même après la pause de frappe.
+    await new Promise((r) => setTimeout(r, 1200))
+    expect(api.patches()).toHaveLength(1)
+
+    await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') }) }) })))
+    expect(await screen.findByText(/ont été rétablies : vérifiez-les/)).toBeInTheDocument()
+    expect(pressed(opp('Stage fictif'))).toBe(true)
+    expect(opp('Emploi fictif')).not.toBeDisabled()
+    expect(api.patches()).toHaveLength(1)
+  })
+
+  it('règle simple : texte tapé AVANT le refus (minuterie en cours) → la frappe est abandonnée, aucun envoi du texte', async () => {
+    const lot = deferred()
+    let reads = 0
+    const api = mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu' }) }) })
+      },
+      'PATCH /me/passages/7/evaluation': (_b, n) => (n === 1 ? lot.promise : json(200, { data: evaluation(), saved_at: 'x', replayed: false })),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Autre fictive' }))
+    fireEvent.change(await screen.findByLabelText('Précisez (facultatif)'), { target: { value: 'Tapé sous le choix refusé' } })
+    await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { opportunity_id: ['Refusée.'] } })))
+    await screen.findByText(/ont été rétablies|n’ont pas été enregistrées/)
+    await new Promise((r) => setTimeout(r, 1300))
+    expect(api.patches()).toHaveLength(1)
+    expect(reads).toBeGreaterThan(1)
+  })
+
+  it('règle simple, relecture en échec : message gardé avec « Réessayer », puis rétablissement', async () => {
+    let reads = 0
+    mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        if (reads === 1) return json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu' }) }) })
+        return reads === 2 ? json(503, { message: 'Indisponible.' }) : json(200, { data: passage({ evaluation: evaluation({ outcome: 'a_l_etude' }) }) })
+      },
+      'PATCH /me/passages/7/evaluation': () => json(422, { message: 'Refus.', errors: { opportunity_id: ['Refusée.'] } }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
+    const retry = await screen.findByRole('button', { name: 'Réessayer' })
+    expect(screen.getByText('Les modifications de la suite, de l’opportunité et de son texte n’ont pas été enregistrées.')).toBeInTheDocument()
+    expect(opp('Stage fictif')).toBeDisabled()
+    fireEvent.click(retry)
+    expect(await screen.findByText(/ont été rétablies : vérifiez-les/)).toBeInTheDocument()
+    expect(pressed(button(/^À l’étude/))).toBe(true)
+  })
+
+  it('refus qui ne désigne qu’une étiquette : l’opportunité du même lot repart, sans règle simple', async () => {
+    const slow = deferred()
+    const api = mockApi({
+      ...startedWith(evaluation({ outcome: 'retenu' })),
+      'PATCH /me/passages/7/evaluation': (body, n) =>
+        n === 1 ? slow.promise : n === 2 ? json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } }) : json(200, { data: applyBody(evaluation({ outcome: 'retenu' }), body ?? {}), saved_at: 'x', replayed: false }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: '3 sur 4 : Opérationnel avec accompagnement' }))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(opp('Stage fictif'))
+    fireEvent.click(button('Curieux'))
+    await act(async () => slow.resolve(json(200, { data: evaluation({ outcome: 'retenu', level_technical: 3 }), saved_at: 'x', replayed: false })))
+    await screen.findByText('Étiquette refusée.')
+    await waitFor(() => expect(api.patches()).toHaveLength(3))
+    expect(api.patches()[2]).toMatchObject({ opportunity_id: 1 })
+    expect(screen.queryByText(/n’ont pas été enregistrées/)).not.toBeInTheDocument()
+  })
+
+  it('refus d’une étiquette après un passage à « Non retenu » pendant l’envoi : l’ancien « Stage » ne repart pas', async () => {
+    const lot = deferred()
+    const api = mockApi({
+      ...startedWith(evaluation({ outcome: 'retenu' })),
+      'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? lot.promise : json(200, { data: applyBody(evaluation({ outcome: 'retenu' }), body ?? {}), saved_at: 'x', replayed: false })),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(button(/^Non retenu/))
+    await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { level_fit: ['Refusé.'] } })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1].outcome).toBe('non_retenu')
+    expect(api.patches()[1].opportunity_id ?? null).toBeNull()
+  })
+
+  it('« Terminer » cliqué pendant la relecture d’une resynchronisation : rien n’est envoyé, à refaire après vérification', async () => {
+    const reread = deferred()
+    let reads = 0
+    const api = mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        return reads === 1 ? json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu' }) }) }) : reread.promise
+      },
+      'PATCH /me/passages/7/evaluation': () => json(422, { message: 'Refus.', errors: { opportunity_id: ['Refusée.'] } }),
+      'POST /me/passages/7/finish': () => json(200, { data: passage({ status: 'evalue', ended_at: '2026-12-15T11:00:00+00:00' }) }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
+    await screen.findByText(/n’ont pas été enregistrées/)
+    fireEvent.click(button(/Terminer l’entretien/))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(api.posts('/me/passages/7/finish')).toHaveLength(0)
+    // La finalisation ATTEND l'issue de la relecture : aucun message d'échec avant elle.
+    expect(screen.queryByText(/Un choix a été refusé/)).not.toBeInTheDocument()
+    await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu' }) }) })))
+    await screen.findByText(/ont été rétablies/)
+    expect(await screen.findByText(/Un choix a été refusé/)).toBeInTheDocument()
+    expect(api.posts('/me/passages/7/finish')).toHaveLength(0)
+    fireEvent.click(button(/Terminer l’entretien/))
+    await waitFor(() => expect(api.posts('/me/passages/7/finish')).toHaveLength(1))
+  })
+
+  // Revue du code T-65 (constats 1, 2, 4 et 6).
+  const LEVEL = '3 sur 4 : Opérationnel avec accompagnement'
+
+  it('« Non retenu » puis retour à « Retenu » pendant une sauvegarde : l’effacement de l’opportunité part et reste', async () => {
+    const slow = deferred()
+    let state = evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') })
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return slow.promise
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
+    fireEvent.click(button(LEVEL))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Retenu/))
+    expect(pressed(opp('Stage fictif'))).toBe(false)
+    state = applyBody(state, { level_technical: 3 })
+    await act(async () => slow.resolve(json(200, { data: state, saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1]).toMatchObject({ outcome: 'retenu', opportunity_id: null })
+    await waitFor(() => expect(state.opportunity).toBeNull())
+    expect(pressed(opp('Stage fictif'))).toBe(false)
+  })
+
+  it('interrupteur coupé puis rallumé pendant une sauvegarde, sans dernier recruteur : l’effacement du recruteur part (même règle)', async () => {
+    const slow = deferred()
+    let state = evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] })
+    const api = mockApi({
+      'GET /me/evaluation-options': () => json(200, { data: { ...OPTIONS, last_recruiter_id: null } }),
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return slow.promise
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    expect(await screen.findByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
+    fireEvent.click(button(LEVEL))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    const toggle = screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    state = applyBody(state, { level_technical: 3 })
+    await act(async () => slow.resolve(json(200, { data: state, saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1]).toMatchObject({ followup_requested: true, recruiter_id: null })
+    await waitFor(() => expect(state.recruiter).toBeNull())
+    expect(screen.getByRole('radio', { name: /Recruteur Fictif/ })).not.toBeChecked()
+  })
+
+  it('relecture après un refus qui rétablit un « Autre » désactivé, absent des options : le texte enregistré reste affiché', async () => {
+    const old = { id: 9, label: 'Autre ancienne', is_other: true, active: false }
+    let reads = 0
+    mockApi({
+      'GET /me/passages/7': () => {
+        reads += 1
+        const e = reads === 1 ? evaluation({ outcome: 'retenu' }) : evaluation({ outcome: 'retenu', opportunity: old, opportunity_other: 'Texte historique' })
+        return json(200, { data: passage({ evaluation: e }) })
+      },
+      'PATCH /me/passages/7/evaluation': () => json(422, { message: 'Refus.', errors: { opportunity_id: ['Refusée.'] } }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
+    expect(await screen.findByText(/ont été rétablies : vérifiez-les/)).toBeInTheDocument()
+    expect(pressed(opp(/Autre ancienne/))).toBe(true)
+    expect(screen.getByLabelText('Précisez (facultatif)')).toHaveValue('Texte historique')
+  })
+
+  it('options indisponibles, sauvegarde qui renvoie l’« Autre » d’une autre session : le texte reçu est affiché', async () => {
+    mockApi({
+      'GET /me/evaluation-options': () => json(503, { message: 'Indisponible.' }),
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu' }) }) }),
+      'PATCH /me/passages/7/evaluation': () =>
+        json(200, { data: evaluation({ outcome: 'retenu', level_technical: 3, opportunity: other(3, 'Autre fictive'), opportunity_other: 'Texte autre session' }), saved_at: 'x', replayed: false }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: LEVEL }))
+    expect(await screen.findByLabelText('Précisez (facultatif)')).toHaveValue('Texte autre session')
+  })
+
+  it('flèches : l’option atteinte est choisie et reçoit le focus ; de la dernière on revient à la première', async () => {
+    const api = mockApi(startedWith(evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') })))
+    renderAt()
+    const stage = await screen.findByRole('radio', { name: 'Stage fictif' })
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'ArrowRight' })
+    expect(opp('Emploi fictif')).toHaveFocus()
+    expect(pressed(opp('Emploi fictif'))).toBe(true)
+    expect(pressed(opp('Stage fictif'))).toBe(false)
+    await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: 2 }))
+    fireEvent.keyDown(opp('Emploi fictif'), { key: 'ArrowRight' })
+    expect(pressed(opp('Autre fictive'))).toBe(true)
+    fireEvent.keyDown(opp('Autre fictive'), { key: 'ArrowRight' })
+    expect(opp('Stage fictif')).toHaveFocus()
+    expect(pressed(opp('Stage fictif'))).toBe(true)
+    await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: 1, opportunity_other: '' }))
+    fireEvent.keyDown(opp('Stage fictif'), { key: 'ArrowLeft' })
+    expect(opp('Autre fictive')).toHaveFocus()
+    expect(pressed(opp('Autre fictive'))).toBe(true)
+  })
+
+  it('vrai lot Stage + étiquette refusée, « Non retenu » pendant l’envoi : Stage ne repart pas, « Non retenu » relu', async () => {
+    const first = deferred()
+    const lot = deferred()
+    let state = evaluation({ outcome: 'retenu' })
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return first.promise
+        if (n === 2) return lot.promise
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: LEVEL }))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(opp('Stage fictif'))
+    fireEvent.click(button('Curieux'))
+    state = applyBody(state, { level_technical: 3 })
+    await act(async () => first.resolve(json(200, { data: state, saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1]).toMatchObject({ opportunity_id: 1, strength_ids: [11] })
+    fireEvent.click(button(/^Non retenu/))
+    await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } })))
+    await screen.findByText('Étiquette refusée.')
+    await waitFor(() => expect(api.patches()).toHaveLength(3))
+    expect(api.patches()[2]).toMatchObject({ outcome: 'non_retenu' })
+    expect(api.patches().slice(2).some((p) => p.opportunity_id === 1)).toBe(false)
+    await waitFor(() => expect(state.outcome).toBe('non_retenu'))
+    expect(state.opportunity).toBeNull()
+    expect(pressed(button(/^Non retenu/))).toBe(true)
+    expect(screen.queryByRole('radio', { name: 'Stage fictif' })).not.toBeInTheDocument()
+  })
+
+  it('« Enregistrer les modifications » avec le texte « Autre » déjà en file au refus du groupe : rien ne part, pas de retour', async () => {
+    const lot = deferred()
+    let state = evaluation({ outcome: 'retenu' })
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', ended_at: '2026-12-15T11:00:00+00:00', evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return lot.promise
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    const router = renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Autre fictive' }))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.change(await screen.findByLabelText('Précisez (facultatif)'), { target: { value: 'Déjà en file' } })
+    // Pause de frappe écoulée : le texte attend dans la file, derrière le choix en vol.
+    await new Promise((r) => setTimeout(r, 1200))
+    fireEvent.click(button('Enregistrer les modifications'))
+    await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { opportunity_id: ['Refusée.'] } })))
+    expect(await screen.findByText(/ont été rétablies/)).toBeInTheDocument()
+    expect(await screen.findByText(/Un choix a été refusé/)).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(api.patches()).toHaveLength(1)
+    expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
+    expect(screen.queryByText('Évaluation de Prénom5 Nom5 enregistrée.')).not.toBeInTheDocument()
+  })
+
+  // Contre-revue 1 du code T-65 (constats 1 à 3).
+  it('effacement de l’opportunité DÉJÀ parti, retour à « Retenu » : il n’est pas répété (un choix d’une autre session reste)', async () => {
+    const first = deferred()
+    let state = evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') })
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return first.promise
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
+    fireEvent.click(button(/^Non retenu/))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    expect(api.patches()[0]).toMatchObject({ outcome: 'non_retenu', opportunity_id: null })
+    fireEvent.click(button(/^Retenu/))
+    // Le premier lot est appliqué, puis une autre session enregistre « Retenu / Emploi ».
+    const afterFirst = applyBody(state, api.patches()[0])
+    state = applyBody(afterFirst, { outcome: 'retenu', opportunity_id: 2 })
+    await act(async () => first.resolve(json(200, { data: afterFirst, saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1]).toMatchObject({ outcome: 'retenu' })
+    expect('opportunity_id' in api.patches()[1]).toBe(false)
+    expect(state.opportunity?.id).toBe(2)
+    await waitFor(() => expect(pressed(opp('Emploi fictif'))).toBe(true))
+  })
+
+  it('effacement du recruteur DÉJÀ parti, réactivation sans dernier recruteur : il n’est pas répété', async () => {
+    const first = deferred()
+    let state = evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] })
+    const api = mockApi({
+      'GET /me/evaluation-options': () => json(200, { data: { ...OPTIONS, last_recruiter_id: null } }),
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return first.promise
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    expect(await screen.findByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
+    const toggle = screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    expect(api.patches()[0]).toMatchObject({ followup_requested: false, recruiter_id: null })
+    fireEvent.click(toggle)
+    const afterFirst = applyBody(state, api.patches()[0])
+    // Une autre session réactive avec « Recruteur Fictif » entre les deux envois.
+    state = applyBody(afterFirst, { followup_requested: true, recruiter_id: 31 })
+    await act(async () => first.resolve(json(200, { data: afterFirst, saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1]).toMatchObject({ followup_requested: true })
+    expect('recruiter_id' in api.patches()[1]).toBe(false)
+    expect(state.recruiter?.id).toBe(31)
+  })
+
+  // Contre-revue 2 du code T-65 : faux serveur du recruteur, où le choix confirmé devient le dernier recruteur.
+  const B = { id: 32, name: 'Second Fictif', email: 'second@example.test', phone: '0622222222', job_title: null }
+  const C = { id: 33, name: 'Troisième Fictif', email: 'troisieme@example.test', phone: '0633333333', job_title: null }
+  function recruiterServer(start: Evaluation, holdFirst?: ReturnType<typeof deferred>) {
+    const crew = [OPTIONS.recruiters[0], B, C]
+    const srv = { state: start, last: 31 as number | null, held: null as Evaluation | null }
+    const api = mockApi({
+      'GET /me/evaluation-options': () => json(200, { data: { ...OPTIONS, recruiters: crew, last_recruiter_id: srv.last } }),
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: srv.state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        const b = body ?? {}
+        srv.state = applyBody(srv.state, b)
+        if ('recruiter_id' in b) srv.state = { ...srv.state, recruiter: crew.find((r) => r.id === b.recruiter_id) ?? null }
+        if (b.recruiter_id != null) srv.last = b.recruiter_id as number
+        if (n === 1 && holdFirst) {
+          srv.held = srv.state
+          return holdFirst.promise
+        }
+        return json(200, { data: srv.state, saved_at: 'x', replayed: false })
+      },
+    })
+    return { api, srv }
+  }
+  const cachedLast = () => lastClient.getQueryData<EvaluationOptions>(['evaluation-options'])?.last_recruiter_id
+  const followupSwitch = () => screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })
+
+  it('recruteur B choisi et confirmé, interrupteur coupé puis rallumé : options relues, B est reproposé', async () => {
+    const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }))
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: /Second Fictif/ }))
+    await waitFor(() => expect(srv.state.recruiter?.id).toBe(32))
+    await waitFor(() => expect(cachedLast()).toBe(32))
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested).toBe(false))
+    await new Promise((r) => setTimeout(r, 50))
+    const before = api.patches().length
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested && srv.state.recruiter?.id === 32).toBe(true))
+    expect(api.patches().slice(before).some((p) => p.recruiter_id === 31)).toBe(false)
+    expect(screen.getByRole('radio', { name: /Second Fictif/ })).toBeChecked()
+  })
+
+  it('réponse tardive du choix B, préférence C relue entre-temps : elle reste C et la réactivation propose C', async () => {
+    const held = deferred()
+    const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }), held)
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: /Second Fictif/ }))
+    await waitFor(() => expect(srv.held?.recruiter?.id).toBe(32))
+    // Une autre session choisit C sur un autre passage ; la grille relit les options avant la réponse de B.
+    srv.last = 33
+    await act(async () => lastClient.invalidateQueries({ queryKey: ['evaluation-options'] }))
+    await waitFor(() => expect(cachedLast()).toBe(33))
+    await act(async () => held.resolve(json(200, { data: srv.held, saved_at: 'x', replayed: false })))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(cachedLast()).toBe(33)
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested).toBe(false))
+    await new Promise((r) => setTimeout(r, 50))
+    const before = api.patches().length
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested && srv.state.recruiter?.id === 33).toBe(true))
+    expect(api.patches().slice(before).some((p) => p.recruiter_id === 32)).toBe(false)
+  })
+
+  /** Lot « effacement + étiquette » refusé sur l'étiquette pendant qu'on revient à la suite ou à l'interrupteur. */
+  function refusedLot(start: Evaluation, routes: Record<string, Handler> = {}) {
+    const first = deferred()
+    const lot = deferred()
+    const srv = { state: start }
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: srv.state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return first.promise
+        if (n === 2) return lot.promise
+        srv.state = applyBody(srv.state, body ?? {})
+        return json(200, { data: srv.state, saved_at: 'x', replayed: false })
+      },
+      ...routes,
+    })
+    const releaseFirst = async () => {
+      srv.state = applyBody(srv.state, { level_technical: 3 })
+      await act(async () => first.resolve(json(200, { data: srv.state, saved_at: 'x', replayed: false })))
+      await waitFor(() => expect(api.patches()).toHaveLength(2))
+    }
+    const refuseLot = async () => {
+      await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } })))
+      await waitFor(() => expect(api.patches()).toHaveLength(3))
+    }
+    return { api, srv, releaseFirst, refuseLot }
+  }
+
+  it('effacement de l’opportunité refusé avec son lot, retour à « Retenu » pendant l’envoi : l’effacement repart', async () => {
+    const { api, srv, releaseFirst, refuseLot } = refusedLot(evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') }))
+    renderAt()
+    expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
+    fireEvent.click(button(LEVEL))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button('Curieux'))
+    await releaseFirst()
+    expect(api.patches()[1]).toMatchObject({ outcome: 'non_retenu', opportunity_id: null, strength_ids: [11] })
+    fireEvent.click(button(/^Retenu/))
+    await refuseLot()
+    expect(api.patches()[2]).toMatchObject({ outcome: 'retenu', opportunity_id: null })
+    await waitFor(() => expect(srv.state.outcome).toBe('retenu'))
+    expect(srv.state.opportunity).toBeNull()
+    expect(pressed(opp('Stage fictif'))).toBe(false)
+  })
+
+  it('effacement refusé avec son lot, puis nouveau choix « Emploi » : le nouveau choix garde la priorité', async () => {
+    const { api, srv, releaseFirst, refuseLot } = refusedLot(evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') }))
+    renderAt()
+    expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
+    fireEvent.click(button(LEVEL))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button('Curieux'))
+    await releaseFirst()
+    fireEvent.click(button(/^Retenu/))
+    fireEvent.click(opp('Emploi fictif'))
+    await refuseLot()
+    expect(api.patches()[2]).toMatchObject({ outcome: 'retenu', opportunity_id: 2 })
+    await waitFor(() => expect(srv.state.opportunity?.id).toBe(2))
+    expect(pressed(opp('Emploi fictif'))).toBe(true)
+  })
+
+  it('effacement du recruteur refusé avec son lot, réactivation sans dernier recruteur : l’effacement repart', async () => {
+    const { api, srv, releaseFirst, refuseLot } = refusedLot(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }), {
+      'GET /me/evaluation-options': () => json(200, { data: { ...OPTIONS, last_recruiter_id: null } }),
+    })
+    renderAt()
+    expect(await screen.findByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
+    fireEvent.click(button(LEVEL))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(followupSwitch())
+    fireEvent.click(button('Curieux'))
+    await releaseFirst()
+    expect(api.patches()[1]).toMatchObject({ followup_requested: false, recruiter_id: null, strength_ids: [11] })
+    fireEvent.click(followupSwitch())
+    await refuseLot()
+    expect(api.patches()[2]).toMatchObject({ followup_requested: true, recruiter_id: null })
+    await waitFor(() => expect(srv.state.followup_requested).toBe(true))
+    expect(srv.state.recruiter).toBeNull()
+  })
+
+  it('texte « Autre » retapé pendant l’envoi d’un lot texte + étiquette refusé sur l’étiquette : seule la nouvelle frappe part', async () => {
+    const first = deferred()
+    const lot = deferred()
+    let state = evaluation({ outcome: 'retenu', opportunity: other(3, 'Autre fictive') })
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body, n) => {
+        if (n === 1) return first.promise
+        if (n === 2) return lot.promise
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: LEVEL }))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.change(screen.getByLabelText('Précisez (facultatif)'), { target: { value: 'Premier texte' } })
+    await new Promise((r) => setTimeout(r, 1200))
+    fireEvent.click(button('Curieux'))
+    state = applyBody(state, { level_technical: 3 })
+    await act(async () => first.resolve(json(200, { data: state, saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(api.patches()).toHaveLength(2))
+    expect(api.patches()[1]).toMatchObject({ opportunity_other: 'Premier texte', strength_ids: [11] })
+    // Nouvelle frappe pendant l'envoi ; le refus de l'étiquette arrive pendant sa minuterie.
+    fireEvent.change(screen.getByLabelText('Précisez (facultatif)'), { target: { value: 'Second texte' } })
+    await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } })))
+    await screen.findByText('Étiquette refusée.')
+    await waitFor(() => expect(api.patches().some((p) => p.opportunity_other === 'Second texte')).toBe(true), { timeout: 3000 })
+    expect(api.patches().slice(2).some((p) => p.opportunity_other === 'Premier texte')).toBe(false)
+    expect(screen.getByLabelText('Précisez (facultatif)')).toHaveValue('Second texte')
   })
 })

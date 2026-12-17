@@ -93,9 +93,7 @@ final class CompanyPassagesExport implements ExportDefinition
                 $row['number'],
                 self::STATUSES[$passage->status] ?? $passage->status,
                 $outcome === null ? null : (Evaluation::OUTCOMES[$outcome] ?? $outcome),
-                $evaluation === null ? null : $evaluation->opportunities
-                    ->sortBy(fn ($o) => [$o->position, $o->id])
-                    ->map(fn ($o) => $o->displayLabel())->implode(', '),
+                $evaluation?->opportunityLabel(),
             ]);
         }
 

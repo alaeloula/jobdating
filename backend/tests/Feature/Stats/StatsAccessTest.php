@@ -159,7 +159,7 @@ class StatsAccessTest extends StatsTestCase
             $r->passage($learner, $companies[$i % 3], $i % 4 ? $r->e1 : $r->e2, sprintf('%02d:%02d', 8 + intdiv($i, 12), ($i % 12) * 5),
                 $i % 5 ? Passage::EVALUATED : Passage::TO_EVALUATE,
                 ['outcome' => array_keys(Evaluation::OUTCOMES)[$i % 3], 'level_technical' => 1 + $i % 4, 'comment' => "Commentaire fictif {$i}"],
-                $i % 2 ? [$r->stage, $r->emploi] : [$r->stage], [$r->rigueur, $r->oral]);
+                $i % 2 ? $r->emploi : $r->stage, [$r->rigueur, $r->oral]);
         }
 
         $after = array_map(fn (array $c) => $queries(...$c), $cases);

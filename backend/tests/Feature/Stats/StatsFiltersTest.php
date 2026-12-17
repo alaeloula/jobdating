@@ -5,6 +5,7 @@ namespace Tests\Feature\Stats;
 use App\Models\Evaluation;
 use App\Models\Event;
 use App\Models\Passage;
+use App\Models\Referentials\OpportunityType;
 use App\Services\Stats\StatsFilters;
 use App\Services\Stats\StatsService;
 
@@ -286,5 +287,28 @@ class StatsFiltersTest extends StatsTestCase
             ['opportunities', 'Opportunité', ['Stage fictif']],
             ['statuses', 'Statut du passage', ['Évalué']],
         ], array_map(fn ($p) => [$p['key'], $p['label'], $p['values']], $summary));
+    }
+
+    /**
+     * T-65 : une opportunité par passage ; « Autre » est UNE catégorie, quels que soient les textes (jamais
+     * renvoyés dans la répartition) ; filtre sur la valeur ; catalogue du filtre avec toutes les valeurs, séries
+     * sans une valeur inactive absente des résultats.
+     */
+    public function test_autre_une_seule_categorie_filtre_et_catalogue(): void
+    {
+        $r = $this->ref;
+        $autre = OpportunityType::query()->forceCreate(['label' => 'Autre fictive', 'position' => 9, 'seed_key' => OpportunityType::OTHER_KEY]);
+        $old = OpportunityType::query()->forceCreate(['label' => 'Ancienne fictive', 'position' => 10, 'active' => false]);
+        Evaluation::query()->where('passage_id', $r->p['p2']->id)->update(['opportunity_type_id' => $autre->id, 'opportunity_other' => 'Texte un']);
+        Evaluation::query()->where('passage_id', $r->p['p3']->id)->update(['opportunity_type_id' => $autre->id, 'opportunity_other' => 'Texte deux']);
+
+        $series = collect($this->stats('overview', $this->both())->json('opportunities'))->keyBy('label');
+        self::assertSame(2, $series['Autre fictive']['passages']);
+        self::assertFalse($series->has('Ancienne fictive'));
+        self::assertStringNotContainsString('Texte', (string) json_encode($series->all()));
+
+        self::assertSame(2, $this->counters($this->both() + ['opportunity_ids' => [$autre->id]])['passages']);
+        self::assertContains('Ancienne fictive', array_column($this->stats('options')->json('opportunities'), 'label'));
+        self::assertContains($old->id, array_column($this->stats('options')->json('opportunities'), 'id'));
     }
 }

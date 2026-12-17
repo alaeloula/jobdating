@@ -5,7 +5,6 @@ namespace App\Http\Resources;
 use App\Models\Evaluation;
 use App\Models\Learner;
 use App\Models\Passage;
-use App\Models\Referentials\OpportunityType;
 use App\Models\Referentials\ReferentialModel;
 
 /**
@@ -28,9 +27,8 @@ final class MyPassageRowResource
             'number' => $number,
             'learner' => self::learner($passage->learner),
             'outcome' => $outcome === null ? null : ['value' => $outcome, 'label' => Evaluation::OUTCOMES[$outcome] ?? $outcome],
-            'opportunities' => $evaluation === null ? [] : $evaluation->opportunities
-                ->sortBy(fn (OpportunityType $o) => [$o->position, $o->id])
-                ->map(fn (OpportunityType $o) => $o->displayLabel())->values()->all(),
+            // Contrat DÉFINITIF de la liste (plan T-65 § 2.5) : 0 ou 1 libellé, « Autre : texte » compris.
+            'opportunities' => (($label = $evaluation?->opportunityLabel()) === null ? [] : [$label]),
         ];
     }
 

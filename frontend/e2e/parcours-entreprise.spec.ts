@@ -78,7 +78,7 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
   await test.step('3. Démarrer → grille (sauvegarde automatique) → Terminer', async () => {
     await startInterview(page)
     await page.getByRole('button', { name: /^Retenu/ }).click()
-    await page.getByRole('button', { name: 'Stage de pré-embauche' }).click()
+    await page.getByRole('radio', { name: 'Stage de pré-embauche' }).click()
     await page.getByRole('button', { name: /^3 sur 4 : Claire et structurée/ }).click()
     await page.getByRole('textbox', { name: 'Commentaire' }).fill('Échange fictif de bout en bout.')
     await page.getByRole('textbox', { name: 'Commentaire' }).blur()
@@ -95,10 +95,13 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
     await rows.getByRole('link', { name: 'Modifier : Prénom E2E Un' }).click()
     await expect(page.getByRole('heading', { name: 'Modifier l’évaluation' })).toBeVisible()
     await page.getByRole('button', { name: /^À l’étude/ }).click()
-    await saved(page)
+    // T-65 : un seul choix ; « Autre » et son texte, puis enregistrement AVANT la fin du délai de frappe.
+    await page.getByRole('radio', { name: 'Autre' }).click()
+    await expect(page.getByRole('radio', { name: 'Stage de pré-embauche' })).toHaveAttribute('aria-checked', 'false')
+    await page.getByRole('textbox', { name: 'Précisez (facultatif)' }).fill('Mission E2E fictive')
     await page.getByRole('button', { name: 'Enregistrer les modifications' }).click()
     await expect(page.getByText('Évaluation de Prénom E2E Un enregistrée.')).toBeVisible()
-    await expect(page.getByRole('list', { name: 'Passages' }).getByText(/À l’étude · Stage de pré-embauche/)).toBeVisible()
+    await expect(page.getByRole('list', { name: 'Passages' }).getByText(/À l’étude · Autre : Mission E2E fictive/)).toBeVisible()
   })
 
   await test.step('5. Interruption puis « Compléter »', async () => {
@@ -143,6 +146,7 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
     const rows = lines.slice(5)
     expect(rows).toHaveLength(2)
     expect(rows.join('\n')).toContain('E2E Un')
+    expect(rows.find((r) => r.includes('E2E Un'))).toContain('Autre : Mission E2E fictive')
     expect(rows.join('\n')).toContain('E2E Deux')
     expect(rows.join('\n')).not.toContain('E2E Trois')
   })

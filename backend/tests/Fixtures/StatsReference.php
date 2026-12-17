@@ -114,12 +114,12 @@ final class StatsReference
         $ref->p['p1'] = $ref->passage($ref->a, $ref->x, $ref->e1, '09:00', Passage::EVALUATED, [
             'outcome' => Evaluation::RETAINED, 'level_technical' => 4, 'level_communication' => 3,
             'comment' => 'Commentaire fictif', 'followup_requested' => true,
-        ], [$ref->stage, $ref->emploi], [$ref->rigueur, $ref->curiosite, $ref->oral]);
-        $ref->p['p2'] = $ref->passage($ref->a, $ref->x, $ref->e1, '10:00', Passage::TO_EVALUATE, ['outcome' => Evaluation::RETAINED], [$ref->stage]);
+        ], $ref->stage, [$ref->rigueur, $ref->curiosite, $ref->oral]);
+        $ref->p['p2'] = $ref->passage($ref->a, $ref->x, $ref->e1, '10:00', Passage::TO_EVALUATE, ['outcome' => Evaluation::RETAINED], $ref->stage);
         $ref->p['p3'] = $ref->passage($ref->b, $ref->x, $ref->e1, '14:00', Passage::EVALUATED,
-            ['outcome' => Evaluation::CONSIDERING, 'level_communication' => 2], [$ref->emploi], [$ref->oral]);
+            ['outcome' => Evaluation::CONSIDERING, 'level_communication' => 2], $ref->emploi, [$ref->oral]);
         $ref->p['p4'] = $ref->passage($ref->a, $ref->y, $ref->e1, '09:30', Passage::EVALUATED,
-            ['outcome' => Evaluation::RETAINED, 'level_technical' => 2], [], [$ref->rigueur]);
+            ['outcome' => Evaluation::RETAINED, 'level_technical' => 2], null, [$ref->rigueur]);
         $ref->p['c1'] = $ref->passage($ref->f, $ref->x, $ref->e1, '15:00', Passage::CANCELLED,
             ['outcome' => Evaluation::REJECTED, 'level_technical' => 1]);
         $ref->p['p5'] = $ref->passage($ref->a, $ref->x, $ref->e2, '11:00', Passage::EVALUATED,
@@ -180,10 +180,9 @@ final class StatsReference
 
     /**
      * @param  array<string, mixed>|null  $evaluation  null : aucune évaluation enregistrée
-     * @param  list<OpportunityType>  $opportunities
      * @param  list<EvaluationTag>  $tags
      */
-    public function passage(Learner $learner, Company $company, Event $event, string $time, string $status, ?array $evaluation = null, array $opportunities = [], array $tags = []): Passage
+    public function passage(Learner $learner, Company $company, Event $event, string $time, string $status, ?array $evaluation = null, ?OpportunityType $opportunity = null, array $tags = []): Passage
     {
         $start = Carbon::parse($event->date->toDateString()." {$time}", Event::TIMEZONE);
         $passage = new Passage;
@@ -197,8 +196,7 @@ final class StatsReference
 
         if ($evaluation !== null) {
             $model = new Evaluation;
-            $model->forceFill($evaluation + ['passage_id' => $passage->id, 'updated_by' => $company->user_id])->save();
-            $model->opportunities()->attach(array_map(fn (OpportunityType $o) => $o->id, $opportunities));
+            $model->forceFill($evaluation + ['passage_id' => $passage->id, 'opportunity_type_id' => $opportunity?->id, 'updated_by' => $company->user_id])->save();
             $model->tags()->attach(array_map(fn (EvaluationTag $t) => $t->id, $tags));
         }
 

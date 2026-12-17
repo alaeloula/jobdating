@@ -1,10 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { ApiError } from '../lib/api'
 import {
   addRecruiter,
   COMMENT_MAX,
   CRITERIA,
+  OPPORTUNITY_OTHER_MAX,
   evaluationOptionsKey,
   OUTCOMES,
   OUTCOMES_WITH_OPPORTUNITIES,
@@ -16,7 +17,7 @@ import {
   type RefItem,
   type SavedLabels,
 } from './evaluationApi'
-import type { AutosaveStatus } from './useEvaluationAutosave'
+import type { AutosaveStatus, Resync } from './useEvaluationAutosave'
 import { AlertGlyph, CheckGlyph, PlusGlyph, Spinner } from './ui'
 
 /** Couleurs du verdict (récapitulatif et cartes). */
@@ -48,7 +49,12 @@ export interface GridProps {
   disabled: boolean
   set: <K extends GridField>(field: K, value: GridValues[K]) => void
   setComment: (text: string) => void
+  /** Texte de l'opportunité « Autre » (T-65). */
+  setOther?: (text: string) => void
   flushComment: () => void
+  /** Resynchronisation du groupe suite / opportunité après un refus (règle simple, T-65). */
+  resync?: Resync
+  onRetryResync?: () => void
   startedAt: string
   /** Recruteur enregistré dans l'évaluation (gardé dans la liste même si les options ne le contiennent pas). */
   savedRecruiter?: Recruiter | null
@@ -60,7 +66,7 @@ function filled(id: SectionId, v: GridValues): 'done' | 'partial' | 'empty' {
     case 'suite':
       return v.outcome ? 'done' : 'empty'
     case 'opportunite':
-      return v.opportunity_ids.length > 0 ? 'done' : 'empty'
+      return v.opportunity_id !== null ? 'done' : 'empty'
     case 'appreciation': {
       const n = CRITERIA.filter((c) => v[c.field] !== null).length
       return n === 4 ? 'done' : n > 0 ? 'partial' : 'empty'
@@ -83,6 +89,11 @@ function choices(active: RefItem[] | undefined, saved: RefItem[] | undefined, se
   return list
 }
 
+/** Opportunité choisie (une au plus), avec son libellé connu même désactivée. */
+function chosenOpportunity(options: EvaluationOptions | undefined, saved: SavedLabels | null, id: number | null): RefItem | null {
+  return id === null ? null : (choices(options?.opportunities, saved?.opportunities, [id]).find((o) => o.id === id) ?? null)
+}
+
 function toggle(ids: number[], id: number): number[] {
   return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]
 }
@@ -90,7 +101,8 @@ function toggle(ids: number[], id: number): number[] {
 // ------------------------------------------------------------------ Récapitulatif vivant (modèle B)
 
 export function EvaluationRecap({ values, options, saved, status, startedAt, hhmm }: Pick<GridProps, 'values' | 'options' | 'saved' | 'status' | 'startedAt'> & { hhmm: (iso: string) => string }) {
-  const opp = choices(options?.opportunities, saved?.opportunities, values.opportunity_ids).filter((o) => values.opportunity_ids.includes(o.id))
+  const chosen = chosenOpportunity(options, saved, values.opportunity_id)
+  const opp = chosen ? [{ ...chosen, label: chosen.is_other && values.opportunity_other.trim() ? `${chosen.label} : ${values.opportunity_other.trim()}` : chosen.label }] : []
   const outcome = OUTCOMES.find((o) => o.value === values.outcome)
   return (
     <div
@@ -106,7 +118,7 @@ export function EvaluationRecap({ values, options, saved, status, startedAt, hhm
         <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-500">Suite non renseignée</span>
       )}
       {opp.map((o) => (
-        <span key={o.id} className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-200">
+        <span key={o.id} className="max-w-[16rem] truncate rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-200" title={o.label}>
           {o.label}
         </span>
       ))}
@@ -173,13 +185,17 @@ export function RubricPills({ values }: { values: GridValues }) {
 // ------------------------------------------------------------------ Grille
 
 export default function EvaluationGrid(props: GridProps) {
-  const { values, errors, options, saved, disabled, set, setComment, flushComment } = props
+  const { values, errors, options, saved, disabled, set, setComment, flushComment, setOther, resync, onRetryResync } = props
   const showOpportunities = values.outcome !== null && OUTCOMES_WITH_OPPORTUNITIES.includes(values.outcome)
+  const resyncing = resync === 'reading' || resync === 'failed'
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-3">
       <legend className="sr-only">Grille d’évaluation (tous les champs sont facultatifs)</legend>
 
       <Section id="suite" title="1. Suite envisagée" hint="Tous les champs sont facultatifs" error={errors.outcome}>
+        <ResyncNotice resync={resync} onRetry={onRetryResync} />
+        {/* Groupe suite / opportunité désactivé pendant sa resynchronisation (règle simple, T-65). */}
+        <fieldset disabled={resyncing} className="min-w-0">
         <div role="group" aria-label="Suite envisagée" className="grid gap-2 sm:grid-cols-3">
           {OUTCOMES.map((o) => {
             const on = values.outcome === o.value
@@ -206,17 +222,21 @@ export default function EvaluationGrid(props: GridProps) {
         </div>
         {showOpportunities && (
           <div id="rubrique-opportunite" className="mt-3 scroll-mt-24">
-            <p className="mb-1.5 text-sm font-semibold text-slate-800">2. Opportunité envisagée</p>
-            <Chips
-              label="Opportunité envisagée"
-              items={choices(options?.opportunities, saved?.opportunities, values.opportunity_ids)}
-              selected={values.opportunity_ids}
-              tone="indigo"
-              onToggle={(id) => set('opportunity_ids', toggle(values.opportunity_ids, id))}
+            <p className="mb-1.5 text-sm font-semibold text-slate-800">
+              2. Opportunité envisagée <span className="text-xs font-normal text-slate-500">· un seul choix</span>
+            </p>
+            <OpportunityRadios
+              items={choices(options?.opportunities, saved?.opportunities, values.opportunity_id === null ? [] : [values.opportunity_id])}
+              selected={values.opportunity_id}
+              onChange={(id) => set('opportunity_id', id)}
             />
-            <FieldError message={errors.opportunity_ids} />
+            <FieldError message={errors.opportunity_id} />
+            {chosenOpportunity(options, saved, values.opportunity_id)?.is_other && (
+              <OtherText value={values.opportunity_other} onChange={(t) => setOther?.(t)} onBlur={flushComment} error={errors.opportunity_other} />
+            )}
           </div>
         )}
+        </fieldset>
       </Section>
 
       <div className="grid gap-3 2xl:grid-cols-2">
@@ -284,6 +304,103 @@ function FieldError({ message }: { message?: string }) {
       <AlertGlyph className="h-4 w-4 shrink-0" />
       {message}
     </p>
+  )
+}
+
+/**
+ * Opportunité à choix unique (T-65) : pastilles radio ; un nouvel appui sur la pastille cochée la retire
+ * (champ facultatif, comme les niveaux). Les flèches choisissent la pastille atteinte et y placent le focus,
+ * comme un groupe radio natif (revue du code T-65, constat 4) ; de la dernière, on revient à la première.
+ */
+function OpportunityRadios({ items, selected, onChange }: { items: RefItem[]; selected: number | null; onChange: (id: number | null) => void }) {
+  if (items.length === 0) return <p className="text-sm text-slate-500">Aucune valeur proposée.</p>
+  const move = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+    if (step === 0) return
+    e.preventDefault()
+    const target = (index + step + items.length) % items.length
+    const buttons = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+    buttons?.[target]?.focus()
+    if (items[target].id !== selected) onChange(items[target].id)
+  }
+  return (
+    <div role="radiogroup" aria-label="Opportunité envisagée" className="flex flex-wrap gap-1.5">
+      {items.map((item, index) => {
+        const on = selected === item.id
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            tabIndex={on || (selected === null && index === 0) ? 0 : -1}
+            onClick={() => onChange(on ? null : item.id)}
+            onKeyDown={(e) => move(e, index)}
+            className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-sm transition active:scale-[0.97] disabled:cursor-not-allowed ${
+              on ? 'border-2 border-indigo-500 bg-indigo-50 font-semibold text-indigo-900' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-500'
+            }`}
+          >
+            <span aria-hidden="true" className={`flex h-4 w-4 items-center justify-center rounded-full border-2 ${on ? 'border-current' : 'border-slate-300'}`}>
+              {on && <span className="h-2 w-2 rounded-full bg-current" />}
+            </span>
+            {item.label}
+            {item.active === false && <span className="text-xs font-normal text-slate-500">(désactivée)</span>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Texte facultatif sous « Autre » (150 caractères), envoyé après une pause de frappe. */
+function OtherText({ value, onChange, onBlur, error }: { value: string; onChange: (text: string) => void; onBlur: () => void; error?: string }) {
+  const id = useId()
+  return (
+    <div className="mt-2 motion-safe:animate-pop-in">
+      <label htmlFor={id} className="mb-1 block text-xs font-semibold text-slate-600">
+        Précisez (facultatif)
+      </label>
+      <input
+        id={id}
+        type="text"
+        value={value}
+        maxLength={OPPORTUNITY_OTHER_MAX}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+        placeholder="Mission de 3 mois"
+        className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+      />
+      <p className="mt-0.5 text-right text-xs text-slate-500">
+        {value.length} / {OPPORTUNITY_OTHER_MAX}
+      </p>
+      <FieldError message={error} />
+    </div>
+  )
+}
+
+/** Annonce de la règle simple (T-65) : abandon dès le refus, pendant la relecture et après son échec. */
+function ResyncNotice({ resync, onRetry }: { resync?: Resync; onRetry?: () => void }) {
+  if (!resync) return null
+  if (resync === 'restored')
+    return (
+      <p role="status" className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+        Les valeurs enregistrées de la suite et de l’opportunité ont été rétablies : vérifiez-les.
+      </p>
+    )
+  return (
+    <div role="alert" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+      <AlertGlyph className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 flex-1">Les modifications de la suite, de l’opportunité et de son texte n’ont pas été enregistrées.</span>
+      {resync === 'reading' ? (
+        <span className="inline-flex items-center gap-1 text-xs text-amber-800">
+          <Spinner className="h-3.5 w-3.5" /> Relecture…
+        </span>
+      ) : (
+        <button type="button" onClick={onRetry} className="cursor-pointer rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700">
+          Réessayer
+        </button>
+      )}
+    </div>
   )
 }
 

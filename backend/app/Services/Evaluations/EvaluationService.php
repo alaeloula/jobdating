@@ -43,10 +43,13 @@ class EvaluationService
     /** Rubriques acceptées (§ 2.2). */
     public const FIELDS = [
         'outcome', 'level_technical', 'level_communication', 'level_motivation', 'level_fit', 'comment',
-        'opportunity_ids', 'strength_ids', 'improvement_ids', 'followup_requested', 'recruiter_id',
+        'opportunity_id', 'opportunity_other', 'strength_ids', 'improvement_ids', 'followup_requested', 'recruiter_id',
     ];
 
-    private const SETS = ['opportunity_ids', 'strength_ids', 'improvement_ids'];
+    private const SETS = ['strength_ids', 'improvement_ids'];
+
+    /** Textes libres : espaces de bord retirés, vide → null. */
+    private const TEXTS = ['comment', 'opportunity_other'];
 
     public function __construct(private readonly AuditLogger $audit, private readonly PassageService $passages) {}
 
@@ -92,7 +95,7 @@ class EvaluationService
                 $ids = array_values(array_unique(array_map('intval', (array) $value)));
                 sort($ids);
                 $value = $ids;
-            } elseif ($field === 'comment') {
+            } elseif (in_array($field, self::TEXTS, true)) {
                 $value = $value === null ? null : (trim((string) $value) === '' ? null : trim((string) $value));
             } elseif ($field === 'followup_requested') {
                 $value = (bool) $value;
@@ -153,11 +156,30 @@ class EvaluationService
         // 4. Effets automatiques, puis 5. validation (erreurs réunies, levées après le contrôle du jour J).
         $after = array_merge($before, array_intersect_key($changes, array_flip(self::FIELDS)));
         $errors = [];
+        // Opportunité (T-65, plan § 2.3) : la suite d'abord, puis le texte « Autre » sur l'état FUSIONNÉ.
         if (! in_array($after['outcome'], Evaluation::OUTCOMES_WITH_OPPORTUNITIES, true)) {
-            if (($changes['opportunity_ids'] ?? []) !== []) {
-                $errors['opportunity_ids'] = 'Les opportunités ne se choisissent qu’avec la suite « Retenu » ou « À l’étude ».';
+            if (($changes['opportunity_id'] ?? null) !== null) {
+                $errors['opportunity_id'] = 'L’opportunité ne se choisit qu’avec la suite « Retenu » ou « À l’étude ».';
             }
-            $after['opportunity_ids'] = [];
+            $after['opportunity_id'] = null;
+        }
+        // Opportunité NOUVELLEMENT choisie : relue sous verrou partagé, active exigée ; une valeur déjà
+        // enregistrée et désactivée depuis reste valable tant qu'on ne la change pas.
+        $opportunity = null;
+        if ($after['opportunity_id'] !== null) {
+            $isNew = $after['opportunity_id'] !== $before['opportunity_id'];
+            $query = OpportunityType::query()->whereKey($after['opportunity_id']);
+            $opportunity = $isNew ? $query->sharedLock()->first() : $query->first();
+            if ($isNew && ($opportunity === null || ! $opportunity->active)) {
+                $errors['opportunity_id'] = 'L’opportunité choisie n’est plus proposée : actualisez la liste.';
+            }
+        }
+        if (! ($opportunity?->isOther() ?? false)) {
+            // Texte non vide ENVOYÉ sans « Autre » : refusé ; texte omis : vidé automatiquement.
+            if (($changes['opportunity_other'] ?? null) !== null) {
+                $errors['opportunity_other'] = 'Le texte ne s’applique qu’à l’opportunité « Autre ».';
+            }
+            $after['opportunity_other'] = null;
         }
         if (! $after['followup_requested']) {
             if ($choosesRecruiter) {
@@ -177,18 +199,10 @@ class EvaluationService
         if (array_key_exists('comment', $changes) && $changes['comment'] !== null && mb_strlen($changes['comment']) > Evaluation::COMMENT_MAX) {
             $errors['comment'] = 'Le commentaire ne peut pas dépasser 2 000 caractères.';
         }
-
-        $added = array_values(array_diff($after['opportunity_ids'], $before['opportunity_ids']));
-        sort($added);
-        if ($added !== []) {
-            $rows = OpportunityType::query()->whereIn('id', $added)->orderBy('id')->sharedLock()->get()->keyBy('id');
-            foreach ($added as $id) {
-                $row = $rows->get($id);
-                if ($row === null || ! $row->active) {
-                    $errors['opportunity_ids'] = 'Une opportunité choisie n’est plus proposée : actualisez la liste.';
-                }
-            }
+        if (($changes['opportunity_other'] ?? null) !== null && mb_strlen($changes['opportunity_other']) > Evaluation::OPPORTUNITY_OTHER_MAX) {
+            $errors['opportunity_other'] = 'Le texte ne peut pas dépasser 150 caractères.';
         }
+
         // Une étiquette n'appartient qu'à une rubrique (revue du code T-31, constat 4).
         if (array_intersect($after['strength_ids'], $after['improvement_ids']) !== []) {
             $errors[array_key_exists('improvement_ids', $changes) ? 'improvement_ids' : 'strength_ids'] = 'Une étiquette ne peut pas être à la fois un point fort et un point à améliorer.';
@@ -234,10 +248,10 @@ class EvaluationService
         if ($changed !== []) {
             $evaluation ??= new Evaluation;
             $columns = array_diff_key($after, array_flip(self::SETS));
+            // Champ d'API `opportunity_id` → colonne `opportunity_type_id` (T-65).
+            $columns['opportunity_type_id'] = $columns['opportunity_id'];
+            unset($columns['opportunity_id']);
             $evaluation->forceFill($columns + ['passage_id' => $passage->id, 'updated_by' => $actor->getKey()])->save();
-            if (in_array('opportunity_ids', $changed, true)) {
-                $evaluation->opportunities()->sync($after['opportunity_ids']);
-            }
             if (array_intersect(['strength_ids', 'improvement_ids'], $changed) !== []) {
                 $evaluation->tags()->sync(array_merge($after['strength_ids'], $after['improvement_ids']));
             }
@@ -278,7 +292,7 @@ class EvaluationService
             return [
                 'outcome' => null, 'level_technical' => null, 'level_communication' => null, 'level_motivation' => null,
                 'level_fit' => null, 'comment' => null, 'followup_requested' => false, 'recruiter_id' => null,
-                'opportunity_ids' => [], 'strength_ids' => [], 'improvement_ids' => [],
+                'opportunity_id' => null, 'opportunity_other' => null, 'strength_ids' => [], 'improvement_ids' => [],
             ];
         }
         $tags = $evaluation->tags()->orderBy('evaluation_tags_ref.id')->get(['evaluation_tags_ref.id', 'evaluation_tags_ref.type']);
@@ -293,7 +307,8 @@ class EvaluationService
             'comment' => $evaluation->comment,
             'followup_requested' => $evaluation->followup_requested,
             'recruiter_id' => $evaluation->recruiter_id,
-            'opportunity_ids' => $evaluation->opportunities()->orderBy('opportunity_types.id')->pluck('opportunity_types.id')->map(fn ($id) => (int) $id)->values()->all(),
+            'opportunity_id' => $evaluation->opportunity_type_id,
+            'opportunity_other' => $evaluation->opportunity_other,
             'strength_ids' => $ids(EvaluationTagType::Strength),
             'improvement_ids' => $ids(EvaluationTagType::Improvement),
         ];

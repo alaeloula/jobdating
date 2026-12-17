@@ -26,7 +26,7 @@ class EvaluationResource extends JsonResource
     {
         /** @var Evaluation $e */
         $e = $this->resource;
-        $e->loadMissing(['opportunities', 'tags', 'recruiter']);
+        $e->loadMissing(['opportunity', 'tags', 'recruiter']);
         $item = fn (OpportunityType|EvaluationTag $m) => ['id' => $m->id, 'label' => $m->label, 'active' => $m->active];
         $tags = fn (EvaluationTagType $type) => $e->tags->filter(fn (EvaluationTag $t) => $t->type === $type)
             ->sortBy([['position', 'asc'], ['id', 'asc']])->map($item)->values()->all();
@@ -38,7 +38,11 @@ class EvaluationResource extends JsonResource
             'level_motivation' => $e->level_motivation,
             'level_fit' => $e->level_fit,
             'comment' => $e->comment,
-            'opportunities' => $e->opportunities->sortBy([['position', 'asc'], ['id', 'asc']])->map($item)->values()->all(),
+            // Choix unique (T-65) ; `is_other` décide de l'affichage du texte, le libellé reste administrable.
+            'opportunity' => $e->opportunity === null ? null : $item($e->opportunity) + ['is_other' => $e->opportunity->isOther()],
+            'opportunity_other' => $e->opportunity_other,
+            // COMPATIBILITÉ d'une grille ouverte avant T-65 (plan § 2.5) : 0 ou 1 élément ; retiré par T-49.
+            'opportunities' => $e->opportunity === null ? [] : [$item($e->opportunity)],
             'strengths' => $tags(EvaluationTagType::Strength),
             'improvements' => $tags(EvaluationTagType::Improvement),
             'followup_requested' => $e->followup_requested,

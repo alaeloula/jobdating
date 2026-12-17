@@ -7,7 +7,7 @@ import { apiRequest } from '../lib/api'
  */
 export type Outcome = 'retenu' | 'a_l_etude' | 'non_retenu'
 export type LevelField = 'level_technical' | 'level_communication' | 'level_motivation' | 'level_fit'
-export type SetField = 'opportunity_ids' | 'strength_ids' | 'improvement_ids'
+export type SetField = 'strength_ids' | 'improvement_ids'
 
 export const OUTCOMES: { value: Outcome; label: string; help: string }[] = [
   { value: 'retenu', label: 'Retenu', help: 'Souhaite poursuivre : entretien suivant, test ou proposition' },
@@ -27,10 +27,15 @@ export const CRITERIA: { field: LevelField; label: string; levels: string[]; sho
 
 export const COMMENT_MAX = 2000
 
+/** Texte libre de l'opportunité « Autre » (T-65, DECISIONS 16/12). */
+export const OPPORTUNITY_OTHER_MAX = 150
+
 export interface RefItem {
   id: number
   label: string
   active?: boolean
+  /** Opportunité « Autre » (clé fixe côté serveur) : ouvre un texte libre. */
+  is_other?: boolean
 }
 
 export interface Recruiter {
@@ -49,7 +54,9 @@ export interface Evaluation {
   level_motivation: number | null
   level_fit: number | null
   comment: string | null
-  opportunities: RefItem[]
+  /** Opportunité envisagée : un seul choix depuis T-65. */
+  opportunity: RefItem | null
+  opportunity_other: string | null
   strengths: RefItem[]
   improvements: RefItem[]
   followup_requested: boolean
@@ -65,7 +72,9 @@ export interface GridValues {
   level_motivation: number | null
   level_fit: number | null
   comment: string
-  opportunity_ids: number[]
+  opportunity_id: number | null
+  /** Texte de « Autre » ; '' = aucun (envoyé comme effacement). */
+  opportunity_other: string
   strength_ids: number[]
   improvement_ids: number[]
   followup_requested: boolean
@@ -82,7 +91,8 @@ export function valuesOf(e: Evaluation | null): GridValues {
     level_motivation: e?.level_motivation ?? null,
     level_fit: e?.level_fit ?? null,
     comment: e?.comment ?? '',
-    opportunity_ids: e?.opportunities.map((o) => o.id) ?? [],
+    opportunity_id: e?.opportunity?.id ?? null,
+    opportunity_other: e?.opportunity_other ?? '',
     strength_ids: e?.strengths.map((o) => o.id) ?? [],
     improvement_ids: e?.improvements.map((o) => o.id) ?? [],
     followup_requested: e?.followup_requested ?? false,
@@ -132,7 +142,16 @@ export async function addRecruiter(body: { name: string; email: string; phone: s
 }
 
 /** Libellés connus des valeurs choisies (opportunités, étiquettes), par rubrique. */
-export type SavedLabels = Pick<Evaluation, 'opportunities' | 'strengths' | 'improvements'>
+export interface SavedLabels {
+  opportunities: RefItem[]
+  strengths: RefItem[]
+  improvements: RefItem[]
+}
+
+/** Libellés portés par une évaluation (opportunité unique depuis T-65). */
+export function labelsOf(e: Evaluation | null): SavedLabels | null {
+  return e ? { opportunities: e.opportunity ? [e.opportunity] : [], strengths: e.strengths, improvements: e.improvements } : null
+}
 
 /**
  * Carnet des libellés (seconde vérification T-31, constat 2) : réunit les éléments déjà vus, par

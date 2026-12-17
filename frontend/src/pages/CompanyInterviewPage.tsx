@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { useBlocker, useLocation, useNavigate, useParams } from 'react-router'
 import { CvCard } from '../companies/CompanyLearnerSheet'
 import EvaluationGrid, { EvaluationRecap, RubricPills } from '../companies/EvaluationGrid'
-import { EMPTY_LABELS, evaluationOptionsKey, mergeLabels, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
+import { EMPTY_LABELS, evaluationOptionsKey, labelsOf, mergeLabels, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
 import { useEvaluationAutosave, type FlushResult, type Versions } from '../companies/useEvaluationAutosave'
 import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, invalidatePassageLists, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
 import { AlertGlyph, ArrowLeftGlyph, Avatar, CheckGlyph, ClockGlyph, EmptyState, MailGlyph, PencilGlyph, Spinner, XGlyph } from '../companies/ui'
@@ -276,11 +276,11 @@ function Body({
   const [mobileView, setMobileView] = useState<'cv' | 'grille'>('grille')
   const [cvWidth, setCvWidth] = useState(readCvWidth)
   // Carnet des libellés des valeurs choisies : une relecture (CV compris) n'en retire jamais un élément.
-  const [labels, setLabels] = useState<SavedLabels>(() => mergeLabels(EMPTY_LABELS, p.evaluation))
+  const [labels, setLabels] = useState<SavedLabels>(() => mergeLabels(EMPTY_LABELS, labelsOf(p.evaluation)))
   const [labelsFrom, setLabelsFrom] = useState(p.evaluation)
   if (labelsFrom !== p.evaluation) {
     setLabelsFrom(p.evaluation)
-    setLabels((book) => mergeLabels(book, p.evaluation))
+    setLabels((book) => mergeLabels(book, labelsOf(p.evaluation)))
   }
   // … et par les valeurs proposées : tout libellé vu dans les options est connu avant même la sauvegarde.
   const [optionsFrom, setOptionsFrom] = useState(options.data)
@@ -303,8 +303,12 @@ function Body({
         autosaveRef.current?.reconcile(result.data.evaluation, since)
         setRereadNotice(null)
       }
-      // Relecture en échec : la grille et ses choix restent, l'utilisateur est prévenu.
-      else setRereadNotice('L’état du passage n’a pas pu être relu : les choix affichés n’ont peut-être pas tous été vérifiés.')
+      // Relecture en échec : la grille et ses choix restent, l'utilisateur est prévenu ; une resynchronisation
+      // du groupe de l'opportunité reste en attente, avec « Réessayer » (T-65).
+      else {
+        setRereadNotice('L’état du passage n’a pas pu être relu : les choix affichés n’ont peut-être pas tous été vérifiés.')
+        autosaveRef.current?.failResync()
+      }
     })
   }
   const autosaveRef = useRef<ReturnType<typeof useEvaluationAutosave> | null>(null)
@@ -318,8 +322,14 @@ function Body({
     // Carnet des libellés : nourri aussi par chaque sauvegarde acceptée (troisième vérification T-31, constat 2).
     // Copie du passage en cache tenue à jour par chaque sauvegarde acceptée (revue du code T-32, constat 1) :
     // une réouverture montre les valeurs confirmées même si la relecture qui suit a échoué.
-    onSaved: (evaluation) => {
-      setLabels((book) => mergeLabels(book, evaluation))
+    onSaved: (evaluation, sent) => {
+      setLabels((book) => mergeLabels(book, labelsOf(evaluation)))
+      // Recruteur choisi et confirmé : le dernier recruteur a pu changer côté serveur (décision 13). Les options
+      // sont RELUES (contre-revue 1, constat 2) plutôt que déduites de la réponse, qui peut être plus ancienne
+      // qu'une préférence déjà relue ou rejouée (`replayed`) (contre-revue 2, constat 2). Fenêtre de la
+      // relecture : E-16.
+      const chosen = sent.recruiter_id ?? null
+      if (chosen !== null && evaluation?.recruiter?.id === chosen) void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })
       queryClient.setQueryData<Passage>(passageKey(p.id), (old) => (old ? { ...old, evaluation } : old))
       // « Mes passages » et résumé (T-33) : suite envisagée affichée dans la liste. La grille n'en dépend pas.
       invalidatePassageLists(queryClient)
@@ -328,6 +338,8 @@ function Body({
       void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })
       reread(since)
     },
+    // « Autre » reconnue par le serveur (`is_other`), d'après le carnet des libellés (options comprises).
+    isOther: (id) => id !== null && labels.opportunities.some((o) => o.id === id && o.is_other === true),
   })
   useEffect(() => {
     autosaveRef.current = autosave
@@ -568,6 +580,9 @@ function Body({
                 disabled={!editable || pending || autosave.status === 'closed'}
                 set={autosave.set}
                 setComment={autosave.setComment}
+                setOther={autosave.setOther}
+                resync={editable ? autosave.resync : null}
+                onRetryResync={autosave.retryResync}
                 flushComment={autosave.flushComment}
                 startedAt={p.started_at}
               />

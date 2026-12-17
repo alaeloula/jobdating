@@ -28,9 +28,22 @@ interface InFlight {
  * dépendance sur le parent.
  */
 const GROUPS: GridField[][] = [
-  ['outcome', 'opportunity_ids'],
+  ['outcome', 'opportunity_id', 'opportunity_other'],
   ['followup_requested', 'recruiter_id'],
 ]
+
+/** Groupe de l'opportunité (T-65) : un refus qui le désigne déclenche la règle simple (plan § 3.1). */
+const OPPORTUNITY_GROUP: GridField[] = ['outcome', 'opportunity_id', 'opportunity_other']
+
+/** Rubriques de texte libre : envoyées après une pause de frappe. */
+type TextField = 'comment' | 'opportunity_other'
+const TEXT_FIELDS: TextField[] = ['comment', 'opportunity_other']
+
+/**
+ * Resynchronisation du groupe de l'opportunité après un refus (règle simple, décision du 16/12) :
+ * `reading` relecture en cours, `failed` relecture en échec, `restored` valeurs enregistrées rétablies.
+ */
+export type Resync = 'reading' | 'failed' | 'restored' | null
 
 /** Étend un ensemble de rubriques protégées à leur couple. */
 function withGroups(protectedFields: Set<GridField>): Set<GridField> {
@@ -41,10 +54,14 @@ function withGroups(protectedFields: Set<GridField>): Set<GridField> {
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 10000]
 const COMMENT_DELAY = 1000
 
-/** Rubriques déclenchant un effet automatique côté serveur (décisions 7 et 8). */
-function cascade(values: GridValues): GridValues {
+/**
+ * Rubriques déclenchant un effet automatique côté serveur (décisions 7 et 8 ; T-65 : la suite emporte
+ * l'opportunité, une opportunité autre que « Autre » emporte son texte).
+ */
+function cascade(values: GridValues, isOther: (id: number | null) => boolean): GridValues {
   const next = { ...values }
-  if (!next.outcome || !OUTCOMES_WITH_OPPORTUNITIES.includes(next.outcome)) next.opportunity_ids = []
+  if (!next.outcome || !OUTCOMES_WITH_OPPORTUNITIES.includes(next.outcome)) next.opportunity_id = null
+  if (!isOther(next.opportunity_id)) next.opportunity_other = ''
   if (!next.followup_requested) next.recruiter_id = null
   return next
 }
@@ -63,14 +80,17 @@ export function useEvaluationAutosave({
   onClosed,
   onRejected,
   onSaved,
+  isOther = () => false,
 }: {
   passageId: number
   initial: Evaluation | null
+  /** L'opportunité donnée est-elle « Autre » (ouvre le texte libre) ? */
+  isOther?: (id: number | null) => boolean
   /** `since` : versions des rubriques au lancement de la relecture, à rendre à `reconcile`. */
   onClosed: (error: ApiError | null, since: Versions) => void
   onRejected: (since: Versions) => void
-  /** Sauvegarde acceptée : évaluation renvoyée par le serveur (libellés des choix confirmés). */
-  onSaved?: (evaluation: Evaluation | null) => void
+  /** Sauvegarde acceptée : évaluation renvoyée par le serveur (libellés des choix confirmés) et contenu envoyé. */
+  onSaved?: (evaluation: Evaluation | null, sent: Partial<GridValues>) => void
 }) {
   const [values, setValues] = useState<GridValues>(() => valuesOf(initial))
   const [status, setStatus] = useState<AutosaveStatus>('saved')
@@ -89,17 +109,35 @@ export function useEvaluationAutosave({
   const inflight = useRef<InFlight | null>(null)
   const versions = useRef<Partial<Record<GridField, number>>>({})
   const closed = useRef(false)
-  const commentTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** Minuteries de frappe des rubriques de texte (commentaire, texte « Autre »). */
+  const textTimers = useRef<Partial<Record<TextField, ReturnType<typeof setTimeout>>>>({})
+  const typing = (field?: TextField) => (field ? textTimers.current[field] !== undefined : TEXT_FIELDS.some((f) => textTimers.current[f] !== undefined))
+  const [resync, setResyncState] = useState<Resync>(null)
+  const resyncRef = useRef<Resync>(null)
+  const setResync = (value: Resync) => {
+    resyncRef.current = value
+    setResyncState(value)
+  }
+  const resyncing = () => resyncRef.current === 'reading' || resyncRef.current === 'failed'
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const attempts = useRef(0)
   /** Nombre de refus 422 reçus : une finalisation échoue si un refus arrive pendant son attente. */
   const rejections = useRef(0)
   const mounted = useRef(true)
   const listeners = useRef(new Set<() => void>())
-  const callbacks = useRef({ onClosed, onRejected, onSaved })
+  const callbacks = useRef({ onClosed, onRejected, onSaved, isOther })
   useEffect(() => {
-    callbacks.current = { onClosed, onRejected, onSaved }
+    callbacks.current = { onClosed, onRejected, onSaved, isOther }
   })
+  /**
+   * Règle commune d'alignement. « Autre » est reconnue par le carnet des libellés OU par le marqueur
+   * `is_other` de la réponse appliquée (revue du code T-65, constat 2) : le carnet du rendu précédent peut
+   * ignorer une option « Autre » désactivée ou pas encore chargée, et le texte enregistré resterait affiché vide.
+   */
+  const align = (v: GridValues, confirmed?: Evaluation | null) => {
+    const otherId = confirmed?.opportunity?.is_other === true ? confirmed.opportunity.id : null
+    return cascade(v, (id) => (id !== null && id === otherId) || callbacks.current.isOther(id))
+  }
 
   const notify = () => listeners.current.forEach((l) => l())
 
@@ -112,19 +150,49 @@ export function useEvaluationAutosave({
     const since: Versions = { ...versions.current }
     for (const field of Object.keys(pending.current) as GridField[]) since[field] = -1
     for (const field of Object.keys(inflight.current?.changes ?? {}) as GridField[]) since[field] = -1
-    if (commentTimer.current !== null) since.comment = -1
+    for (const field of TEXT_FIELDS) if (typing(field)) since[field] = -1
     // Effets automatiques d'un choix occupé (décisions 7 et 8, troisième vérification T-31, constat 1) :
-    // la suite emporte les opportunités, l'interrupteur emporte le recruteur.
-    if (since.outcome === -1) since.opportunity_ids = -1
+    // la suite emporte l'opportunité, l'opportunité emporte son texte, l'interrupteur emporte le recruteur.
+    if (since.outcome === -1) since.opportunity_id = -1
+    if (since.opportunity_id === -1) since.opportunity_other = -1
     if (since.followup_requested === -1) since.recruiter_id = -1
     return since
   }
-  const refresh = () => setBusy(Object.keys(pending.current).length > 0 || inflight.current !== null || commentTimer.current !== null)
+  const refresh = () => setBusy(Object.keys(pending.current).length > 0 || inflight.current !== null || typing() || resyncing())
 
   const apply = useCallback((next: GridValues) => {
     valuesRef.current = next
     setValues(next)
   }, [])
+
+  /** Frappe d'un texte abandonnée (choix qui l'efface, resynchronisation) : rien ne partira de cette frappe. */
+  const stopTyping = (field: TextField) => {
+    const timer = textTimers.current[field]
+    if (timer !== undefined) clearTimeout(timer)
+    delete textTimers.current[field]
+  }
+
+  /**
+   * Règle simple après un refus du groupe de l'opportunité (plan T-65 § 3.1, décision du 16/12) : le groupe ne
+   * part plus (file vidée, frappe abandonnée), il reprend tout de suite la dernière valeur confirmée et reste
+   * désactivé jusqu'à la relecture, qui impose l'état enregistré (`reconcile`). Abandon toujours annoncé.
+   */
+  const startResync = () => {
+    const restored = { ...valuesRef.current }
+    for (const field of OPPORTUNITY_GROUP) {
+      delete (pending.current as Record<string, unknown>)[field]
+      versions.current[field] = (versions.current[field] ?? 0) + 1
+      ;(restored as Record<GridField, unknown>)[field] = server.current[field]
+    }
+    stopTyping('opportunity_other')
+    apply(restored)
+    setErrors((prev) => {
+      const copy = { ...prev }
+      for (const field of OPPORTUNITY_GROUP) delete copy[field]
+      return copy
+    })
+    setResync('reading')
+  }
 
   const pump = useCallback(() => {
     if (closed.current || inflight.current !== null || Object.keys(pending.current).length === 0) {
@@ -150,7 +218,7 @@ export function useEvaluationAutosave({
       const response = await saveEvaluation(passageId, current.saveId, current.changes)
       if (!mounted.current) return
       inflight.current = null
-      callbacks.current.onSaved?.(response.data)
+      callbacks.current.onSaved?.(response.data, current.changes)
       const confirmed = valuesOf(response.data)
       server.current = confirmed
       // Rubriques modifiées localement depuis l'envoi (ou encore en attente) : la saisie locale gagne.
@@ -158,7 +226,7 @@ export function useEvaluationAutosave({
       const guarded = new Set<GridField>()
       for (const field of Object.keys(confirmed) as GridField[]) {
         const touched = (versions.current[field] ?? 0) !== (current.versions[field] ?? 0)
-        const isPending = field in pending.current || (field === 'comment' && commentTimer.current !== null)
+        const isPending = field in pending.current || ((field === 'comment' || field === 'opportunity_other') && typing(field))
         if (touched || isPending) guarded.add(field)
       }
       withGroups(guarded)
@@ -166,7 +234,7 @@ export function useEvaluationAutosave({
         if (!guarded.has(field)) (next as Record<GridField, unknown>)[field] = confirmed[field]
       }
       // Règle commune à toute réponse : les dépendances suivent la suite et l'interrupteur affichés.
-      apply(cascade(next))
+      apply(align(next, response.data))
       setErrors((prev) => {
         const copy = { ...prev }
         for (const field of Object.keys(current.changes) as GridField[]) delete copy[field]
@@ -193,21 +261,31 @@ export function useEvaluationAutosave({
       if (e.status === 422) {
         rejections.current += 1
         const rejected = new Set(Object.keys(e.errors))
+        // Règle simple (T-65, décision du 16/12) : seulement si le refus DÉSIGNE un champ du groupe de l'opportunité.
+        const groupRefused = OPPORTUNITY_GROUP.some((f) => rejected.has(f))
         const messages: Partial<Record<GridField, string>> = {}
+        const keepsClear = (field: GridField) =>
+          (field === 'opportunity_id' || field === 'recruiter_id') && current.changes[field] === null && valuesRef.current[field] === null
         for (const field of Object.keys(current.changes) as GridField[]) {
+          if (groupRefused && OPPORTUNITY_GROUP.includes(field)) continue
           if (rejected.has(field)) {
             messages[field] = e.errors[field]?.[0] ?? e.message
             // Valeur du serveur rétablie seulement si la rubrique n'a pas changé depuis l'envoi.
             if ((versions.current[field] ?? 0) === (current.versions[field] ?? 0) && !(field in pending.current)) {
               apply({ ...valuesRef.current, [field]: server.current[field] })
             }
-          } else if (!(field in pending.current)) {
-            // Rubrique valide de la requête refusée : renvoyée (nouvel identifiant), sauf saisie plus récente.
+          } else if (!(field in pending.current) && ((versions.current[field] ?? 0) === (current.versions[field] ?? 0) || keepsClear(field))) {
+            // Rubrique valide de la requête refusée : renvoyée (nouvel identifiant), sauf saisie plus récente —
+            // un effacement automatique compte comme une saisie (contre-revue 5 du plan T-65, scénario 2 septies).
+            // Exception (contre-revue 2 du code T-65, constat 1) : l'effacement d'une dépendance refusé avec son
+            // lot repart tant que l'écran l'affiche toujours vide ; un retour à « Retenu » ou une réactivation ne
+            // le perd plus. Un nouveau choix explicite (valeur non vide, ou en file) garde la priorité.
             ;(pending.current as Record<GridField, unknown>)[field] = current.changes[field]
           }
         }
         // `save_id` en conflit : tout le contenu repart avec un nouvel identifiant.
         if (rejected.has('save_id')) Object.assign(pending.current, { ...current.changes, ...pending.current })
+        if (groupRefused) startResync()
         setErrors((prev) => ({ ...prev, ...messages }))
         setStatus('saved')
         callbacks.current.onRejected(snapshot())
@@ -236,20 +314,36 @@ export function useEvaluationAutosave({
   const set = useCallback(
     <K extends GridField>(field: K, value: GridValues[K]) => {
       if (closed.current) return
+      // Groupe de l'opportunité en resynchronisation : aucun choix avant la relecture (règle simple).
+      if (resyncing() && OPPORTUNITY_GROUP.includes(field)) return
+      if (resyncRef.current === 'restored' && OPPORTUNITY_GROUP.includes(field)) setResync(null)
       const before = valuesRef.current
-      const next = cascade({ ...before, [field]: value })
+      const next = align({ ...before, [field]: value })
       const changes: Changes = { [field]: value }
       versions.current[field] = (versions.current[field] ?? 0) + 1
       // Effets automatiques : la valeur locale suit ; une valeur en attente devenue incompatible est remplacée.
       // Un effacement DEMANDÉ est mémorisé même si la dépendance était déjà vide (quatrième vérification
       // T-31, constat 1) : sa version change, donc aucune réponse partie avant ce choix ne la rétablit.
-      const clears = (field === 'outcome' && next.opportunity_ids.length === 0) || (field === 'followup_requested' && next.recruiter_id === null)
-      for (const dep of ['opportunity_ids', 'recruiter_id'] as const) {
-        const cleared = clears && (dep === 'opportunity_ids' ? field === 'outcome' : field === 'followup_requested')
+      const clears = (field === 'outcome' && next.opportunity_id === null) || (field === 'followup_requested' && next.recruiter_id === null)
+      for (const dep of ['opportunity_id', 'recruiter_id'] as const) {
+        const cleared = clears && (dep === 'opportunity_id' ? field === 'outcome' : field === 'followup_requested')
         if (cleared || !sameValue(next[dep], before[dep])) {
           versions.current[dep] = (versions.current[dep] ?? 0) + 1
-          if (dep in pending.current) (changes as Record<string, unknown>)[dep] = next[dep]
+          // Effacement automatique d'une valeur AFFICHÉE : inscrit dans la file au moment où le parent l'efface
+          // (revue du code T-65, constat 1), sinon un retour à la suite (ou à l'interrupteur) avant l'envoi ne
+          // laisserait partir que le parent et le serveur garderait l'ancienne valeur. Encore en file, il y reste
+          // jusqu'à un nouveau choix. Déjà parti, il n'est PAS répété au retour (contre-revue 1, constat 1) : il
+          // effacerait une valeur choisie entre-temps par une autre session ; seule la version change.
+          const clearsSomething = cleared && before[dep] !== null
+          if (dep in pending.current || clearsSomething) (changes as Record<string, unknown>)[dep] = next[dep]
         }
+      }
+      // Texte « Autre » (plan T-65 § 3.1, contre-revue 1) : un choix qui quitte « Autre » inscrit TOUJOURS son
+      // effacement dans la file — un texte déjà enregistré est effacé même si l'on revient vite à « Autre ».
+      if ((field === 'outcome' || field === 'opportunity_id') && callbacks.current.isOther(before.opportunity_id) && !callbacks.current.isOther(next.opportunity_id)) {
+        versions.current.opportunity_other = (versions.current.opportunity_other ?? 0) + 1
+        stopTyping('opportunity_other')
+        changes.opportunity_other = ''
       }
       setErrors((prev) => {
         const copy = { ...prev }
@@ -259,31 +353,40 @@ export function useEvaluationAutosave({
       apply(next)
       enqueue(changes)
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [apply, enqueue, setErrors],
   )
 
-  /** Commentaire : envoyé après une pause de frappe, ou tout de suite par `flushComment`. */
-  const setComment = useCallback(
-    (text: string) => {
+  /** Rubrique de texte : envoyée après une pause de frappe, ou tout de suite par `flushComment`. */
+  const setText = useCallback(
+    (field: TextField, text: string) => {
       if (closed.current) return
-      versions.current.comment = (versions.current.comment ?? 0) + 1
-      apply({ ...valuesRef.current, comment: text })
-      if (commentTimer.current) clearTimeout(commentTimer.current)
-      commentTimer.current = setTimeout(() => {
-        commentTimer.current = null
-        enqueue({ comment: valuesRef.current.comment })
+      if (field === 'opportunity_other' && resyncing()) return
+      versions.current[field] = (versions.current[field] ?? 0) + 1
+      apply({ ...valuesRef.current, [field]: text })
+      const timer = textTimers.current[field]
+      if (timer !== undefined) clearTimeout(timer)
+      textTimers.current[field] = setTimeout(() => {
+        delete textTimers.current[field]
+        enqueue({ [field]: valuesRef.current[field] })
       }, COMMENT_DELAY)
       refresh()
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [apply, enqueue],
   )
+  const setComment = useCallback((text: string) => setText('comment', text), [setText])
+  const setOther = useCallback((text: string) => setText('opportunity_other', text), [setText])
 
+  /** Textes en cours de frappe envoyés tout de suite (commentaire et texte « Autre »). */
   const flushComment = useCallback(() => {
-    if (commentTimer.current === null) return
-    clearTimeout(commentTimer.current)
-    commentTimer.current = null
-    enqueue({ comment: valuesRef.current.comment })
+    for (const field of TEXT_FIELDS) {
+      const timer = textTimers.current[field]
+      if (timer === undefined) continue
+      clearTimeout(timer)
+      delete textTimers.current[field]
+      enqueue({ [field]: valuesRef.current[field] })
+    }
   }, [enqueue])
 
   /**
@@ -297,14 +400,18 @@ export function useEvaluationAutosave({
     ({ strict = false }: { strict?: boolean } = {}): Promise<FlushResult> => {
       flushComment()
       const refusedBefore = rejections.current
+      // Cliqué PENDANT une resynchronisation : attend son issue, puis échoue (l'utilisateur vérifie et recommence).
+      const duringResync = resyncing()
       return new Promise((resolve) => {
         const check = () => {
-          const idle = inflight.current === null && Object.keys(pending.current).length === 0 && commentTimer.current === null
+          const idle = inflight.current === null && Object.keys(pending.current).length === 0 && !typing()
           // Un refus 422 pendant l'attente fait échouer la finalisation (revue du code T-31, constat 2),
           // même si les autres rubriques sont ensuite enregistrées.
           const result: FlushResult | null = closed.current
             ? 'closed'
-            : rejections.current !== refusedBefore
+            : resyncRef.current === 'reading'
+              ? null
+              : rejections.current !== refusedBefore || duringResync || resyncRef.current === 'failed'
               ? 'rejected'
               : retryTimer.current !== null
                 ? 'retrying'
@@ -336,11 +443,14 @@ export function useEvaluationAutosave({
       const current = inflight.current?.changes ?? {}
       const next = { ...valuesRef.current }
       let changed = false
+      // Resynchronisation : le groupe de l'opportunité prend l'état relu, quelles que soient ses versions.
+      const forcing = resyncing()
       const guarded = new Set<GridField>()
       for (const field of Object.keys(fresh) as GridField[]) {
+        if (forcing && OPPORTUNITY_GROUP.includes(field)) continue
         // Rubrique touchée depuis le lancement de la relecture : la réponse est plus ancienne qu'elle.
         const newer = (versions.current[field] ?? 0) !== (since[field] ?? 0)
-        const busyField = field in pending.current || field in current || (field === 'comment' && commentTimer.current !== null)
+        const busyField = field in pending.current || field in current || ((field === 'comment' || field === 'opportunity_other') && typing(field))
         if (newer || busyField) guarded.add(field)
       }
       withGroups(guarded)
@@ -353,20 +463,45 @@ export function useEvaluationAutosave({
         }
       }
       // Même règle commune que pour les sauvegardes (dépendances alignées sur la suite et l'interrupteur).
-      const aligned = cascade(next)
-      if (changed || !sameValue(aligned.opportunity_ids, next.opportunity_ids) || aligned.recruiter_id !== next.recruiter_id) apply(aligned)
+      const aligned = align(next, evaluation)
+      if (changed || aligned.opportunity_id !== next.opportunity_id || aligned.opportunity_other !== next.opportunity_other || aligned.recruiter_id !== next.recruiter_id) apply(aligned)
+      if (forcing) {
+        for (const field of OPPORTUNITY_GROUP) versions.current[field] = (versions.current[field] ?? 0) + 1
+        setResync('restored')
+        refresh()
+        notify()
+      }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [apply],
   )
+
+  /** Relecture demandée en échec pendant une resynchronisation : le groupe reste désactivé, avec « Réessayer ». */
+  const failResync = useCallback(() => {
+    if (resyncRef.current !== 'reading') return
+    setResync('failed')
+    refresh()
+    notify()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  /** « Réessayer » : nouvelle relecture du passage. */
+  const retryResync = useCallback(() => {
+    if (resyncRef.current !== 'failed') return
+    setResync('reading')
+    refresh()
+    callbacks.current.onRejected(snapshot())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   useEffect(() => {
     mounted.current = true
     return () => {
       mounted.current = false
-      if (commentTimer.current) clearTimeout(commentTimer.current)
+      for (const field of TEXT_FIELDS) stopTyping(field)
       if (retryTimer.current) clearTimeout(retryTimer.current)
     }
   }, [])
 
-  return { values, status, errors, busy, set, setComment, flushComment, flush, reconcile, snapshot }
+  return { values, status, errors, busy, resync, set, setComment, setOther, flushComment, flush, reconcile, snapshot, failResync, retryResync }
 }

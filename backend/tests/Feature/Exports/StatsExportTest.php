@@ -222,7 +222,7 @@ class StatsExportTest extends StatsTestCase
         $e1 = 'JobDating 2026/2027';
         $expected = [
             ['JobDating 2025/2026', '10/12/2025 11:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Retenu', null, 3, null, null, null, null, null, null, 'Non'],
-            [$e1, '15/12/2026 09:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Retenu', 'Stage fictif, Emploi fictif', 4, 3, null, null, 'Curiosité fictive, Rigueur fictive', 'Oral fictif', 'Commentaire fictif', 'Oui'],
+            [$e1, '15/12/2026 09:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Retenu', 'Stage fictif', 4, 3, null, null, 'Curiosité fictive, Rigueur fictive', 'Oral fictif', 'Commentaire fictif', 'Oui'],
             [$e1, '15/12/2026 09:30', 'Entreprise Y fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Retenu', null, 2, null, null, null, 'Rigueur fictive', null, null, 'Non'],
             [$e1, '15/12/2026 10:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'À évaluer', 'Retenu', 'Stage fictif', null, null, null, null, null, null, null, 'Non'],
             [$e1, '15/12/2026 13:00', 'Entreprise Y fictive', 'Fictif-D', 'Prénom D', 'Désactivé', 'PHP – PHP fictif', 'Campus Nord', 'CLASSE-PHP', 'Évalué', 'Non retenu', null, null, null, null, 2, null, null, null, 'Non'],
