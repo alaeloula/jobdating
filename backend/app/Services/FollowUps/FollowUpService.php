@@ -4,6 +4,7 @@ namespace App\Services\FollowUps;
 
 use App\Models\Company;
 use App\Models\CompanyRecruiter;
+use App\Models\Evaluation;
 use App\Models\Event;
 use App\Models\Passage;
 use App\Models\PassageFollowUp;
@@ -154,7 +155,7 @@ final class FollowUpService
         }
         $row = $rows[0];
 
-        $passage = Passage::query()->with(['event', 'company', 'evaluation.opportunities', 'evaluation.tags'])->findOrFail($passageId);
+        $passage = Passage::query()->with(['event', 'company', 'evaluation.opportunity', 'evaluation.tags'])->findOrFail($passageId);
         $evaluation = $passage->evaluation;
         $editor = $evaluation === null ? null : User::withTrashed()->find($evaluation->updated_by);
 
@@ -233,7 +234,8 @@ final class FollowUpService
             ->leftJoin('passage_follow_ups as f', 'f.passage_id', '=', 'p.id')
             ->whereIn('p.id', $ids)
             ->select(['p.id', 'p.event_id', 'p.company_id', 'p.learner_id', 'p.started_at', 'p.status',
-                'e.recruiter_id', 'f.opportunity_type_id', 'f.revision', 'f.updated_at as follow_up_updated_at'])
+                'e.recruiter_id', 'e.opportunity_type_id as evaluation_opportunity_id', 'e.opportunity_other',
+                'f.opportunity_type_id', 'f.revision', 'f.updated_at as follow_up_updated_at'])
             ->selectRaw(FollowUpQuery::EFFECTIVE_STATUS.' AS effective_status')
             ->selectRaw(FollowUpQuery::DAY_CHOICE.' AS day_choice')
             ->selectRaw(FollowUpQuery::FOLLOWUP_REQUESTED.' AS followup_requested')
@@ -244,7 +246,8 @@ final class FollowUpService
             ->with(['event', 'company', 'learner.user' => fn ($q) => $q->withTrashed(), 'learner.campus', 'learner.schoolClass.filiere'])
             ->get()->keyBy('id');
         $recruiters = CompanyRecruiter::query()->whereKey($base->pluck('recruiter_id')->filter()->unique()->all())->get()->keyBy('id');
-        $types = OpportunityType::query()->whereKey($base->pluck('opportunity_type_id')->filter()->unique()->all())->get()->keyBy('id');
+        $types = OpportunityType::query()->whereKey($base->pluck('opportunity_type_id')
+            ->merge($base->pluck('evaluation_opportunity_id'))->filter()->unique()->values()->all())->get()->keyBy('id');
         $lastComments = PassageFollowUpComment::query()->whereIn('id', DB::table('passage_follow_up_comments')
             ->whereIn('passage_id', $ids)->groupBy('passage_id')->selectRaw('MAX(id)'))->get()->keyBy('passage_id');
 
@@ -259,6 +262,7 @@ final class FollowUpService
             $recruiter = $b->recruiter_id === null ? null : $recruiters->get((int) $b->recruiter_id);
             $requested = (bool) $b->followup_requested;
             $type = $b->opportunity_type_id === null ? null : $types->get((int) $b->opportunity_type_id);
+            $chosen = $b->evaluation_opportunity_id === null ? null : $types->get((int) $b->evaluation_opportunity_id);
             $last = $lastComments->get($id);
             $rows[] = [
                 'id' => $passage->id,
@@ -283,6 +287,8 @@ final class FollowUpService
                 ],
                 'status' => ['value' => (string) $b->effective_status, 'label' => PassageFollowUp::STATUSES[(string) $b->effective_status] ?? (string) $b->effective_status],
                 'opportunity_type' => $type === null ? null : ['id' => $type->id, 'label' => $type->label, 'active' => (bool) $type->active],
+                // Opportunité envisagée par l'entreprise le jour J (T-65), distincte du type final.
+                'opportunity' => $chosen === null ? null : Evaluation::formatOpportunity($chosen->label, $chosen->isOther(), $b->opportunity_other),
                 'revision' => (int) ($b->revision ?? 0),
                 'status_updated_at' => $b->follow_up_updated_at === null ? null : CarbonImmutable::parse($b->follow_up_updated_at)->toIso8601String(),
                 'comments' => [

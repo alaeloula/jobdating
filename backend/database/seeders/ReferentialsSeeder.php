@@ -27,12 +27,17 @@ use Illuminate\Support\Facades\DB;
  */
 class ReferentialsSeeder extends Seeder
 {
-    /** @var list<array{key: string, label: string}> */
+    /**
+     * Alternance et Freelance : créées INACTIVES sur une base neuve (DECISIONS 16/12, T-65) ; sur une base
+     * existante, la migration T-65 les désactive et le seeder ne réactive jamais une valeur.
+     *
+     * @var list<array{key: string, label: string, active?: bool}>
+     */
     public const OPPORTUNITIES = [
         ['key' => 'opportunity.stage_pre_embauche', 'label' => 'Stage de pré-embauche'],
         ['key' => 'opportunity.emploi', 'label' => 'Emploi (CDI / CDD)'],
-        ['key' => 'opportunity.alternance', 'label' => 'Alternance'],
-        ['key' => 'opportunity.freelance', 'label' => 'Freelance / mission'],
+        ['key' => 'opportunity.alternance', 'label' => 'Alternance', 'active' => false],
+        ['key' => 'opportunity.freelance', 'label' => 'Freelance / mission', 'active' => false],
         ['key' => 'opportunity.autre', 'label' => 'Autre'],
     ];
 
@@ -58,6 +63,7 @@ class ReferentialsSeeder extends Seeder
                 ['label' => $item['label']],
                 OpportunityType::query(),
                 $audit,
+                $item['active'] ?? true,
             );
         }
 
@@ -78,10 +84,11 @@ class ReferentialsSeeder extends Seeder
      * @param  callable(Builder<ReferentialModel>): Builder<ReferentialModel>  $homonym
      * @param  array<string, string>  $attributes
      * @param  Builder<ReferentialModel>  $group  valeurs du même groupe ordonné
+     * @param  bool  $active  état d'une valeur CRÉÉE ; une valeur existante n'est jamais modifiée
      */
-    private function ensure(string $model, string $key, callable $homonym, array $attributes, Builder $group, AuditLogger $audit): void
+    private function ensure(string $model, string $key, callable $homonym, array $attributes, Builder $group, AuditLogger $audit, bool $active = true): void
     {
-        DB::transaction(function () use ($model, $key, $homonym, $attributes, $group, $audit): void {
+        DB::transaction(function () use ($model, $key, $homonym, $attributes, $group, $audit, $active): void {
             if ($model::query()->where('seed_key', $key)->lockForUpdate()->exists()) {
                 return;
             }
@@ -96,12 +103,13 @@ class ReferentialsSeeder extends Seeder
 
             $value = new $model;
             $value->fill($attributes);
-            $value->active = true;
+            $value->active = $active;
             $value->setAttribute('position', (int) (clone $group)->max('position') + 1);
             $value->setAttribute('seed_key', $key);
             $value->save();
 
-            $audit->record(AuditAction::ReferentialCreated, $value, new: $attributes + ['active' => true]);
+            // État RÉEL dans le journal (revue du plan T-65, constat 7).
+            $audit->record(AuditAction::ReferentialCreated, $value, new: $attributes + ['active' => $active]);
         });
     }
 }

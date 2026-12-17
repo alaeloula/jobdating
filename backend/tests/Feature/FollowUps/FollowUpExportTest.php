@@ -5,6 +5,7 @@ namespace Tests\Feature\FollowUps;
 use App\Models\Evaluation;
 use App\Models\Passage;
 use App\Models\PassageFollowUpComment;
+use App\Models\Referentials\OpportunityType;
 use App\Services\Exports\ExportOutdated;
 use App\Services\Exports\ExportRunner;
 use App\Services\Exports\FollowUpExport;
@@ -71,6 +72,7 @@ class FollowUpExportTest extends FollowUpTestCase
             self::assertNotNull($row, $format);
             // Concluant / type, entretien demandé, AUCUN recruteur ni contact : colonnes vides, ligne présente.
             self::assertSame(['Concluant', 'Stage fictif', 'Oui'], [$row['Statut de suivi'], $row['Type final'], $row['Entretien complémentaire']], $format);
+            self::assertSame('Stage fictif', $row['Opportunité'], $format);
             foreach (['Recruteur à contacter', 'Fonction du recruteur', 'E-mail du recruteur', 'Téléphone du recruteur', 'Contact de l’entreprise', 'E-mail du contact de l’entreprise'] as $column) {
                 self::assertNull($row[$column], "{$format} : {$column}");
             }
@@ -80,6 +82,26 @@ class FollowUpExportTest extends FollowUpTestCase
         $r->x->forceFill(['contact_name' => 'Contact Fictif', 'contact_email' => 'contact@example.test'])->save();
         $row = collect(ExportFile::table($this->export()['sheets']['Suivi'])['rows'])->map(fn ($x) => self::named(FollowUpExport::HEADER, $x))->firstWhere('N° du passage', $p1);
         self::assertSame(['Contact Fictif', 'contact@example.test', null], [$row['Contact de l’entreprise'], $row['E-mail du contact de l’entreprise'], $row['Recruteur à contacter']]);
+    }
+
+    /** T-65 : « Opportunité » (choix de l'entreprise le jour J, « Autre : texte » compris), distincte du « Type final ». */
+    public function test_colonne_opportunite_distincte_du_type_final(): void
+    {
+        $r = $this->ref;
+        $autre = OpportunityType::query()->forceCreate(['label' => 'Autre fictive', 'position' => 9, 'seed_key' => OpportunityType::OTHER_KEY]);
+        Evaluation::query()->where('passage_id', $r->p['p3']->id)->update(['opportunity_type_id' => $autre->id, 'opportunity_other' => 'Mission fictive']);
+        $p3 = $r->p['p3']->id;
+        $this->setStatus($p3, ['status' => 'concluant', 'opportunity_type_id' => $r->emploi->id] + $this->current($p3))->assertOk();
+
+        foreach (['xlsx', 'csv'] as $format) {
+            $sheet = $format === 'xlsx' ? $this->export([], 'xlsx')['sheets']['Suivi'] : $this->export([], 'csv')['sheets']['csv'];
+            $header = $format === 'xlsx' ? FollowUpExport::HEADER : [...FollowUpExport::HEADER, 'Commentaires'];
+            $rows = collect(ExportFile::table($sheet, $format === 'csv')['rows'])->map(fn ($x) => self::named($header, $x))->keyBy('N° du passage');
+            $row = $rows->get($format === 'csv' ? (string) $p3 : $p3);
+            self::assertSame(['Autre fictive : Mission fictive', 'Emploi fictif'], [$row['Opportunité'], $row['Type final']], $format);
+            // Passage sans opportunité : cellule vide.
+            self::assertNull($rows->get($format === 'csv' ? (string) $r->p['p4']->id : $r->p['p4']->id)['Opportunité'], $format);
+        }
     }
 
     public function test_commentaires_de_la_seule_selection_neutralises_csv_regroupes(): void

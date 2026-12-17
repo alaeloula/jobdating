@@ -11,6 +11,7 @@ use App\Models\Referentials\OpportunityType;
 use App\Models\User;
 use App\Services\Companies\CompanyLearnerScope;
 use App\Services\Evaluations\EvaluationService;
+use App\Services\Evaluations\OutdatedClientException;
 use App\Services\Evaluations\RecruiterService;
 use App\Services\Evaluations\RecruiterView;
 use Illuminate\Http\JsonResponse;
@@ -32,6 +33,10 @@ class MyEvaluationController extends Controller
     /** Sauvegarde automatique d'une ou plusieurs rubriques (valeurs absolues). */
     public function save(Request $request, int $id): JsonResponse
     {
+        // Ancien format (page ouverte avant T-65) : refusé avant toute validation, lecture ou écriture (plan § 2.5).
+        if ($request->exists('opportunity_ids')) {
+            throw new OutdatedClientException;
+        }
         $levels = ['sometimes', 'nullable', 'integer'];
         $ids = ['sometimes', 'array', 'max:50'];
         $data = $request->validate([
@@ -39,7 +44,8 @@ class MyEvaluationController extends Controller
             'outcome' => ['sometimes', 'nullable', 'string', Rule::in(array_keys(Evaluation::OUTCOMES))],
             'level_technical' => $levels, 'level_communication' => $levels, 'level_motivation' => $levels, 'level_fit' => $levels,
             'comment' => ['sometimes', 'nullable', 'string', 'max:'.Evaluation::COMMENT_MAX],
-            'opportunity_ids' => $ids, 'opportunity_ids.*' => ['integer', 'distinct'],
+            'opportunity_id' => ['sometimes', 'nullable', 'integer'],
+            'opportunity_other' => ['sometimes', 'nullable', 'string', 'max:'.Evaluation::OPPORTUNITY_OTHER_MAX],
             'strength_ids' => $ids, 'strength_ids.*' => ['integer', 'distinct'],
             'improvement_ids' => $ids, 'improvement_ids.*' => ['integer', 'distinct'],
             'followup_requested' => ['sometimes', 'boolean'],
@@ -70,7 +76,8 @@ class MyEvaluationController extends Controller
             ->orderBy('position')->orderBy('id')->get()->map($item)->values()->all();
 
         return response()->json(['data' => [
-            'opportunities' => OpportunityType::query()->where('active', true)->orderBy('position')->orderBy('id')->get()->map($item)->values()->all(),
+            'opportunities' => OpportunityType::query()->where('active', true)->orderBy('position')->orderBy('id')->get()
+                ->map(fn (OpportunityType $o) => $item($o) + ['is_other' => $o->isOther()])->values()->all(),
             'strengths' => $tags(EvaluationTagType::Strength),
             'improvements' => $tags(EvaluationTagType::Improvement),
             'recruiters' => CompanyRecruiter::query()->where('company_id', $company->id)->orderBy('name')->orderBy('id')->get()

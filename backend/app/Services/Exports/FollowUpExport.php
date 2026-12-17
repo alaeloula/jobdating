@@ -16,6 +16,7 @@ use Carbon\CarbonImmutable;
  *   par commentaire, passages de la même sélection seulement) ; le numéro du passage relie les deux onglets.
  * - CSV : une ligne par passage, avec les commentaires regroupés dans une colonne.
  * Recruteur facultatif (décision 15) : ses colonnes restent vides ; le contact de l'entreprise a ses colonnes à lui.
+ * « Opportunité » (T-65) : choix de l'entreprise le jour J (« Autre : texte » compris), distinct du « Type final ».
  */
 final class FollowUpExport implements ExportDefinition
 {
@@ -23,7 +24,7 @@ final class FollowUpExport implements ExportDefinition
 
     public const HEADER = ['N° du passage', 'Événement', 'Date et heure', 'Nom', 'Prénom', 'Filière', 'Campus', 'Entreprise',
         'Choix du jour J', 'Entretien complémentaire', 'Recruteur à contacter', 'Fonction du recruteur', 'E-mail du recruteur',
-        'Téléphone du recruteur', 'Contact de l’entreprise', 'E-mail du contact de l’entreprise', 'Statut de suivi', 'Type final',
+        'Téléphone du recruteur', 'Contact de l’entreprise', 'E-mail du contact de l’entreprise', 'Opportunité', 'Statut de suivi', 'Type final',
         'Dernier changement de statut', 'Nombre de commentaires'];
 
     public const COMMENT_HEADER = ['N° du passage', 'Nom', 'Prénom', 'Entreprise', 'Auteur', 'Date', 'Corrigé', 'Commentaire'];
@@ -126,7 +127,7 @@ final class FollowUpExport implements ExportDefinition
             $row['company']['name'], $row['day_choice']['label'], $row['followup']['requested'],
             $recruiter['name'] ?? null, $recruiter['job_title'] ?? null, $recruiter['email'] ?? null, $recruiter['phone'] ?? null,
             $contact['name'] ?? null, $contact['email'] ?? null,
-            $row['status']['label'], $row['opportunity_type']['label'] ?? null,
+            $row['opportunity'], $row['status']['label'], $row['opportunity_type']['label'] ?? null,
             $row['status_updated_at'] === null ? null : CarbonImmutable::parse($row['status_updated_at']),
             $row['comments']['count'],
         ];

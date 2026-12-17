@@ -78,8 +78,7 @@ final class StatsService
             $q->whereIn('p.status', $f->statuses);
         }
         if ($f->opportunityIds !== null) {
-            $q->whereExists(fn (Builder $s) => $s->selectRaw('1')->from('evaluation_opportunities as eo')
-                ->whereColumn('eo.evaluation_id', 'e.id')->whereIn('eo.opportunity_type_id', $f->opportunityIds));
+            $q->whereIn('e.opportunity_type_id', $f->opportunityIds);
         }
 
         return $q;
@@ -277,7 +276,7 @@ final class StatsService
                 'company:id,name', 'event:id,name,school_year,date',
                 'learner.user' => fn ($q) => $q->withTrashed(),
                 'learner.campus', 'learner.schoolClass.filiere',
-                'evaluation.opportunities', 'evaluation.tags',
+                'evaluation.opportunity', 'evaluation.tags',
             ])->get()->keyBy('id');
 
             foreach ($slice as $id) {
@@ -374,7 +373,7 @@ final class StatsService
         $ids = $this->passages($f)->where('p.learner_id', $learnerId)
             ->orderBy('p.started_at')->orderBy('p.id')->pluck('p.id')->map(fn ($id) => (int) $id)->all();
         $models = $ids === [] ? collect() : Passage::query()->whereKey($ids)
-            ->with(['company:id,name', 'event:id,name,school_year,date', 'evaluation.opportunities', 'evaluation.tags'])
+            ->with(['company:id,name', 'event:id,name,school_year,date', 'evaluation.opportunity', 'evaluation.tags'])
             ->get()->keyBy('id');
 
         $passages = [];
@@ -422,7 +421,8 @@ final class StatsService
             'status' => $passage->status,
             'outcome' => $evaluation?->outcome,
             'outcome_label' => StatsFilters::outcomeLabel($evaluation?->outcome),
-            'opportunities' => $evaluation === null ? [] : $evaluation->opportunities->sortBy('position')->pluck('label')->values()->all(),
+            // Une opportunité au plus depuis T-65 ; le détail montre « Autre : texte » (plan T-65 § 1.9).
+            'opportunities' => (($label = $evaluation?->opportunityLabel()) === null ? [] : [$label]),
             'levels' => $levels,
             'strengths' => $tags->filter(fn ($t) => $t->type === EvaluationTagType::Strength)->pluck('label')->values()->all(),
             'improvements' => $tags->filter(fn ($t) => $t->type === EvaluationTagType::Improvement)->pluck('label')->values()->all(),
@@ -448,15 +448,16 @@ final class StatsService
     }
 
     /**
-     * Passages par opportunité : un passage à deux opportunités compte dans chacune (la somme peut dépasser
-     * le total). Types actifs, plus les inactifs encore cités.
+     * Passages par opportunité : une opportunité au plus par évaluation depuis T-65 ; la somme vaut le nombre
+     * de passages avec opportunité. « Autre » est une catégorie (sans le détail des textes). Séries : types
+     * actifs, plus les inactifs présents dans les résultats.
      *
      * @return list<array{id: int, label: string, passages: int}>
      */
     private function opportunities(Builder $base): array
     {
-        $counts = (clone $base)->join('evaluation_opportunities as eo2', 'eo2.evaluation_id', '=', 'e.id')
-            ->groupBy('eo2.opportunity_type_id')->selectRaw('eo2.opportunity_type_id AS id, COUNT(DISTINCT p.id) AS n')
+        $counts = (clone $base)->whereNotNull('e.opportunity_type_id')
+            ->groupBy('e.opportunity_type_id')->selectRaw('e.opportunity_type_id AS id, COUNT(DISTINCT p.id) AS n')
             ->pluck('n', 'id')->map(fn ($n) => (int) $n);
 
         return DB::table('opportunity_types')->orderBy('position')->orderBy('label')->get(['id', 'label', 'active'])

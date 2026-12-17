@@ -455,7 +455,7 @@ function OverviewContent({ d, charts }: { d: Overview; charts: boolean }) {
             ))}
           </p>
         </Card>
-        <Card title="Opportunités" unit="en passages ; un passage peut en citer plusieurs">
+        <Card title="Opportunités" unit="en passages ; une opportunité au plus par passage">
           <Bars rows={d.opportunities.map((o) => ({ key: o.id, label: o.label, value: o.passages }))} max={c.passages} color="bg-sky-500" />
         </Card>
         <Card title="Les plus cités" unit="5 premiers, en passages">

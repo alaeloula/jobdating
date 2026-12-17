@@ -117,8 +117,7 @@ class MyPassagesListTest extends TestCase
         return $learner;
     }
 
-    /** @param list<OpportunityType> $opportunities */
-    private function passage(Learner $learner, string $time, string $status = Passage::EVALUATED, ?string $outcome = null, array $opportunities = [], ?Company $company = null, ?Event $event = null): Passage
+    private function passage(Learner $learner, string $time, string $status = Passage::EVALUATED, ?string $outcome = null, ?OpportunityType $opportunity = null, ?Company $company = null, ?Event $event = null, ?string $other = null): Passage
     {
         $company ??= $this->company;
         $passage = new Passage;
@@ -127,10 +126,10 @@ class MyPassagesListTest extends TestCase
             'started_at' => Carbon::parse(self::DAY." {$time}", Event::TIMEZONE), 'status' => $status, 'created_by' => $company->user_id,
             'ended_at' => $status === Passage::EVALUATED ? Carbon::parse(self::DAY." {$time}", Event::TIMEZONE)->addMinutes(20) : null,
         ])->save();
-        if ($outcome !== null || $opportunities !== []) {
+        if ($outcome !== null || $opportunity !== null) {
             $evaluation = new Evaluation;
-            $evaluation->forceFill(['passage_id' => $passage->id, 'outcome' => $outcome, 'updated_by' => $company->user_id])->save();
-            $evaluation->opportunities()->attach(array_map(fn (OpportunityType $o) => $o->id, $opportunities));
+            $evaluation->forceFill(['passage_id' => $passage->id, 'outcome' => $outcome, 'opportunity_type_id' => $opportunity?->id,
+                'opportunity_other' => $other, 'updated_by' => $company->user_id])->save();
         }
 
         return $passage;
@@ -218,7 +217,7 @@ class MyPassagesListTest extends TestCase
     {
         $java = $this->learner('JAVA', 'Nord');
         $php = $this->learner('PHP', 'Sud');
-        $this->passage($java, '09:00', outcome: Evaluation::RETAINED, opportunities: [$this->stage, $this->emploi]);
+        $this->passage($java, '09:00', outcome: Evaluation::RETAINED, opportunity: $this->stage);
         $this->passage($java, '10:00', Passage::TO_EVALUATE);
         $this->passage($php, '09:30', outcome: Evaluation::CONSIDERING);
         $this->passage($php, '10:30', Passage::TO_EVALUATE, outcome: Evaluation::REJECTED);
@@ -232,7 +231,7 @@ class MyPassagesListTest extends TestCase
         $this->list(['campus_id' => $this->campus['Nord']->id])->assertJsonPath('counts.passages', 2)->assertJsonPath('data.0.learner.id', $java->id);
         $this->list(['outcome' => Evaluation::RETAINED])->assertJsonPath('counts.passages', 1)
             ->assertJsonPath('data.0.outcome', ['value' => 'retenu', 'label' => 'Retenu'])
-            ->assertJsonPath('data.0.opportunities', ['Stage fictif', 'Emploi fictif']);
+            ->assertJsonPath('data.0.opportunities', ['Stage fictif']);
         $this->list(['outcome' => Evaluation::CONSIDERING])->assertJsonPath('counts.passages', 1);
         $this->list(['outcome' => Evaluation::REJECTED])->assertJsonPath('counts.passages', 1);
         $this->list(['outcome' => 'none'])->assertJsonPath('counts.passages', 1)->assertJsonPath('data.0.outcome', null);
@@ -266,7 +265,7 @@ class MyPassagesListTest extends TestCase
 
     public function test_liste_blanche_exacte(): void
     {
-        $this->passage($this->learner(), '09:00', outcome: Evaluation::RETAINED, opportunities: [$this->stage]);
+        $this->passage($this->learner(), '09:00', outcome: Evaluation::RETAINED, opportunity: $this->stage);
 
         $response = $this->list();
         $this->assertSame(['state', 'event', 'placement', 'phase', 'can_write', 'counts', 'tabs', 'data', 'view'], array_keys($response->json()));
@@ -277,6 +276,17 @@ class MyPassagesListTest extends TestCase
         $this->assertSame(['learner', 'meetings', 'last'], array_keys($this->list(['view' => 'learners'])->json('data.0')));
         $this->assertSame(['state', 'event', 'placement', 'phase', 'can_write', 'counts', 'recent'], array_keys($this->summary()->json()));
         $this->assertStringNotContainsString('apprenant', (string) json_encode($response->json('data')), 'Aucun e-mail exposé.');
+    }
+
+    /** T-65 : 0 ou 1 libellé, « Autre : texte » compris ; « Autre » seul sans texte. */
+    public function test_opportunite_unique_et_autre_avec_texte(): void
+    {
+        $autre = OpportunityType::query()->forceCreate(['label' => 'Autre fictive', 'position' => 3, 'seed_key' => OpportunityType::OTHER_KEY]);
+        $this->passage($this->learner(), '09:00', outcome: Evaluation::RETAINED, opportunity: $autre, other: 'Mission fictive');
+        $this->passage($this->learner(), '10:00', outcome: Evaluation::RETAINED, opportunity: $autre);
+        $this->passage($this->learner(), '11:00', outcome: Evaluation::RETAINED);
+        $rows = collect($this->list()->assertOk()->json('data'))->sortBy('started_at')->values();
+        $this->assertSame([['Autre fictive : Mission fictive'], ['Autre fictive'], []], $rows->pluck('opportunities')->all());
     }
 
     public function test_entreprise_non_inscrite_et_aucun_evenement_courant(): void
@@ -329,7 +339,7 @@ class MyPassagesListTest extends TestCase
 
     public function test_budget_de_requetes_constant(): void
     {
-        $this->passage($this->learner(), '08:00', outcome: Evaluation::RETAINED, opportunities: [$this->stage, $this->emploi]);
+        $this->passage($this->learner(), '08:00', outcome: Evaluation::RETAINED, opportunity: $this->stage);
         $count = function (callable $call): int {
             DB::flushQueryLog();
             DB::enableQueryLog();
@@ -349,7 +359,7 @@ class MyPassagesListTest extends TestCase
         $one = array_map($count, $calls);
 
         for ($i = 0; $i < 29; $i++) {
-            $this->passage($this->learner(), sprintf('%02d:%02d', 9 + intdiv($i, 6), ($i % 6) * 10), outcome: Evaluation::RETAINED, opportunities: [$this->stage, $this->emploi]);
+            $this->passage($this->learner(), sprintf('%02d:%02d', 9 + intdiv($i, 6), ($i % 6) * 10), outcome: Evaluation::RETAINED, opportunity: $this->stage);
         }
         $thirty = array_map($count, $calls);
 

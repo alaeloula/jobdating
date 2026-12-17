@@ -55,7 +55,7 @@ class StatsReferenceTest extends StatsTestCase
 
         self::assertSame([
             ['id' => $this->ref->stage->id, 'label' => 'Stage fictif', 'passages' => 2],
-            ['id' => $this->ref->emploi->id, 'label' => 'Emploi fictif', 'passages' => 2],
+            ['id' => $this->ref->emploi->id, 'label' => 'Emploi fictif', 'passages' => 1],
         ], $json['opportunities']);
 
         [$technical, $communication, $motivation, $fit] = $json['levels'];
@@ -176,7 +176,7 @@ class StatsReferenceTest extends StatsTestCase
         $p1 = $json['passages'][1];
         self::assertValues([
             'status' => 'evalue', 'outcome' => 'retenu', 'outcome_label' => 'Retenu',
-            'opportunities' => ['Stage fictif', 'Emploi fictif'],
+            'opportunities' => ['Stage fictif'],
             'strengths' => ['Curiosité fictive', 'Rigueur fictive'], 'improvements' => ['Oral fictif'],
             'comment' => 'Commentaire fictif', 'followup_requested' => true,
         ], $p1);

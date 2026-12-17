@@ -76,7 +76,9 @@ class EvaluationTest extends TestCase
         $this->passage = $this->passage();
 
         foreach (['stage' => 'Stage fictif', 'emploi' => 'Emploi fictif', 'autre' => 'Autre fictive'] as $key => $label) {
-            $this->opp[$key] = OpportunityType::query()->create(['label' => $label, 'position' => count($this->opp) + 1]);
+            // « Autre » reconnue par sa clé fixe (T-65), jamais par son libellé.
+            $this->opp[$key] = OpportunityType::query()->forceCreate(['label' => $label, 'position' => count($this->opp) + 1,
+                'seed_key' => $key === 'autre' ? OpportunityType::OTHER_KEY : null]);
         }
         foreach (['bases' => EvaluationTagType::Strength, 'curieux' => EvaluationTagType::Strength, 'cv' => EvaluationTagType::Improvement] as $key => $type) {
             $this->tag[$key] = EvaluationTag::query()->create(['label' => "Étiquette {$key}", 'type' => $type, 'position' => count($this->tag) + 1]);
@@ -172,7 +174,7 @@ class EvaluationTest extends TestCase
         $recruiter = $this->recruiter();
         $this->save([
             'outcome' => 'retenu', 'level_technical' => 3, 'level_communication' => 4, 'level_motivation' => 2, 'level_fit' => 1,
-            'comment' => '  À recontacter.  ', 'opportunity_ids' => [$this->opp['emploi']->id, $this->opp['stage']->id],
+            'comment' => '  À recontacter.  ', 'opportunity_id' => $this->opp['emploi']->id,
             'strength_ids' => [$this->tag['curieux']->id, $this->tag['bases']->id], 'improvement_ids' => [$this->tag['cv']->id],
             'followup_requested' => true, 'recruiter_id' => $recruiter->id,
         ])->assertOk()
@@ -180,7 +182,11 @@ class EvaluationTest extends TestCase
             ->assertJsonPath('data.outcome', 'retenu')
             ->assertJsonPath('data.level_technical', 3)
             ->assertJsonPath('data.comment', 'À recontacter.')
-            ->assertJsonPath('data.opportunities.0.label', 'Stage fictif')
+            ->assertJsonPath('data.opportunity.label', 'Emploi fictif')
+            ->assertJsonPath('data.opportunity.is_other', false)
+            ->assertJsonPath('data.opportunity_other', null)
+            // Compatibilité d'une grille ouverte avant T-65 (plan § 2.5) : 0 ou 1 élément.
+            ->assertJsonPath('data.opportunities', [['id' => $this->opp['emploi']->id, 'label' => 'Emploi fictif', 'active' => true]])
             ->assertJsonPath('data.strengths.0.label', 'Étiquette bases')
             ->assertJsonPath('data.improvements.0.active', true)
             ->assertJsonPath('data.recruiter.name', 'Recruteur Fictif')
@@ -228,23 +234,23 @@ class EvaluationTest extends TestCase
 
     public function test_opportunites_videes_si_non_retenu_ou_suite_retiree(): void
     {
-        $this->save(['outcome' => 'retenu', 'opportunity_ids' => [$this->opp['stage']->id]]);
-        $this->save(['outcome' => 'non_retenu'])->assertOk()->assertJsonPath('data.opportunities', []);
-        $this->save(['outcome' => 'a_l_etude', 'opportunity_ids' => [$this->opp['emploi']->id]]);
-        $this->save(['outcome' => null])->assertOk()->assertJsonPath('data.opportunities', []);
+        $this->save(['outcome' => 'retenu', 'opportunity_id' => $this->opp['autre']->id, 'opportunity_other' => 'Mission fictive']);
+        $this->save(['outcome' => 'non_retenu'])->assertOk()->assertJsonPath('data.opportunity', null)->assertJsonPath('data.opportunity_other', null);
+        $this->save(['outcome' => 'a_l_etude', 'opportunity_id' => $this->opp['emploi']->id]);
+        $this->save(['outcome' => null])->assertOk()->assertJsonPath('data.opportunity', null)->assertJsonPath('data.opportunities', []);
 
         $log = AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->latest('id')->first();
-        $this->assertSame(['Emploi fictif'], $log?->old_values['opportunity_ids']);
+        $this->assertSame('Emploi fictif', $log?->old_values['opportunity_id']);
     }
 
     public function test_opportunites_explicites_incompatibles_refusees_sans_rien_ecrire(): void
     {
-        $this->save(['outcome' => 'non_retenu', 'opportunity_ids' => [$this->opp['stage']->id], 'comment' => 'Ok'])
-            ->assertUnprocessable()->assertJsonValidationErrors('opportunity_ids');
-        $this->save(['opportunity_ids' => [$this->opp['stage']->id]])->assertUnprocessable();
+        $this->save(['outcome' => 'non_retenu', 'opportunity_id' => $this->opp['stage']->id, 'comment' => 'Ok'])
+            ->assertUnprocessable()->assertJsonValidationErrors('opportunity_id');
+        $this->save(['opportunity_id' => $this->opp['stage']->id])->assertUnprocessable();
         $this->assertNull($this->evaluation());
         $this->assertSame(0, EvaluationSave::query()->count());
-        $this->save(['outcome' => 'non_retenu', 'opportunity_ids' => []])->assertOk();
+        $this->save(['outcome' => 'non_retenu', 'opportunity_id' => null])->assertOk();
     }
 
     public function test_entretien_complementaire_et_recruteur(): void
@@ -282,8 +288,8 @@ class EvaluationTest extends TestCase
     public function test_etiquettes_types_et_valeurs_desactivees(): void
     {
         $this->save(['strength_ids' => [$this->tag['cv']->id]])->assertUnprocessable()->assertJsonValidationErrors('strength_ids');
-        $this->save(['strength_ids' => [$this->tag['bases']->id], 'opportunity_ids' => [], 'outcome' => 'retenu'])->assertOk();
-        $this->save(['opportunity_ids' => [$this->opp['stage']->id]])->assertOk();
+        $this->save(['strength_ids' => [$this->tag['bases']->id], 'opportunity_id' => null, 'outcome' => 'retenu'])->assertOk();
+        $this->save(['opportunity_id' => $this->opp['stage']->id])->assertOk();
 
         $this->tag['bases']->forceFill(['active' => false])->save();
         $this->opp['stage']->forceFill(['active' => false])->save();
@@ -291,9 +297,106 @@ class EvaluationTest extends TestCase
         $this->save(['strength_ids' => [$this->tag['bases']->id, $this->tag['curieux']->id]])->assertOk()
             ->assertJsonPath('data.strengths.0.active', false);
         // Retirées puis réintroduites : refusées.
-        $this->save(['strength_ids' => [$this->tag['curieux']->id], 'opportunity_ids' => []])->assertOk();
+        // L'opportunité déjà enregistrée et désactivée reste valable tant qu'on ne la change pas.
+        $this->save(['comment' => 'Toujours Stage'])->assertOk()->assertJsonPath('data.opportunity.active', false);
+        $this->save(['strength_ids' => [$this->tag['curieux']->id], 'opportunity_id' => null])->assertOk();
         $this->save(['strength_ids' => [$this->tag['bases']->id]])->assertUnprocessable()->assertJsonValidationErrors('strength_ids');
-        $this->save(['opportunity_ids' => [$this->opp['stage']->id]])->assertUnprocessable()->assertJsonValidationErrors('opportunity_ids');
+        $this->save(['opportunity_id' => $this->opp['stage']->id])->assertUnprocessable()->assertJsonValidationErrors('opportunity_id');
+    }
+
+    // ---------------------------------------------------------------- Opportunité à choix unique (T-65)
+
+    public function test_un_seul_choix_et_texte_autre(): void
+    {
+        $this->save(['outcome' => 'retenu', 'opportunity_id' => $this->opp['stage']->id])->assertOk();
+        // Changer de choix REMPLACE l'opportunité.
+        $this->save(['opportunity_id' => $this->opp['emploi']->id])->assertOk()->assertJsonPath('data.opportunity.label', 'Emploi fictif');
+        $this->assertSame($this->opp['emploi']->id, $this->evaluation()?->opportunity_type_id);
+
+        // « Autre » avec un texte nettoyé (espaces de bord), puis texte vidé par un envoi explicite.
+        $this->save(['opportunity_id' => $this->opp['autre']->id, 'opportunity_other' => '  Mission fictive  '])->assertOk()
+            ->assertJsonPath('data.opportunity.is_other', true)->assertJsonPath('data.opportunity_other', 'Mission fictive');
+        $this->save(['opportunity_other' => '   '])->assertOk()->assertJsonPath('data.opportunity_other', null);
+        $this->save(['opportunity_other' => 'Autre texte'])->assertOk()->assertJsonPath('data.opportunity_other', 'Autre texte');
+        $this->save(['opportunity_other' => null])->assertOk()->assertJsonPath('data.opportunity_other', null);
+
+        // « Autre » sans texte : accepté (facultatif).
+        $this->save(['opportunity_other' => 'Texte'])->assertOk();
+        $log = AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->latest('id')->firstOrFail();
+        $this->assertSame('Texte', $log->new_values['opportunity_other']);
+    }
+
+    public function test_texte_autre_vide_au_changement_si_omis(): void
+    {
+        $this->save(['outcome' => 'retenu', 'opportunity_id' => $this->opp['autre']->id, 'opportunity_other' => 'Mission fictive'])->assertOk();
+        // Texte OMIS et opportunité changée : vidé automatiquement.
+        $this->save(['opportunity_id' => $this->opp['stage']->id])->assertOk()->assertJsonPath('data.opportunity_other', null);
+        $this->assertNull($this->evaluation()?->opportunity_other);
+        // Retour à « Autre » : l'ancien texte ne revient pas.
+        $this->save(['opportunity_id' => $this->opp['autre']->id])->assertOk()->assertJsonPath('data.opportunity_other', null);
+        // Opportunité retirée : texte vidé aussi.
+        $this->save(['opportunity_other' => 'Encore'])->assertOk();
+        $this->save(['opportunity_id' => null])->assertOk()->assertJsonPath('data.opportunity_other', null);
+    }
+
+    public function test_texte_non_vide_sans_autre_refuse_sans_rien_ecrire(): void
+    {
+        $this->save(['outcome' => 'retenu', 'opportunity_id' => $this->opp['stage']->id])->assertOk();
+        $saves = EvaluationSave::query()->count();
+        $traces = $this->traces();
+        foreach ([
+            ['opportunity_other' => 'Seul'],
+            ['opportunity_id' => $this->opp['emploi']->id, 'opportunity_other' => 'Avec Emploi'],
+            ['opportunity_id' => null, 'opportunity_other' => 'Sans opportunité'],
+            ['outcome' => 'non_retenu', 'opportunity_id' => $this->opp['autre']->id, 'opportunity_other' => 'Suite incompatible'],
+            ['outcome' => 'non_retenu', 'opportunity_other' => 'Texte avec non retenu', 'comment' => 'Ok'],
+        ] as $body) {
+            $this->save($body)->assertUnprocessable();
+        }
+        $this->save(['opportunity_other' => 'Seul'])->assertJsonValidationErrors('opportunity_other');
+        $this->assertSame($this->opp['stage']->id, $this->evaluation()?->opportunity_type_id);
+        $this->assertNull($this->evaluation()?->comment);
+        $this->assertSame($saves, EvaluationSave::query()->count());
+        $this->assertSame($traces, $this->traces());
+    }
+
+    public function test_texte_autre_150_caracteres_au_plus(): void
+    {
+        $this->save(['outcome' => 'retenu', 'opportunity_id' => $this->opp['autre']->id, 'opportunity_other' => str_repeat('é', 150)])->assertOk();
+        $this->save(['opportunity_other' => str_repeat('é', 151)])->assertUnprocessable()->assertJsonValidationErrors('opportunity_other');
+        $this->assertSame(150, mb_strlen((string) $this->evaluation()?->opportunity_other));
+    }
+
+    public function test_renvoi_avec_texte_autre_reconnu(): void
+    {
+        $this->save(['outcome' => 'retenu', 'opportunity_id' => $this->opp['autre']->id])->assertOk();
+        $id = (string) Str::uuid();
+        $this->save(['opportunity_other' => ' Mission '], $id)->assertOk();
+        // Même charge normalisée (espaces de bord) : renvoi reconnu, rien de rejoué.
+        $this->save(['opportunity_other' => 'Mission'], $id)->assertOk()->assertJsonPath('replayed', true);
+        // Champ omis ≠ champ à null : autre contenu, refusé.
+        $this->save(['opportunity_other' => null], $id)->assertUnprocessable()->assertJsonPath('code', 'save_id_conflict');
+        $this->assertSame('Mission', $this->evaluation()?->opportunity_other);
+    }
+
+    public function test_ancien_format_refuse_avant_toute_ecriture(): void
+    {
+        $id = (string) Str::uuid();
+        $this->save(['comment' => 'Avant', 'opportunity_ids' => [$this->opp['stage']->id]], $id)
+            ->assertUnprocessable()->assertJsonPath('code', 'client_outdated')->assertJsonValidationErrors('opportunity_ids');
+        $this->assertNull($this->evaluation());
+        $this->assertSame(0, EvaluationSave::query()->count());
+        // Un renvoi d'un identifiant DÉJÀ enregistré reçoit la même réponse, sans rien rejouer.
+        $this->save(['comment' => 'Enregistré'], $id)->assertOk();
+        $this->save(['comment' => 'Enregistré', 'opportunity_ids' => []], $id)->assertUnprocessable()->assertJsonPath('code', 'client_outdated');
+        $this->assertSame('Enregistré', $this->evaluation()?->comment);
+        $this->assertSame(1, $this->traces());
+    }
+
+    public function test_options_portent_is_other(): void
+    {
+        $data = $this->as()->getJson('/api/v1/me/evaluation-options')->assertOk()->json('data.opportunities');
+        $this->assertSame([false, false, true], array_column($data, 'is_other'));
     }
 
     /** Revue du code, constat 4 : une étiquette ne peut pas être dans les deux rubriques. */

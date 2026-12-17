@@ -134,7 +134,7 @@ class CompanyPassagesExportTest extends StatsTestCase
         self::assertSame([
             [$b->last_name, $b->first_name, '15/12/2026 14:00', 1, 'Évalué', 'À l’étude', 'Emploi fictif'],
             [$a->last_name, $a->first_name, '15/12/2026 10:00', 2, 'À évaluer', 'Retenu', 'Stage fictif'],
-            [$a->last_name, $a->first_name, '15/12/2026 09:00', 1, 'Évalué', 'Retenu', 'Stage fictif, Emploi fictif'],
+            [$a->last_name, $a->first_name, '15/12/2026 09:00', 1, 'Évalué', 'Retenu', 'Stage fictif'],
         ], array_map(fn (array $r) => [$r[0], $r[1], $r[4], $r[5], $r[6], $r[7], $r[8]], $rows));
     }
 

@@ -49,6 +49,25 @@ class ReferentialsSeederTest extends TestCase
 
         $this->assertSame(13, $this->createdLogs());
         $this->assertSame(AuditLogger::SYSTEM_LABEL, AuditLog::query()->where('action', AuditAction::ReferentialCreated->value)->value('actor_label'));
+
+        // T-65 : trois valeurs actives au départ ; Alternance et Freelance créées inactives, journal FIDÈLE.
+        $this->assertSame(['Stage de pré-embauche', 'Emploi (CDI / CDD)', 'Autre'],
+            OpportunityType::query()->where('active', true)->orderBy('position')->pluck('label')->all());
+        $logs = AuditLog::query()->where('action', AuditAction::ReferentialCreated->value)->where('subject_type', 'opportunity_type')
+            ->get()->mapWithKeys(fn (AuditLog $l) => [$l->new_values['label'] => $l->new_values['active']]);
+        $this->assertSame(['Stage de pré-embauche' => true, 'Emploi (CDI / CDD)' => true, 'Alternance' => false, 'Freelance / mission' => false, 'Autre' => true], $logs->all());
+    }
+
+    public function test_base_existante_aucune_reactivation(): void
+    {
+        $this->seed(ReferentialsSeeder::class);
+        // Base existante où l'administrateur a réactivé Alternance : le seeder ne change rien.
+        OpportunityType::query()->where('seed_key', 'opportunity.alternance')->update(['active' => true]);
+        OpportunityType::query()->where('seed_key', 'opportunity.autre')->update(['active' => false]);
+        $this->seed(ReferentialsSeeder::class);
+        $this->assertTrue((bool) OpportunityType::query()->where('seed_key', 'opportunity.alternance')->value('active'));
+        $this->assertFalse((bool) OpportunityType::query()->where('seed_key', 'opportunity.autre')->value('active'));
+        $this->assertSame(13, $this->createdLogs());
     }
 
     public function test_relance_sans_changement(): void

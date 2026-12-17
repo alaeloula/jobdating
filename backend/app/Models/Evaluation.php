@@ -18,6 +18,8 @@ use Illuminate\Support\Carbon;
  * @property int $id
  * @property int $passage_id
  * @property string|null $outcome
+ * @property int|null $opportunity_type_id
+ * @property string|null $opportunity_other
  * @property int|null $level_technical
  * @property int|null $level_communication
  * @property int|null $level_motivation
@@ -29,6 +31,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon $updated_at
  * @property-read Passage $passage
  * @property-read CompanyRecruiter|null $recruiter
+ * @property-read OpportunityType|null $opportunity
  */
 class Evaluation extends Model
 {
@@ -58,6 +61,9 @@ class Evaluation extends Model
 
     public const COMMENT_MAX = 2000;
 
+    /** Texte libre de l'opportunité « Autre » (DECISIONS 16/12, T-65). */
+    public const OPPORTUNITY_OTHER_MAX = 150;
+
     /** Aucun champ assignable en masse : tout passe par le service. */
     protected $guarded = ['*'];
 
@@ -71,6 +77,7 @@ class Evaluation extends Model
             'level_fit' => 'integer',
             'followup_requested' => 'boolean',
             'recruiter_id' => 'integer',
+            'opportunity_type_id' => 'integer',
             'updated_by' => 'integer',
         ];
     }
@@ -87,10 +94,32 @@ class Evaluation extends Model
         return $this->belongsTo(CompanyRecruiter::class);
     }
 
-    /** @return BelongsToMany<OpportunityType, $this> */
-    public function opportunities(): BelongsToMany
+    /**
+     * Opportunité envisagée (rubrique 2) : un seul choix depuis T-65 (DECISIONS 16/12).
+     *
+     * @return BelongsTo<OpportunityType, $this>
+     */
+    public function opportunity(): BelongsTo
     {
-        return $this->belongsToMany(OpportunityType::class, 'evaluation_opportunities', 'evaluation_id', 'opportunity_type_id');
+        return $this->belongsTo(OpportunityType::class, 'opportunity_type_id');
+    }
+
+    /** Libellé d'affichage commun (plan T-65, décision 8) : « Autre : texte », « Autre » ou le libellé. */
+    public function opportunityLabel(): ?string
+    {
+        $opportunity = $this->opportunity;
+
+        return $opportunity === null ? null : self::formatOpportunity($opportunity->label, $opportunity->isOther(), $this->opportunity_other);
+    }
+
+    /** Même règle pour une ligne lue en SQL (listes, exports). */
+    public static function formatOpportunity(?string $label, bool $isOther, ?string $other): ?string
+    {
+        if ($label === null) {
+            return null;
+        }
+
+        return $isOther && $other !== null && $other !== '' ? $label.' : '.$other : $label;
     }
 
     /** @return BelongsToMany<EvaluationTag, $this> */

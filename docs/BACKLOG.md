@@ -67,7 +67,7 @@ Ordre : T-60, puis T-61 (mêmes filtres et même calcul que les statistiques), p
 | T-60 (JD-40) | Service de statistiques unique et filtres | STAT-01 à STAT-04, RG-STAT, RG-FIL | A |
 | T-61 (JD-41) | Exports CSV et Excel en flux (modèle PC-43) + journal des exports ; **vue croisée apprenant × entreprise** dans l'Excel, un onglet par campus (décision 11 du plan T-60, 07/12) | STAT-05, ENT-09, TRA-02 | A |
 | T-44 (JD-50) | Suivi des passages (CME) : liste de tous les passages, statut de suivi, détail, historique, **commentaires de l'équipe CME** (DECISIONS 20/11), rappels J+7, J+30, J+90, export. Remplace l'écran « Passages des entreprises » | DECISIONS 16/11 (V2), 20/11 | A |
-| T-62 (JD-42) | Espace Direction en lecture seule | CDC 3.1 | A |
+| T-62 (JD-42) | Espace Direction en lecture seule ; **actualisation automatique toutes les 60 s** des écrans Statistiques, Tableau de bord et Suivi des passages (onglet visible, jamais pendant une saisie ; DECISIONS 16/12) | CDC 3.1, DECISIONS 16/12 | A |
 | T-40b (JD-46) | Espace apprenant : « Mes passages » (entreprises rencontrées et heure de chaque passage, sans évaluation ni commentaire ; séparée de T-40 le 01/12) | APP-02, RG-EVA-04, PC-04, PC-12, matrice des droits | A |
 
 ## S6 – Suivi de la journée (US-07, US-11, US-12) et mise en ligne (14 → 19/12)
@@ -75,7 +75,9 @@ Ordre : T-60, puis T-61 (mêmes filtres et même calcul que les statistiques), p
 | # | Tâche | Références | Prio |
 |---|---|---|---|
 | T-40 (JD-32) | ✅ Livrée (01/12) : espace apprenant, « Ma journée », programme, état du CV ; suggestions d'entreprises par filière **ou compétence** (V2, décision du 16/11) | APP-00 à APP-03, RG-APP-01, RG-APP-02, DECISIONS 16/11 | J |
-| T-41 (JD-33) | Notifications internes et temps réel (Reverb) | NOTIF-01 | J |
+| T-65 (JD-52) | **À faire en premier.** Opportunité à **choix unique** : Stage de pré-embauche, Emploi (CDI / CDD), Autre (texte facultatif, 150 caractères) ; Alternance et Freelance désactivées ; même liste pour le type final du suivi (T-44) ; statistiques, exports et migration des données (DECISIONS 16/12) | ENT-05, RG-EVA-07, RG-EVA-08, DECISIONS 16/12 | J |
+| T-41 (JD-33) | Notifications internes et temps réel (Reverb) ; cible supplémentaire « **apprenants inscrits à l'événement** », envoi manuel par la CME ou l'administrateur (DECISIONS 16/12) | NOTIF-01, DECISIONS 16/12 | J |
+| T-66 (JD-53) | **Conventions de partenariat** signées le jour J : écran dédié (entreprise, date de signature, remarque), saisie CME et administrateur, consultation Direction, journal d'audit ; recherche, statistiques et export plus tard (DECISIONS 16/12) | DECISIONS 16/12 | J |
 | T-42 (JD-34) | Alertes automatiques des apprenants sans rencontre | NOTIF-02, STAT-06 | J |
 | T-43 (JD-35) | Régularisation d'un passage par l'administrateur | ADM-10 | J |
 | T-01 (JD-14) | Mise en ligne sur le VPS YouCode / 1337 : Docker, HTTPS, déploiement automatique depuis `main`, sauvegardes hors VPS. **À commencer au plus tôt, en parallèle** (dépend d'ARCH-01) ; au plus tard avant la recette | ARCHITECTURE 9, ARCH-01 | J |

@@ -21,7 +21,7 @@ final class EvaluationLabels
             array_key_exists($field, Evaluation::CRITERIA) => $value.' – '.(Evaluation::CRITERIA[$field][1][$value] ?? '?'),
             $field === 'followup_requested' => $value ? 'Oui' : 'Non',
             $field === 'recruiter_id' => CompanyRecruiter::query()->whereKey($value)->value('name'),
-            $field === 'opportunity_ids' => OpportunityType::query()->whereIn('id', $value)->orderBy('label')->pluck('label')->all(),
+            $field === 'opportunity_id' => OpportunityType::query()->whereKey($value)->value('label'),
             $field === 'strength_ids', $field === 'improvement_ids' => EvaluationTag::query()->whereIn('id', $value)->orderBy('label')->pluck('label')->all(),
             default => $value,
         };

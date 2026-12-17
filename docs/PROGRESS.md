@@ -1104,3 +1104,51 @@ Contrôles : **6 mutations** détectées ; lint, build et 428 tests Vitest réus
 
 6e contre-revue (15/12, `docs/reviews/REVIEW-T-44-contre-revue-6.md`, **« À fusionner »** : constats 2 et 3 de la 5e contre-revue corrigés ; 1 suggestion de couverture). Traitée (accord du 15/12) : test d'envoi lent étendu — texte composé d'espaces refusé (ajout et correction), champs en lecture seule pendant l'envoi, second clic sans effet pendant une correction et une suppression, focus laissé sur « Fermer » après une suppression lente. **6 mutations** détectées.
 Contrôles finaux (15/12) : lint, build et **428 tests Vitest** réussis ; **suite backend complète seule : 989 tests réussis** (6 369 assertions, 2 142 s) ; **`npm run e2e` réussi** (1 test, environnement isolé).
+
+## 2026-12-16 — T-65 (JD-52) : opportunité à choix unique
+
+Retour de l'équipe du 16/12 (DECISIONS 16/12, « Opportunité : un seul choix »). Branche `feature/T-65-opportunite-unique` (base `develop` `3b8b2b2`). Plan `docs/tasks/PLAN-T-65.md` **v1.5** : revue Codex du plan (« Plan à revoir ») puis 5 contre-revues, jusqu'à **« Plan validé après corrections mineures »** ; règle simple après un refus décidée le 16/12 ; cas rare reporté en **E-13**.
+
+Serveur :
+- migration `2026_12_16_100000_single_opportunity_on_evaluations` : colonnes `evaluations.opportunity_type_id` et `opportunity_other` (150 caractères), reprise de la première opportunité par `(position, id)`, contrôle du schéma et de la valeur exacte avant suppression de `evaluation_opportunities`, relançable, résumé dans le journal technique ; Alternance et Freelance désactivées ; `down()` avec pertes documentées ;
+- seeder : Alternance et Freelance créées inactives sur une base neuve, journal de création fidèle à l'état réel ;
+- écriture : `opportunity_id` et `opportunity_other` ; texte nettoyé ; texte non vide refusé (422) sans « Autre » ; texte omis vidé au changement ; opportunité nouvellement choisie active exigée ; ancien format `opportunity_ids` refusé avant toute écriture (422 `client_outdated`) ;
+- lecture : `opportunity` (`is_other`) et `opportunity_other` ; ancien champ `opportunities` gardé pour une grille ouverte avant la mise à jour (retrait par T-49) ; « Mes passages » : liste à 0 ou 1 libellé « Autre : texte » (contrat définitif) ; statistiques (filtre et répartition sur la colonne, « Autre » = une catégorie) ; colonne **« Opportunité »** ajoutée à l'export du suivi, avant « Type final ».
+
+Écran :
+- rubrique 2 en **pastilles radio** (un seul choix, nouvel appui = retrait), champ « Précisez (facultatif) » « n / 150 » sous « Autre » (aperçu validé le 16/12) ;
+- sauvegarde automatique : groupe suite / opportunité / texte ; texte « Autre » envoyé après une pause, comme le commentaire, et vidé par « Terminer » / « Enregistrer les modifications » ; effacement explicite du texte quand le choix quitte « Autre » ; **règle simple** après un refus qui désigne le groupe : abandon annoncé tout de suite, groupe désactivé, relecture qui rétablit l'état enregistré, « Réessayer » si elle échoue, finalisation qui attend puis échoue ; refus hors groupe inchangé ; renvoi d'une rubrique valide seulement si elle n'a pas changé depuis l'envoi.
+
+Contrôles : tests serveur ciblés **263 réussis** (groupe lent compris, dont 4 tests de migration) ; **15 mutations serveur sur 16** détectées (la limite de 150 caractères du contrôleur est doublée par le service) ; lint, build et **436 tests Vitest** réussis ; **10 mutations de l'écran** détectées ; recette fictive (Playwright, faux serveur) à 1280 et 375 px : aucun débordement, aucune erreur de console. E2E adapté (« Autre » et son texte, puis « Enregistrer les modifications » avant la fin du délai de frappe ; cellule de l'export), **pas encore lancé**.
+
+Déploiement : `php artisan migrate` suffit (la migration désactive Alternance et Freelance). Procédure du plan § 2.1 : jamais un jour d'événement, en maintenance, après une sauvegarde.
+
+**Revue du code (17/12)** — `docs/reviews/REVIEW-T-65-opportunite.md` : « À reprendre » (2 majeurs, 6 mineurs). Contrôles de Codex : 263 tests serveur, 437 tests Vitest, e2e (1 parcours) réussis. Corrections :
+- constat 1 (majeur) : un changement de suite qui efface l'opportunité inscrit TOUJOURS `opportunity_id: null` dans la file, si une opportunité était affichée ou enregistrée ; l'effacement reste en file jusqu'à un nouveau choix (« Non retenu » puis « Retenu » pendant une sauvegarde ne fait plus revenir Stage). Même règle, dans le même code, pour l'interrupteur de l'entretien complémentaire et son recruteur (cas identique quand aucun dernier recruteur n'est proposé) ;
+- constat 2 (majeur) : la réponse appliquée (sauvegarde ou relecture) reconnaît « Autre » par son propre marqueur `is_other`, en plus du carnet des libellés : un « Autre » désactivé ou un catalogue indisponible n'efface plus le texte affiché ; les saisies locales plus récentes restent protégées ;
+- constat 3 : statistiques, « une opportunité au plus par passage » (vue d'ensemble et graphiques) ;
+- constat 4 : les flèches choisissent l'option atteinte et y placent le focus (retour de la dernière à la première) ;
+- constat 5 : nouveau test de migration où l'écart est injecté pendant `up()`, juste après la recopie : exception, ancienne table et associations intactes ;
+- constat 6 : tests du vrai lot Stage + étiquette refusée avec « Non retenu » relu, et de « Enregistrer les modifications » avec le texte « Autre » déjà en file au moment du refus ;
+- constats 7 et 8 reportés en **E-14** et **E-15** (rares, sans effet sur les données).
+
+Contrôles après corrections : 8 nouveaux tests ; lint, `tsc -b`, **444 tests Vitest** et build réussis ; tests de migration (5) réussis ; Pint réussi ; **6 mutations sur 6** détectées (effacement non envoyé, marqueur `is_other` ignoré, flèches sans sélection, texte en file non purgé, rubrique valide renvoyée sans contrôle, `assertCopied()` débranché de `up()`) ; recette fictive (Playwright) à 1280 et 375 px : flèches correctes, aucun débordement, aucune erreur de console.
+
+**1re contre-revue du code (17/12)** — `docs/reviews/REVIEW-T-65-contre-revue.md` : « À fusionner après corrections mineures » (6 corrections vérifiées, 2 mineurs touchant aux données, 1 suggestion). Contrôles de Codex : 264 tests serveur, 444 tests Vitest, PHPStan, Pint. Corrections :
+- constat 1 : l'effacement automatique (opportunité ou recruteur) n'est inscrit qu'au moment où la suite ou l'interrupteur l'efface, si une valeur était affichée ; encore en file, il y reste ; déjà parti, il n'est plus répété au retour à « Retenu » ou à la réactivation (il effaçait un choix fait entre-temps par une autre session) ;
+- constat 2 : un recruteur choisi et confirmé devient le dernier recruteur dans les options gardées par l'écran, comme côté serveur (décision 13) : la réactivation ne repropose plus une préférence périmée. Défaut déjà présent sur `develop` ;
+- constat 3 (suggestion) : test du texte « Autre » retapé pendant l'envoi d'un lot texte + étiquette refusé sur l'étiquette (contrôle de version du renvoi).
+
+Contrôles : 4 nouveaux tests ; lint, `tsc -b`, **448 tests Vitest** et build réussis ; **4 mutations sur 4** détectées (effacement répété, effacement jamais inscrit, dernier recruteur non mis à jour, contrôle de version retiré) ; recette fictive à 1280 et 375 px sans débordement ni erreur de console.
+
+**2e et dernière contre-revue du code (17/12)** — `docs/reviews/REVIEW-T-65-contre-revue-2.md` : « À fusionner après corrections mineures » (constat 3 corrigé ; 1 et 2 partiels ; 2 cas rares touchant aux données). Limite de 2 contre-revues atteinte : corrections vérifiées par les tests, les mutations et la recette, sans nouvelle revue de Codex. Corrections :
+- constat 1 : un effacement d'opportunité ou de recruteur refusé avec son lot (refus portant sur un autre champ, par exemple une étiquette) repart si l'écran l'affiche toujours vide, même après un retour à « Retenu » ou une réactivation ; un nouveau choix explicite garde la priorité ;
+- constat 2 : après un recruteur choisi et confirmé, les options sont **relues** au serveur au lieu d'être déduites de la réponse : une réponse tardive ou rejouée (`replayed`) ne rétablit plus une préférence périmée. Fenêtre restante pendant cette relecture reportée en **E-16**.
+
+Contrôles : 4 nouveaux tests (effacement refusé repris pour l'opportunité et le recruteur, priorité d'un nouveau choix, réponse tardive avec préférence relue) et test « choisir B, couper, rallumer » réécrit ; test existant « recruteur créé et choisi, relecture de la liste en échec » adapté (une relecture des options de plus) ; lint, `tsc -b`, **452 tests Vitest** et build réussis ; **3 mutations sur 3** détectées ; recette fictive à 1280 et 375 px sans débordement ni erreur de console.
+
+Suite serveur complète (17/12), lancée seule : **1 005 tests réussis** (6 486 assertions) en 1 478 s. `npm run e2e` (base `jobdating_e2e`, migration T-65 comprise) : **1 parcours réussi** à 375 px en 25 s.
+
+CI de la PR #37 : le test « mode Modifier… » (`evaluation.test.tsx`, déjà cité en **E-08**) a dépassé l'attente par défaut (1 s) à la réouverture de l'écran, réussi en local ; délai porté à 5 s pour cette attente. Nouvel échec sur la CI (délai du test dépassé) : à la réouverture, la page revient sur la liste (reproduit 1 fois sur environ 50 en local, après le test « Entretien complémentaire »). Le test attend désormais que la liste soit entièrement chargée avant de rouvrir, puis vérifie l'adresse avant la grille. Correction confirmée par la CI suivante, où le même défaut est apparu dans « scénario B » : protection commune (`reopen`) appliquée aux trois tests qui rouvrent l'écran depuis la liste.
+
+CI backend : tous les tests réussis, mais `composer audit` en échec (26 alertes publiées les 16 et 17/12). Mise à jour de sécurité acceptée le 17/12 : `guzzlehttp/guzzle` 7.18.0 → 7.19.1 (et `guzzlehttp/psr7` 2.13.8), `symfony/error-handler`, `http-foundation`, `http-kernel`, `mailer`, `mime`, `routing` v7.4.26 → v7.4.27 ; aucune nouvelle dépendance. `composer audit` sans alerte, PHPStan sans erreur, tests ciblés (Auth, Passwords, Cv, Exports, Authorization) **374 réussis**.

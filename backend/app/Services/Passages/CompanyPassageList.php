@@ -180,7 +180,7 @@ final class CompanyPassageList
             ->with([
                 'learner.user' => fn ($q) => $q->withTrashed(),
                 'learner.campus', 'learner.schoolClass.filiere',
-                'evaluation.opportunities',
+                'evaluation.opportunity',
             ])
             ->get()->keyBy('id')->all();
     }
