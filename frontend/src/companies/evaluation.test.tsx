@@ -901,7 +901,8 @@ describe('Modifier l’évaluation (T-32)', () => {
 
     // Réouverture : les nouvelles valeurs, jamais une copie ancienne du cache.
     await act(async () => router.navigate('/entreprise/entretien/7'))
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true))
+    // Rechargement de l'écran et du passage : délai plus long que le défaut (1 s), dépassé sur la CI (E-08).
+    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 5000 })
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Revu après échange')
   })
 

@@ -1148,3 +1148,5 @@ Contrôles : 4 nouveaux tests ; lint, `tsc -b`, **448 tests Vitest** et build r�
 Contrôles : 4 nouveaux tests (effacement refusé repris pour l'opportunité et le recruteur, priorité d'un nouveau choix, réponse tardive avec préférence relue) et test « choisir B, couper, rallumer » réécrit ; test existant « recruteur créé et choisi, relecture de la liste en échec » adapté (une relecture des options de plus) ; lint, `tsc -b`, **452 tests Vitest** et build réussis ; **3 mutations sur 3** détectées ; recette fictive à 1280 et 375 px sans débordement ni erreur de console.
 
 Suite serveur complète (17/12), lancée seule : **1 005 tests réussis** (6 486 assertions) en 1 478 s. `npm run e2e` (base `jobdating_e2e`, migration T-65 comprise) : **1 parcours réussi** à 375 px en 25 s.
+
+CI de la PR #37 : le test « mode Modifier… » (`evaluation.test.tsx`, déjà cité en **E-08**) a dépassé l'attente par défaut (1 s) à la réouverture de l'écran, réussi en local ; délai porté à 5 s pour cette attente.
