@@ -882,6 +882,15 @@ describe('Modifier l’évaluation (T-32)', () => {
     return api
   }
   const save = () => fireEvent.click(button('Enregistrer les modifications'))
+  /**
+   * Réouverture depuis la liste, une fois celle-ci ENTIÈREMENT chargée : sinon sa mise à jour d'adresse
+   * (filtres) peut ramener vers la liste pendant la réouverture (échecs sur la CI de la PR #37, E-08).
+   */
+  const reopen = async (router: ReturnType<typeof renderAt>) => {
+    expect(await screen.findByText('Aucun événement pour votre entreprise')).toBeInTheDocument()
+    await act(async () => router.navigate('/entreprise/entretien/7'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/entretien/7'))
+  }
 
   it('mode « Modifier » : bandeau, valeurs pré-remplies, sauvegarde, puis retour avec message et sans Terminer', async () => {
     const api = evaluated()
@@ -899,13 +908,8 @@ describe('Modifier l’évaluation (T-32)', () => {
     expect(api.patches().map((b) => Object.keys(b).filter((k) => k !== 'save_id'))).toEqual([['outcome'], ['comment']])
     expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0)
 
-    // Liste entièrement chargée AVANT la réouverture : ses mises à jour d'adresse (filtres) ne peuvent plus
-    // ramener vers la liste pendant la réouverture (échec observé sur la CI de la PR #37, E-08).
-    expect(await screen.findByText('Aucun événement pour votre entreprise')).toBeInTheDocument()
-
     // Réouverture : les nouvelles valeurs, jamais une copie ancienne du cache.
-    await act(async () => router.navigate('/entreprise/entretien/7'))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/entretien/7'))
+    await reopen(router)
     await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 3000 })
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Revu après échange')
   })
@@ -1205,8 +1209,8 @@ describe('Modifier l’évaluation (T-32)', () => {
     await screen.findByText(/modifications sauvegardées/)
     save()
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
-    await act(async () => router.navigate('/entreprise/entretien/7'))
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true))
+    await reopen(router)
+    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 3000 })
     expect(pressed(button(/^À l’étude/))).toBe(false)
   })
 
@@ -1218,8 +1222,8 @@ describe('Modifier l’évaluation (T-32)', () => {
     await act(async () => router.navigate('/entreprise/apprenants'))
     // Une autre session modifie l'évaluation ; le cache garde l'ancienne.
     current = evaluation({ outcome: 'retenu', comment: 'Autre session' })
-    await act(async () => router.navigate('/entreprise/entretien/7'))
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true))
+    await reopen(router)
+    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 3000 })
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Autre session')
   })
 
