@@ -899,10 +899,14 @@ describe('Modifier l’évaluation (T-32)', () => {
     expect(api.patches().map((b) => Object.keys(b).filter((k) => k !== 'save_id'))).toEqual([['outcome'], ['comment']])
     expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0)
 
+    // Liste entièrement chargée AVANT la réouverture : ses mises à jour d'adresse (filtres) ne peuvent plus
+    // ramener vers la liste pendant la réouverture (échec observé sur la CI de la PR #37, E-08).
+    expect(await screen.findByText('Aucun événement pour votre entreprise')).toBeInTheDocument()
+
     // Réouverture : les nouvelles valeurs, jamais une copie ancienne du cache.
     await act(async () => router.navigate('/entreprise/entretien/7'))
-    // Rechargement de l'écran et du passage : délai plus long que le défaut (1 s), dépassé sur la CI (E-08).
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 5000 })
+    await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/entretien/7'))
+    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 3000 })
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Revu après échange')
   })
 
