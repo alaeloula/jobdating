@@ -187,7 +187,7 @@ describe('Comptes CME et Direction', () => {
     const calls = mockApi(user('cme', ['referentials.manage']), [])
     renderAt('/comptes')
 
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Comptes CME et Direction' })).not.toBeInTheDocument()
     expect(calls.some((c) => c.url.startsWith('/api/v1/users'))).toBe(false)
   })

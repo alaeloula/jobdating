@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
 import type { CurrentUser, RoleName } from '../auth/types'
 import type { Company } from './api'
+import CompaniesConsultation from './CompaniesConsultation'
+import { useCompanies } from './api'
 
 const PASSWORD = 'Mot2PasseGenere9'
 
@@ -258,12 +260,86 @@ describe('Entreprises', () => {
     expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/v1/me/company')?.body).toEqual({ description: 'Nous recrutons.', website: null })
   })
 
-  it("la Direction n'a ni le lien ni l'écran", async () => {
-    const calls = mockApi(user('direction', ['companies.view']), [])
+  it('la Direction consulte : liste et fiche en lecture, sans commande ni donnée du compte (T-62)', async () => {
+    const recruiter = { id: 9, name: 'Recruteur Fictif', email: 'recruteur@example.test', phone: '0600000000', job_title: 'RH' }
+    const read = { id: 2, name: 'Acme Fictive', sector: { id: 3, label: 'Banque', active: true }, description: 'Éditeur fictif.', website: null, contact_name: 'Contact Fictif', contact_email: 'contact@example.test', has_logo: false, filieres: [{ id: 1, label: 'JAVA – Java', active: true }], competences: [], recruiters: [recruiter] }
+    const calls = mockApi(user('direction', ['companies.view']), [read as unknown as Company], (call) =>
+      call.url === '/api/v1/companies/2' ? json(200, { data: read }) : undefined,
+    )
     renderAt('/entreprises')
 
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Entreprises participantes' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Entreprises participantes' })).toBeInTheDocument()
+    expect(screen.getByText('Lecture seule')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Acme Fictive/ })).toBeInTheDocument()
+    for (const name of ['Nouvelle entreprise', 'Modifier', 'Profils recherchés', 'Désactiver', 'Réinitialiser le mot de passe', 'Réactiver']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+    expect(screen.queryByRole('link', { name: 'Importer (fichier)' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Désactivées' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Nom d’utilisateur')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Rechercher une entreprise par nom' }), { target: { value: 'acme' } })
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/v1/companies?search=acme')).toBe(true))
+    expect(calls.every((c) => !c.url.includes('status='))).toBe(true)
+
+    const name = screen.getByRole('button', { name: /Acme Fictive/ })
+    name.focus()
+    fireEvent.click(name)
+    const sheet = await screen.findByRole('dialog', { name: 'Fiche de Acme Fictive' })
+    expect(await within(sheet).findByText('Recruteur Fictif')).toBeInTheDocument()
+    expect(within(sheet).getByText(/recruteur@example\.test/)).toBeInTheDocument()
+    expect(within(sheet).getByText('Contact Fictif · contact@example.test')).toBeInTheDocument()
+    expect(within(sheet).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Fermer'])
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /Acme Fictive/ })).toHaveFocus()
+    expect(calls.every((c) => c.method === 'GET')).toBe(true)
+  })
+
+  it("la Direction sans `companies.view` n'a ni le lien ni la liste", async () => {
+    const calls = mockApi(user('direction', []), [])
+    renderAt('/entreprises')
+
+    expect(await screen.findByText('Vous n’avez pas accès à cette page.')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Entreprises participantes' })).not.toBeInTheDocument()
     expect(calls.some((c) => c.url.startsWith('/api/v1/companies'))).toBe(false)
+  })
+})
+
+describe('Entreprises : clés séparées par projection (T-62)', () => {
+  it('une liste « gestion » déjà en cache n’est jamais servie à la consultation', async () => {
+    let release: (r: Response) => void = () => undefined
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((r) => {
+      release = r
+    })))
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // Liste « gestion » chargée par le vrai hook (même chaîne de filtres), puis écran démonté.
+    function Manage() {
+      const q = useCompanies({ search: '', status: '', page: 1 }, 'manage')
+      return <p>{q.data ? 'gestion chargée' : 'gestion…'}</p>
+    }
+    const manage = render(
+      <QueryClientProvider client={queryClient}>
+        <Manage />
+      </QueryClientProvider>,
+    )
+    release(json(200, { data: [company(1, 'Ancienne Fictive', { username: 'identifiant-secret' })], meta: { current_page: 1, last_page: 1, total: 1 } }))
+    expect(await screen.findByText('gestion chargée')).toBeInTheDocument()
+    manage.unmount()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <CompaniesConsultation />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Chargement…')).toBeInTheDocument()
+    expect(screen.queryByText('Ancienne Fictive')).not.toBeInTheDocument()
+    expect(screen.queryByText('identifiant-secret')).not.toBeInTheDocument()
+    release(json(200, { data: [{ id: 2, name: 'Lue Fictive', sector: null, description: null, website: null, contact_name: null, contact_email: null, has_logo: false, filieres: [], competences: [], recruiters: [] }], meta: { current_page: 1, last_page: 1, total: 1 } }))
+    expect(await screen.findByRole('button', { name: /Lue Fictive/ })).toBeInTheDocument()
+    expect(screen.queryByText('identifiant-secret')).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
   })
 })

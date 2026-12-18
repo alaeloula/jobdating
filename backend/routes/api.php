@@ -89,10 +89,11 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
             ->middleware('no.store')->name('users.reset-password');
     });
 
-    // Entreprises (ADM-02, T-11). Liste, fiche et profils recherchés : administrateur et CME ;
-    // gestion du compte et des identifiants : administrateur.
+    // Entreprises (ADM-02, T-11). Liste, fiche et profils recherchés : administrateur et CME ; consultation
+    // sans données du compte : Direction (T-62, `companies.read`) ; gestion du compte et des identifiants :
+    // administrateur.
     $manage = 'permission:'.Permission::CompaniesManage->value;
-    $read = 'permission:'.Permission::CompaniesManage->value.'|'.Permission::CompaniesProfilesManage->value;
+    $read = 'companies.read';
 
     Route::get('/companies', [CompanyController::class, 'index'])->middleware($read)->name('companies.index');
     Route::get('/companies/username-suggestion', [CompanyController::class, 'usernameSuggestion'])->middleware($manage)->name('companies.username-suggestion');
@@ -253,9 +254,9 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
             ->middleware(['permission:'.Permission::CvView->value, 'no.store'])->name('learners.cv.link');
     });
 
-    // Statistiques (STAT-01 à 04, T-60) : RÔLES administrateur et CME (Direction : T-62). L'entreprise a
+    // Statistiques (STAT-01 à 04, T-60) : RÔLES administrateur, CME et Direction (lecture, T-62). L'entreprise a
     // `stats.companies` et `evaluations.view` pour ses propres écrans et n'accède jamais à ces routes.
-    Route::middleware('role:administrateur|cme')->prefix('stats')->group(function () {
+    Route::middleware('role:administrateur|cme|direction')->prefix('stats')->group(function () {
         Route::middleware('permission:'.Permission::DashboardGlobal->value)->group(function () {
             Route::get('/overview', [StatsController::class, 'overview'])->name('stats.overview');
             Route::get('/options', [StatsController::class, 'options'])->name('stats.options');

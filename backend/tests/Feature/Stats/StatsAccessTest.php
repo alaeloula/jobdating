@@ -33,8 +33,9 @@ class StatsAccessTest extends StatsTestCase
         foreach ($this->paths() as $label => $path) {
             $this->stats($path)->assertOk();
             $this->stats($path, as: $cme)->assertOk();
-            // Direction : T-62 ; entreprise et apprenant : jamais, quel que soit le paramètre (RG-FIL-04).
-            $this->stats($path, as: $direction)->assertForbidden();
+            // Direction : lecture (T-62), mêmes résultats que l'administrateur ; entreprise et apprenant :
+            // jamais, quel que soit le paramètre (RG-FIL-04).
+            self::assertSame($this->stats($path)->json(), $this->stats($path, as: $direction)->assertOk()->json(), $label);
             $this->stats($path, ['company_ids' => [$this->ref->x->id]], $this->ref->x->user)->assertForbidden();
             $this->stats($path, ['learner_ids' => [$this->ref->a->id]], $this->ref->a->user)->assertForbidden();
         }
@@ -56,6 +57,25 @@ class StatsAccessTest extends StatsTestCase
         self::assertSame(['overview' => 200, 'options' => 200, 'learner-options' => 200, 'companies' => 200, 'company' => 403, 'learners' => 200, 'detail' => 403], $status());
         $revoke(Permission::StatsLearners);
         self::assertSame(['overview' => 200, 'options' => 200, 'learner-options' => 200, 'companies' => 200, 'company' => 403, 'learners' => 403, 'detail' => 403], $status());
+        $revoke(Permission::StatsCompanies);
+        self::assertSame(['overview' => 200, 'options' => 200, 'learner-options' => 200, 'companies' => 403, 'company' => 403, 'learners' => 403, 'detail' => 403], $status());
+        $revoke(Permission::DashboardGlobal);
+        self::assertSame(['overview' => 403, 'options' => 403, 'learner-options' => 403, 'companies' => 403, 'company' => 403, 'learners' => 403, 'detail' => 403], $status());
+    }
+
+    public function test_permission_retiree_a_la_direction(): void
+    {
+        $direction = User::factory()->withRole(Role::Direction)->create();
+        $revoke = function (Permission $permission): void {
+            SpatieRole::findByName(Role::Direction->value, 'web')->revokePermissionTo($permission->value);
+            app(PermissionRegistrar::class)->forgetCachedPermissions();
+        };
+        $status = fn () => array_map(fn (string $path) => $this->stats($path, as: $direction)->status(), $this->paths());
+
+        self::assertSame(['overview' => 200, 'options' => 200, 'learner-options' => 200, 'companies' => 200, 'company' => 200, 'learners' => 200, 'detail' => 200], $status());
+        $revoke(Permission::EvaluationsView);
+        self::assertSame(['overview' => 200, 'options' => 200, 'learner-options' => 200, 'companies' => 200, 'company' => 403, 'learners' => 200, 'detail' => 403], $status());
+        $revoke(Permission::StatsLearners);
         $revoke(Permission::StatsCompanies);
         self::assertSame(['overview' => 200, 'options' => 200, 'learner-options' => 200, 'companies' => 403, 'company' => 403, 'learners' => 403, 'detail' => 403], $status());
         $revoke(Permission::DashboardGlobal);

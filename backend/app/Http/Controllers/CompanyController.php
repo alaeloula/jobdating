@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Middleware\CompaniesReadAccess;
+use App\Http\Resources\CompanyReadResource;
 use App\Http\Resources\CompanyResource;
 use App\Models\Company;
 use App\Models\User;
@@ -19,7 +21,8 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Entreprises (ADM-02, T-11). Gestion : administrateur (`companies.manage`) ; lecture de la liste
- * et de la fiche, profils recherchés : administrateur et CME (`companies.profiles.manage`).
+ * et de la fiche, profils recherchés : administrateur et CME (`companies.profiles.manage`) ;
+ * consultation sans données du compte : Direction (T-62, middleware `companies.read`).
  */
 class CompanyController extends Controller
 {
@@ -34,9 +37,11 @@ class CompanyController extends Controller
 
     public function index(Request $request): AnonymousResourceCollection
     {
+        $read = $this->consulting($request);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', Rule::in(['actif', 'desactive', 'non_imprimee'])],
+            // Consultation (Direction) : l'état porte sur le compte, interdit (plan T-62, § 2.2).
+            'status' => $read ? ['prohibited'] : ['nullable', Rule::in(['actif', 'desactive', 'non_imprimee'])],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
 
@@ -44,8 +49,10 @@ class CompanyController extends Controller
 
         if (isset($filters['search']) && $filters['search'] !== '') {
             $term = '%'.addcslashes($filters['search'], '%_\\').'%';
-            $query->where(fn (Builder $q) => $q->where('name', 'like', $term)
-                ->orWhereHas('user', fn (Builder $u) => $u->withTrashed()->where('username', 'like', $term)));
+            // Consultation : nom seulement, jamais l'identifiant de connexion (aucune révélation par recherche).
+            $query->where(fn (Builder $q) => $read
+                ? $q->where('name', 'like', $term)
+                : $q->where('name', 'like', $term)->orWhereHas('user', fn (Builder $u) => $u->withTrashed()->where('username', 'like', $term)));
         }
 
         match ($filters['status'] ?? null) {
@@ -55,12 +62,20 @@ class CompanyController extends Controller
             default => null,
         };
 
-        return CompanyResource::collection($query->orderBy('name')->orderBy('id')->paginate(self::PER_PAGE)->withQueryString());
+        $page = $query->orderBy('name')->orderBy('id')->paginate(self::PER_PAGE)->withQueryString();
+
+        return $read ? CompanyReadResource::collection($page) : CompanyResource::collection($page);
     }
 
-    public function show(int $id): CompanyResource
+    public function show(Request $request, int $id): CompanyResource|CompanyReadResource
     {
-        return CompanyResource::make($this->find($id));
+        return $this->consulting($request) ? CompanyReadResource::make($this->find($id)) : CompanyResource::make($this->find($id));
+    }
+
+    /** Voie de consultation (Direction) retenue par le middleware `companies.read`. */
+    private function consulting(Request $request): bool
+    {
+        return $request->attributes->get(CompaniesReadAccess::ATTRIBUTE) === CompaniesReadAccess::READ;
     }
 
     public function usernameSuggestion(Request $request): JsonResponse

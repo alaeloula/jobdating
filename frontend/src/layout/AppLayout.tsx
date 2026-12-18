@@ -14,6 +14,7 @@ const LEARNERS_VIEW = 'learners.view'
 const LEARNERS_IMPORT = 'learners.import'
 const CV_UPLOAD = 'cv.upload'
 const COMPANIES_PERMISSIONS = ['companies.manage', 'companies.profiles.manage']
+const COMPANIES_VIEW = 'companies.view'
 const EVENTS_MANAGE = 'events.manage'
 const LOCATIONS_MANAGE = 'locations.manage'
 const DASHBOARD_GLOBAL = 'dashboard.global'
@@ -61,11 +62,12 @@ function navItems(user: CurrentUser): NavItem[] {
   if (can(EVENTS_MANAGE)) items.push({ to: '/evenements', label: 'Événement et programme' })
   // Selon le RÔLE, pas `program.view` (que les cinq rôles ont) : revue du plan T-15, constat 1.
   if (user.role === 'cme' || user.role === 'direction') items.push({ to: '/programme', label: 'Programme de la journée' })
-  if (COMPANIES_PERMISSIONS.some(can)) items.push({ to: '/entreprises', label: 'Entreprises participantes' })
+  // Direction : consultation (T-62), par le rôle ET `companies.view` (l'entreprise l'a pour sa propre fiche).
+  if (COMPANIES_PERMISSIONS.some(can) || (user.role === 'direction' && can(COMPANIES_VIEW))) items.push({ to: '/entreprises', label: 'Entreprises participantes' })
   if (can(LOCATIONS_MANAGE)) items.push({ to: '/emplacements', label: 'Emplacements des entreprises' })
   if (can(LEARNERS_VIEW)) items.push({ to: '/apprenants', label: 'Apprenants', end: true })
-  // Selon le RÔLE et la permission : la Direction a `dashboard.global` mais son écran vient avec T-62.
-  if ((user.role === 'administrateur' || user.role === 'cme') && can(DASHBOARD_GLOBAL)) items.push({ to: '/statistiques', label: 'Statistiques' })
+  // Selon le RÔLE et la permission : administrateur, CME et Direction (lecture, T-62).
+  if ((user.role === 'administrateur' || user.role === 'cme' || user.role === 'direction') && can(DASHBOARD_GLOBAL)) items.push({ to: '/statistiques', label: 'Statistiques' })
   if (can(FOLLOW_UP_VIEW)) items.push({ to: '/suivi-passages', label: 'Suivi des passages' })
   if (can(CV_UPLOAD)) items.push({ to: '/cv', label: 'CV des apprenants' })
   if (can(LEARNERS_IMPORT)) items.push({ to: '/apprenants/import', label: 'Import des apprenants' })

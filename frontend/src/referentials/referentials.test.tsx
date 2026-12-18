@@ -172,7 +172,7 @@ describe('Référentiels', () => {
     const calls = mockApi(user('direction', []))
     renderAt('/referentiels')
 
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Référentiels' })).not.toBeInTheDocument()
     expect(calls.some((c) => c.url.startsWith('/api/v1/referentials'))).toBe(false)
   })

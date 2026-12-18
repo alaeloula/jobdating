@@ -86,7 +86,7 @@ class CompanyTest extends TestCase
      */
     public static function others(): iterable
     {
-        yield 'direction' => [Role::Direction];
+        // Direction : consultation sans écriture, testée dans CompaniesDirectionTest (T-62).
         yield 'entreprise' => [Role::Entreprise];
         yield 'apprenant' => [Role::Apprenant];
     }

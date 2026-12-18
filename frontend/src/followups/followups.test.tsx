@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
+import { nextSessionEpoch } from '../lib/api'
 import type { CurrentUser } from '../auth/types'
 import { addressFrom, stateFrom, type Comment, type FollowUpDetailResponse, type FollowUpList, type FollowUpOptions, type FollowUpRow } from './api'
 
@@ -95,8 +96,17 @@ function mockApi(routes: Record<string, Handler>, me: CurrentUser = user('cme'))
   return { calls, count, last: (key: string) => [...calls].reverse().find((c) => `${c.method} ${c.url.replace(/^\/api\/v1/, '').split('?')[0]}` === key) }
 }
 
+function deferred() {
+  let resolve: (r: Response) => void = () => undefined
+  const promise = new Promise<Response>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
 function renderAt(entry: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Configuration de production (`App.tsx`) : pas de relecture au retour de la fenêtre (plan T-62, § 3.2).
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
   const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], { initialEntries: [entry] })
   render(
     <QueryClientProvider client={queryClient}>
@@ -683,5 +693,144 @@ describe('écran « Suivi des passages »', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer le statut' }))
     expect(await within(dialog).findByText(/Ce passage n’apparaît plus sur cette page de la liste/)).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+})
+
+describe('actualisation automatique du suivi (T-62)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const tick = () => act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000)
+  })
+
+  it('la liste est relue à 60 s ; la fiche ouverte, jamais (« Lu à ») ; aucune relecture pendant une saisie', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const api = mockApi({ 'GET /follow-ups': () => json(200, list()), 'GET /follow-ups/1': () => json(200, { data: detail() }) })
+    renderAt('/suivi-passages?passage=1')
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText(/Lu à \d\d:\d\d/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Mis à jour à \d\d:\d\d/).length).toBeGreaterThan(0)
+    expect(api.count('GET /follow-ups')).toBe(1)
+
+    await tick()
+    await waitFor(() => expect(api.count('GET /follow-ups')).toBe(2))
+    expect(api.count('GET /follow-ups/1')).toBe(1)
+
+    // Nouveau commentaire en cours de rédaction, champ quitté : toujours une saisie.
+    const box = within(dialog).getByRole('textbox', { name: 'Nouveau commentaire' })
+    fireEvent.change(box, { target: { value: 'Brouillon fictif' } })
+    await tick()
+    await tick()
+    expect(api.count('GET /follow-ups')).toBe(2)
+    fireEvent.change(box, { target: { value: '' } })
+    await waitFor(() => expect(api.count('GET /follow-ups')).toBe(3))
+
+    // « Corriger » ouvert sans aucune frappe : saisie déclarée dès l'ouverture.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Corriger' }))
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    await tick()
+    expect(api.count('GET /follow-ups')).toBe(3)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Annuler' }))
+    await waitFor(() => expect(api.count('GET /follow-ups')).toBe(4))
+    expect(api.count('GET /follow-ups/1')).toBe(1)
+  })
+
+  it('statut modifié non enregistré : pas de relecture ; liste en panne : bandeau, liste gardée, nouvel essai', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const api = mockApi({
+      'GET /follow-ups': (_c, n) => (n === 3 ? json(503, { message: 'Indisponible.' }) : json(200, list())),
+      'GET /follow-ups/1': () => json(200, { data: detail() }),
+    })
+    renderAt('/suivi-passages?passage=1')
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('radio', { name: 'Abandonné' }))
+    await tick()
+    expect(api.count('GET /follow-ups')).toBe(1)
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'En cours' }))
+    await waitFor(() => expect(api.count('GET /follow-ups')).toBe(2))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fermer' }))
+    await tick()
+    expect(await screen.findByText(/Nouvel essai automatique à la prochaine actualisation/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Prénom1|Fictif/).length).toBeGreaterThan(0)
+    await tick()
+    await waitFor(() => expect(screen.queryByText(/Nouvel essai automatique/)).toBeNull())
+    expect(api.count('GET /follow-ups')).toBe(4)
+  })
+
+  it('enregistrement d’une session précédente : à son retour, ni message ni relecture (revue du code, constat 2)', async () => {
+    const save = deferred()
+    const api = mockApi({ 'GET /follow-ups': () => json(200, list()), 'GET /follow-ups/1': () => json(200, { data: detail() }), 'PATCH /follow-ups/1/status': () => save.promise })
+    renderAt('/suivi-passages?passage=1')
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(await within(dialog).findByRole('radio', { name: 'Abandonné' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Enregistrer le statut' }))
+    await waitFor(() => expect(api.count('PATCH /follow-ups/1/status')).toBe(1))
+    const before = { list: api.count('GET /follow-ups'), detail: api.count('GET /follow-ups/1') }
+    nextSessionEpoch()
+    await act(async () => save.resolve(json(200, { data: detail({ status: { value: 'abandonne', label: 'Abandonné' }, revision: 1 }) })))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(api.count('GET /follow-ups')).toBe(before.list)
+    expect(api.count('GET /follow-ups/1')).toBe(before.detail)
+    expect(screen.queryByText('Statut enregistré.')).toBeNull()
+    expect(screen.queryByText(/n’a pas pu être enregistré/)).toBeNull()
+  })
+
+  it('retour du réseau pendant la saisie d’un commentaire : la fiche n’est pas relue, le brouillon reste (constat 3)', async () => {
+    const api = mockApi({ 'GET /follow-ups': () => json(200, list()), 'GET /follow-ups/1': (_c, n) => (n === 1 ? json(200, { data: detail() }) : json(404, { message: 'Introuvable.' })) })
+    renderAt('/suivi-passages?passage=1')
+    const dialog = await screen.findByRole('dialog')
+    const box = await within(dialog).findByRole('textbox', { name: 'Nouveau commentaire' })
+    fireEvent.change(box, { target: { value: 'Brouillon fictif' } })
+    act(() => onlineManager.setOnline(false))
+    act(() => onlineManager.setOnline(true))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(api.count('GET /follow-ups/1')).toBe(1)
+    expect(api.count('GET /follow-ups')).toBe(1)
+    expect(within(dialog).getByRole('textbox', { name: 'Nouveau commentaire' })).toHaveValue('Brouillon fictif')
+  })
+
+  it('hors ligne à l’échéance puis saisie commencée : au retour du réseau, la liste n’est pas relue (constat 5)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const api = mockApi({ 'GET /follow-ups': () => json(200, list()), 'GET /follow-ups/1': () => json(200, { data: detail() }) })
+    renderAt('/suivi-passages?passage=1')
+    const dialog = await screen.findByRole('dialog')
+    const box = await within(dialog).findByRole('textbox', { name: 'Nouveau commentaire' })
+    act(() => onlineManager.setOnline(false))
+    try {
+      await tick()
+      await waitFor(() => expect(api.count('GET /follow-ups')).toBe(2))
+      fireEvent.change(box, { target: { value: 'Brouillon fictif' } })
+      act(() => onlineManager.setOnline(true))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(api.count('GET /follow-ups')).toBe(2)
+      expect(api.count('GET /follow-ups/1')).toBe(1)
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
+  })
+
+  it('configuration réelle (nouvelles tentatives actives par défaut) : une fiche en panne n’est pas relue d’elle-même', async () => {
+    const api = mockApi({ 'GET /follow-ups': () => json(200, list()), 'GET /follow-ups/1': () => json(503, { message: 'Indisponible.' }) })
+    // Même configuration que `App.tsx` : seule la relecture au retour de la fenêtre est désactivée.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } })
+    const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], { initialEntries: ['/suivi-passages?passage=1'] })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(api.count('GET /follow-ups/1')).toBe(1))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1500))
+    })
+    expect(api.count('GET /follow-ups/1')).toBe(1)
+    expect(api.count('GET /follow-ups')).toBe(1)
   })
 })

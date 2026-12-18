@@ -345,12 +345,26 @@ export function learnerUrl(id: string, state: StatsState): string {
 }
 
 /** Une lecture par vue ; la clé est l'adresse complète envoyée au serveur. */
+/**
+ * Lecture des statistiques. Relue par l'actualisation automatique (plan T-62 v1.3, § 3.2) : ni nouvelle
+ * tentative interne, ni relecture au retour du réseau, hors du contrôle commun ; annulable (signal).
+ */
 export function useStats<T>(url: string, enabled = true) {
-  return useQuery({ queryKey: [...STATS_KEY, url], queryFn: async () => apiRequest<T>(url), enabled })
+  // `networkMode: 'always'` : jamais mise en pause hors ligne puis relancée seule au retour du réseau, hors du
+  // contrôle commun (contre-revue 1 du code T-62, constat 5) ; hors ligne, l'échec est immédiat et signalé.
+  return useQuery({ queryKey: [...STATS_KEY, url], queryFn: async ({ signal }) => apiRequest<T>(url, { signal }), enabled, retry: false, refetchOnReconnect: false, networkMode: 'always' })
 }
 
-export function useStatsOptions() {
-  return useQuery({ queryKey: [...STATS_KEY, 'options'], queryFn: async () => apiRequest<StatsOptions>('/stats/options'), staleTime: 60_000 })
+export const STATS_OPTIONS_KEY = [...STATS_KEY, 'options'] as const
+
+export function useStatsOptions(enabled = true) {
+  return useQuery({ queryKey: STATS_OPTIONS_KEY, queryFn: async ({ signal }) => apiRequest<StatsOptions>('/stats/options', { signal }), staleTime: 60_000, enabled })
+}
+
+/** Événement de repli du tableau de bord (décision 8) : date la plus récente, archives comprises, puis plus grand identifiant. */
+export function latestEvent(events: StatsOptions['events'] | undefined): StatsOptions['events'][number] | null {
+  if (!events || events.length === 0) return null
+  return [...events].sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1))[0]
 }
 
 /**

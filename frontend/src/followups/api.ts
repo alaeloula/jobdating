@@ -244,18 +244,31 @@ export interface FollowUpOptions {
 
 // ------------------------------------------------------------------ Requêtes
 
+/**
+ * Liste du suivi, relue par l'actualisation automatique (plan T-62 v1.3, § 3.6) : ni nouvelle tentative
+ * interne, ni relecture au retour du réseau, hors du contrôle commun ; annulable (signal).
+ */
 export function useFollowUps(state: FollowUpState) {
   const url = listUrl(state)
-  return useQuery({ queryKey: [...FOLLOW_UPS_KEY, url], queryFn: async () => apiRequest<FollowUpList>(url) })
+  // `networkMode: 'always'` : jamais mise en pause hors ligne puis relancée seule au retour du réseau (contre-revue 1, constat 5).
+  return useQuery({ queryKey: [...FOLLOW_UPS_KEY, url], queryFn: async ({ signal }) => apiRequest<FollowUpList>(url, { signal }), retry: false, refetchOnReconnect: false, networkMode: 'always' })
 }
 
 export function useFollowUpOptions() {
   return useQuery({ queryKey: [...FOLLOW_UPS_KEY, 'options'], queryFn: async () => apiRequest<FollowUpOptions>('/follow-ups/options'), staleTime: 60_000 })
 }
 
+/**
+ * Fiche d'un passage : JAMAIS relue d'elle-même (décision 10 du plan T-62 ; revue du code, constat 3) — ni
+ * nouvelle tentative interne, ni relecture au retour du réseau. Lue à l'ouverture, après une écriture, après
+ * un 409 et par « Réessayer ».
+ */
 export function useFollowUpDetail(id: string) {
   return useQuery({
     queryKey: [...FOLLOW_UPS_KEY, 'detail', id],
+    retry: false,
+    refetchOnReconnect: false,
+    networkMode: 'always',
     queryFn: async () => (await apiRequest<{ data: FollowUpDetailResponse }>(`/follow-ups/${id}`)).data,
   })
 }

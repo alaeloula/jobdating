@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
 import type { CurrentUser } from '../auth/types'
-import { addressFrom, stateFrom, type CompanyDetail, type CompanyStats, type Counters, type LearnerDetail, type LearnerStats, type Overview, type StatsOptions } from './statsApi'
+import { EMPTY_STATE, addressFrom, stateFrom, type CompanyDetail, type CompanyStats, type Counters, type LearnerDetail, type LearnerStats, type Overview, type StatsOptions } from './statsApi'
 
 /**
  * Écran « Statistiques » (T-60, plan v1.3, § 3). Données fictives uniquement. Le serveur calcule tout :
@@ -136,14 +136,15 @@ function mockApi(routes: Record<string, Handler>, me: CurrentUser = user('admini
 }
 
 function renderAt(entry: string) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Configuration de production (`App.tsx`) : pas de relecture au retour de la fenêtre (plan T-62, § 3.2).
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
   const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], { initialEntries: [entry] })
   render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
-  return { router }
+  return { router, queryClient }
 }
 const address = (router: ReturnType<typeof renderAt>['router']) => `${router.state.location.pathname}${router.state.location.search}`
 
@@ -194,8 +195,13 @@ describe('écran « Statistiques »', () => {
     expect(await screen.findByRole('heading', { name: 'Statistiques' })).toBeInTheDocument()
   })
 
-  it('menu absent pour la Direction (écran : T-62)', async () => {
-    mockApi({}, user('direction'))
+  it('Direction : menu et écran (T-62), sans le droit `dashboard.global` : pas de menu', async () => {
+    mockApi({ 'GET /stats/overview': () => json(200, overview()) }, user('direction'))
+    renderAt('/statistiques')
+    expect(await screen.findByRole('link', { name: 'Statistiques' })).toBeInTheDocument()
+    expect(await screen.findByText('80 %')).toBeInTheDocument()
+    cleanup()
+    mockApi({}, user('direction', []))
     renderAt('/profil')
     await screen.findByRole('link', { name: 'Tableau de bord' })
     expect(screen.queryByRole('link', { name: 'Statistiques' })).toBeNull()
@@ -684,5 +690,489 @@ describe('export des statistiques (T-61)', () => {
     renderAt('/statistiques?tab=learners')
     await screen.findByText('Prénom A Fictif-A')
     expect(screen.getByRole('button', { name: 'Exporter (CSV)' })).not.toHaveAttribute('aria-haspopup')
+  })
+})
+
+// ------------------------------------------------------------------ T-62 : tableau de bord et actualisation
+
+let visibility: DocumentVisibilityState = 'visible'
+function setVisibility(value: DocumentVisibilityState) {
+  visibility = value
+  document.dispatchEvent(new Event('visibilitychange'))
+}
+const NO_CURRENT = { key: 'events', label: 'Événement', values: ['Aucun événement courant'] }
+const eventPart = (label: string) => ({ key: 'events', label: 'Événement', values: [label] })
+const count = (urls: string[], fragment: string) => urls.filter((u) => u.includes(fragment)).length
+const tick = () => act(async () => {
+  await vi.advanceTimersByTimeAsync(60_000)
+})
+
+describe('Tableau de bord (T-62)', () => {
+  beforeEach(() => {
+    visibility = 'visible'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    visibility = 'visible'
+  })
+
+  it('événement courant : vue globale, libellé, heure et lien ; Direction en lecture seule ; aucune liste des événements', async () => {
+    const api = mockApi({ 'GET /stats/overview': () => json(200, overview()) }, user('direction'))
+    renderAt('/pilotage')
+    expect(await screen.findByText('80 %')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
+    expect(screen.getAllByText('JobDating 2026/2027 (courant)').length).toBeGreaterThan(0)
+    expect(screen.getByText('Lecture seule')).toBeInTheDocument()
+    expect(screen.getAllByText(/Mis à jour à \d\d:\d\d/).length).toBeGreaterThan(0)
+    // Lien vers l'événement AFFICHÉ, même courant (revue du code T-62, constat 6).
+    expect(screen.getByRole('link', { name: /Voir les statistiques détaillées/ })).toHaveAttribute('href', `/statistiques${addressFrom({ ...EMPTY_STATE, event_ids: ['1'] })}`)
+    expect(screen.queryByText(/Aucun événement courant/)).toBeNull()
+    expect(count(api.urls, '/stats/options')).toBe(0)
+  })
+
+  it('courant sans passage (compteurs à zéro) : pas de repli', async () => {
+    const api = mockApi({ 'GET /stats/overview': () => json(200, overview({ counters: counters({ passages: 0, evaluated: 0, to_evaluate: 0, evaluation_rate: null }) })) })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/Aucun passage ne correspond/)).toBeInTheDocument()
+    expect(screen.queryByText(/dernier événement affiché/)).toBeNull()
+    expect(count(api.urls, '/stats/options')).toBe(0)
+  })
+
+  it('aucun événement courant : dernier événement par date, archives comprises ; libellé, bandeau et lien de la même réponse', async () => {
+    const options = { ...OPTIONS, events: [
+      { id: 2, label: 'Ancien non archivé', date: '2025-11-01', current: false, archived: false },
+      { id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true },
+    ] }
+    const api = mockApi({
+      'GET /stats/overview': (url) => json(200, url.includes('event_ids') ? overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }) : overview({ event_ids: [], filters: [NO_CURRENT] })),
+      'GET /stats/options': () => json(200, options),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/dernier événement affiché \(04\/12\/2026\)/)).toBeInTheDocument()
+    expect(screen.getAllByText('Récent archivé').length).toBeGreaterThan(0)
+    expect(screen.getByRole('link', { name: /Voir les statistiques détaillées/ })).toHaveAttribute('href', `/statistiques${addressFrom({ ...EMPTY_STATE, event_ids: ['3'] })}`)
+    expect(api.urls.filter((u) => u.includes('/stats/overview') && u.includes('event_ids')).every((u) => /event_ids\[?\]?=3/.test(u))).toBe(true)
+  })
+
+  it('aucun événement du tout : état vide explicite', async () => {
+    mockApi({
+      'GET /stats/overview': () => json(200, overview({ event_ids: [], filters: [NO_CURRENT] })),
+      'GET /stats/options': () => json(200, { ...OPTIONS, events: [] }),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText('Aucun événement pour l’instant.')).toBeInTheDocument()
+  })
+
+  it('sans le droit `dashboard.global` : aucune requête des statistiques', async () => {
+    const api = mockApi({}, user('direction', []))
+    renderAt('/pilotage')
+    expect(await screen.findByText('Le tableau de bord n’est pas disponible pour votre compte.')).toBeInTheDocument()
+    expect(count(api.urls, '/stats/')).toBe(0)
+  })
+
+  it('actualisation : événement créé sans être courant pris en repli, puis événement courant affiché dès qu’il existe', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let current = false
+    const events = [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }]
+    const api = mockApi({
+      'GET /stats/overview': (url) => {
+        const id = /event_ids\[?\]?=(\d+)/.exec(url)?.[1]
+        if (id) return json(200, overview({ event_ids: [Number(id)], filters: [eventPart(events.find((e) => String(e.id) === id)?.label ?? '?')] }))
+        return json(200, current ? overview() : overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => json(200, { ...OPTIONS, events: [...events] }),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/04\/12\/2026/)).toBeInTheDocument()
+
+    events.push({ id: 4, label: 'Nouveau fictif', date: '2026-12-10', current: false, archived: false })
+    await tick()
+    expect(await screen.findByText(/dernier événement affiché \(10\/12\/2026\)/)).toBeInTheDocument()
+    expect(screen.getAllByText('Nouveau fictif').length).toBeGreaterThan(0)
+
+    current = true
+    const before = count(api.urls, '/stats/options')
+    await tick()
+    await waitFor(() => expect(screen.queryByText(/dernier événement affiché/)).toBeNull())
+    expect(screen.getAllByText('JobDating 2026/2027 (courant)').length).toBeGreaterThan(0)
+    // Courant trouvé : ni liste des événements, ni vue de repli à cette échéance.
+    expect(count(api.urls, '/stats/options')).toBe(before)
+  })
+
+  it('onglet caché pendant la requête par défaut : aucune requête suivante avant le retour, une seule reprise', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const held = deferred()
+    const options = { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] }
+    let defaultCalls = 0
+    const api = mockApi({
+      'GET /stats/overview': (url) => {
+        if (url.includes('event_ids')) return json(200, overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }))
+        defaultCalls += 1
+        // Requête par défaut de la première échéance retenue (la 2e requête par défaut).
+        return defaultCalls === 2 ? held.promise : json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => json(200, options),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/04\/12\/2026/)).toBeInTheDocument()
+    const optionsBefore = count(api.urls, '/stats/options')
+    await tick()
+    setVisibility('hidden')
+    await act(async () => held.resolve(json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(count(api.urls, '/stats/options')).toBe(optionsBefore)
+    const defaults = api.urls.filter((u) => u.includes('/stats/overview') && !u.includes('event_ids')).length
+    act(() => setVisibility('visible'))
+    await waitFor(() => expect(count(api.urls, '/stats/options')).toBe(optionsBefore + 1))
+    expect(api.urls.filter((u) => u.includes('/stats/overview') && !u.includes('event_ids')).length).toBe(defaults + 1)
+  })
+
+  it('courant devenu absent pendant que l’onglet est caché : aucune requête de repli avant le retour, puis un seul cycle (revue du code, constat 4)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let current = true
+    const held = deferred()
+    let defaults = 0
+    const options = { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] }
+    const api = mockApi({
+      'GET /stats/overview': (url) => {
+        if (url.includes('event_ids')) return json(200, overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }))
+        defaults += 1
+        if (defaults === 2) return held.promise
+        return json(200, current ? overview() : overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => json(200, options),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText('80 %')).toBeInTheDocument()
+    await tick()
+    setVisibility('hidden')
+    current = false
+    await act(async () => held.resolve(json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(count(api.urls, '/stats/options')).toBe(0)
+    expect(api.urls.filter((u) => u.includes('event_ids')).length).toBe(0)
+    act(() => setVisibility('visible'))
+    expect(await screen.findByText(/dernier événement affiché \(04\/12\/2026\)/)).toBeInTheDocument()
+    // Une seule série : la liste des événements et la vue de repli, une fois chacune.
+    expect(count(api.urls, '/stats/options')).toBe(1)
+    expect(api.urls.filter((u) => u.includes('event_ids')).length).toBe(1)
+  })
+
+  it('courant devenu absent, onglet visible : une seule série de requêtes de repli par cycle', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let current = true
+    const options = { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] }
+    const api = mockApi({
+      'GET /stats/overview': (url) => json(200, url.includes('event_ids') ? overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }) : current ? overview() : overview({ event_ids: [], filters: [NO_CURRENT] })),
+      'GET /stats/options': () => json(200, options),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText('80 %')).toBeInTheDocument()
+    current = false
+    await tick()
+    expect(await screen.findByText(/dernier événement affiché \(04\/12\/2026\)/)).toBeInTheDocument()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100)
+    })
+    expect(count(api.urls, '/stats/options')).toBe(1)
+    expect(api.urls.filter((u) => u.includes('event_ids')).length).toBe(1)
+  })
+
+  it('repli affiché, onglet caché pendant la liste des événements qui désigne un nouvel événement : sa vue attend le retour', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const events = [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }]
+    const heldOptions = deferred()
+    let optionCalls = 0
+    const api = mockApi({
+      'GET /stats/overview': (url) => {
+        const id = /event_ids\[?\]?=(\d+)/.exec(url)?.[1]
+        if (id) return json(200, overview({ event_ids: [Number(id)], filters: [eventPart(events.find((e) => String(e.id) === id)?.label ?? '?')] }))
+        return json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => {
+        optionCalls += 1
+        return optionCalls === 2 ? heldOptions.promise : json(200, { ...OPTIONS, events: [...events] })
+      },
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/04\/12\/2026/)).toBeInTheDocument()
+    await tick()
+    setVisibility('hidden')
+    await act(async () => heldOptions.resolve(json(200, { ...OPTIONS, events: [...events, { id: 4, label: 'Nouveau fictif', date: '2026-12-10', current: false, archived: false }] })))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(api.urls.some((u) => /event_ids\[?\]?=4/.test(u))).toBe(false)
+    events.push({ id: 4, label: 'Nouveau fictif', date: '2026-12-10', current: false, archived: false })
+    act(() => setVisibility('visible'))
+    expect(await screen.findByText(/dernier événement affiché \(10\/12\/2026\)/)).toBeInTheDocument()
+  })
+
+  it('repli affiché : liste des événements en panne → chiffres gardés avec le bandeau ; plus aucun événement → état vide sans lien (constat 5)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let optionsMode: 'ok' | 'panne' | 'vide' = 'ok'
+    mockApi({
+      'GET /stats/overview': (url) => json(200, url.includes('event_ids') ? overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }) : overview({ event_ids: [], filters: [NO_CURRENT] })),
+      'GET /stats/options': () => (optionsMode === 'panne' ? json(503, { message: 'Indisponible.' }) : json(200, { ...OPTIONS, events: optionsMode === 'vide' ? [] : [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] })),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/04\/12\/2026/)).toBeInTheDocument()
+    const at = screen.getAllByText(/Mis à jour à/)[0].textContent
+    optionsMode = 'panne'
+    await tick()
+    expect(await screen.findByText(/Actualisation impossible : vous voyez les derniers chiffres chargés/)).toBeInTheDocument()
+    expect(screen.getByText('80 %')).toBeInTheDocument()
+    expect(screen.getAllByText(/Mis à jour à/)[0].textContent).toBe(at)
+
+    optionsMode = 'vide'
+    await tick()
+    expect(await screen.findByText('Aucun événement pour l’instant.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Voir les statistiques détaillées/ })).toBeNull()
+    expect(screen.queryByText('80 %')).toBeNull()
+  })
+
+  it('repli affiché, lecture par défaut en panne : aucune étape dépendante, chiffres et heure gardés, bandeau (contre-revue 1, constat 2)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let broken = false
+    const events = [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }]
+    const api = mockApi({
+      'GET /stats/overview': (url) => {
+        const id = /event_ids\[?\]?=(\d+)/.exec(url)?.[1]
+        if (id) return json(200, overview({ event_ids: [Number(id)], filters: [eventPart(events.find((e) => String(e.id) === id)?.label ?? '?')] }))
+        return broken ? json(503, { message: 'Indisponible.' }) : json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => json(200, { ...OPTIONS, events: [...events] }),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/04\/12\/2026/)).toBeInTheDocument()
+    const at = screen.getAllByText(/Mis à jour à/)[0].textContent
+    const optionsBefore = count(api.urls, '/stats/options')
+    broken = true
+    events.push({ id: 4, label: 'Nouveau fictif', date: '2026-12-10', current: false, archived: false })
+    await tick()
+    expect(await screen.findByText(/Actualisation impossible/)).toBeInTheDocument()
+    expect(count(api.urls, '/stats/options')).toBe(optionsBefore)
+    expect(screen.getByText(/04\/12\/2026/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Mis à jour à/)[0].textContent).toBe(at)
+  })
+
+  it('« aucun événement » affiché puis lecture par défaut en panne : le bandeau est affiché', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let broken = false
+    mockApi({
+      'GET /stats/overview': () => (broken ? json(503, { message: 'Indisponible.' }) : json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))),
+      'GET /stats/options': () => json(200, { ...OPTIONS, events: [] }),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText('Aucun événement pour l’instant.')).toBeInTheDocument()
+    broken = true
+    await tick()
+    expect(await screen.findByText(/Actualisation impossible/)).toBeInTheDocument()
+    expect(screen.getByText('Aucun événement pour l’instant.')).toBeInTheDocument()
+  })
+
+  it('repli A, puis courant B affiché, puis B n’est plus courant : B reste affiché jusqu’au nouveau repli, jamais A (constat 3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let mode: 'repli' | 'courant' | 'plus de courant' = 'repli'
+    const heldOptions = deferred()
+    let optionCalls = 0
+    const events = [{ id: 3, label: 'Repli A fictif', date: '2026-12-04', current: false, archived: true }]
+    mockApi({
+      'GET /stats/overview': (url) => {
+        const id = /event_ids\[?\]?=(\d+)/.exec(url)?.[1]
+        if (id) return json(200, overview({ event_ids: [Number(id)], filters: [eventPart(events.find((e) => String(e.id) === id)?.label ?? '?')] }))
+        return json(200, mode === 'courant' ? overview({ event_ids: [5], filters: [eventPart('Courant B fictif (courant)')] }) : overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => {
+        optionCalls += 1
+        return mode === 'plus de courant' ? heldOptions.promise : json(200, { ...OPTIONS, events: [...events] })
+      },
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/Repli A fictif/)).toBeInTheDocument()
+    mode = 'courant'
+    await tick()
+    expect(await screen.findByText('Courant B fictif (courant)')).toBeInTheDocument()
+    mode = 'plus de courant'
+    const before = optionCalls
+    await tick()
+    await waitFor(() => expect(optionCalls).toBe(before + 1))
+    expect(screen.getByText('Courant B fictif (courant)')).toBeInTheDocument()
+    expect(screen.queryByText(/Repli A fictif/)).toBeNull()
+    expect(screen.getByRole('link', { name: /Voir les statistiques détaillées/ })).toHaveAttribute('href', `/statistiques${addressFrom({ ...EMPTY_STATE, event_ids: ['5'] })}`)
+    events.push({ id: 6, label: 'Repli C fictif', date: '2026-12-12', current: false, archived: false })
+    await act(async () => heldOptions.resolve(json(200, { ...OPTIONS, events: [...events] })))
+    expect(await screen.findByText(/dernier événement affiché \(12\/12\/2026\)/)).toBeInTheDocument()
+  })
+
+  it('sortie du tableau de bord pendant la liste des événements : ni requête de repli, ni redirection sur un refus (constat 4)', async () => {
+    const heldOptions = deferred()
+    const api = mockApi({
+      'GET /stats/overview': (url) => (url.includes('event_ids') ? json(403, { message: 'Refus fictif.' }) : json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))),
+      'GET /stats/options': () => heldOptions.promise,
+    })
+    const { router } = renderAt('/pilotage')
+    await waitFor(() => expect(count(api.urls, '/stats/options')).toBe(1))
+    await act(async () => router.navigate('/profil'))
+    await act(async () => heldOptions.resolve(json(200, { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] })))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(api.urls.filter((u) => u.includes('event_ids')).length).toBe(0)
+    expect(router.state.location.pathname).toBe('/profil')
+  })
+
+  it('hors ligne à l’échéance : la lecture part tout de suite (aucune mise en pause) ; retour du réseau onglet caché : aucune requête (constat 5)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const api = mockApi({ 'GET /stats/overview': () => json(200, overview()) })
+    renderAt('/pilotage')
+    expect(await screen.findByText('80 %')).toBeInTheDocument()
+    act(() => onlineManager.setOnline(false))
+    try {
+      await tick()
+      await waitFor(() => expect(count(api.urls, '/stats/overview')).toBe(2))
+      setVisibility('hidden')
+      act(() => onlineManager.setOnline(true))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(count(api.urls, '/stats/overview')).toBe(2)
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
+  })
+
+  it.each([
+    ['liste des événements', 'options'],
+    ['vue de repli', 'vue'],
+  ])('refus sur la %s déjà partie, puis sortie du tableau de bord : aucune redirection (contre-revue 2, constat 2)', async (_label, step) => {
+    const held = deferred()
+    const api = mockApi({
+      'GET /stats/overview': (url) => (url.includes('event_ids') ? (step === 'vue' ? held.promise : json(200, overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }))) : json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))),
+      'GET /stats/options': () => (step === 'options' ? held.promise : json(200, { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] })),
+    })
+    const { router } = renderAt('/pilotage')
+    await waitFor(() => expect(step === 'options' ? count(api.urls, '/stats/options') : api.urls.filter((u) => u.includes('event_ids')).length).toBe(1))
+    await act(async () => router.navigate('/profil'))
+    await act(async () => held.resolve(json(403, { message: 'Refus fictif.' })))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(router.state.location.pathname).toBe('/profil')
+    expect(screen.queryByText("Vous n'avez pas accès à cette page.")).toBeNull()
+  })
+
+  it('refus sur une étape du repli du cycle ACTIF : traitement normal (message d’accès refusé)', async () => {
+    mockApi({
+      'GET /stats/overview': (url) => (url.includes('event_ids') ? json(403, { message: 'Refus fictif.' }) : json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))),
+      'GET /stats/options': () => json(200, { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] }),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText("Vous n'avez pas accès à cette page.")).toBeInTheDocument()
+  })
+
+  it('retour sur le tableau de bord avec « aucun courant » en cache : aucun repli avant la lecture du moment ; si elle échoue, erreur (constat 3)', async () => {
+    let defaults = 0
+    const held = deferred()
+    const options = { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] }
+    const api = mockApi({
+      'GET /stats/overview': (url) => {
+        if (url.includes('event_ids')) return json(200, overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }))
+        defaults += 1
+        return defaults === 2 ? held.promise : json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => json(200, options),
+    })
+    const { router } = renderAt('/pilotage')
+    expect(await screen.findByText(/04\/12\/2026/)).toBeInTheDocument()
+    await act(async () => router.navigate('/profil'))
+    const before = { options: count(api.urls, '/stats/options'), views: api.urls.filter((u) => u.includes('event_ids')).length }
+    await act(async () => router.navigate('/pilotage'))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(count(api.urls, '/stats/options')).toBe(before.options)
+    expect(api.urls.filter((u) => u.includes('event_ids')).length).toBe(before.views)
+    expect(screen.queryByText(/dernier événement affiché/)).toBeNull()
+    await act(async () => held.resolve(json(503, { message: 'Indisponible.' })))
+    expect(await screen.findByText('Le tableau de bord n’a pas pu être chargé.')).toBeInTheDocument()
+    expect(count(api.urls, '/stats/options')).toBe(before.options)
+  })
+
+  it('repli A, puis courant B apporté par une lecture hors cycle, puis plus de courant : A ne revient jamais (constat 3)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let mode: 'repli' | 'courant' | 'plus de courant' = 'repli'
+    const heldOptions = deferred()
+    const events = [{ id: 3, label: 'Repli A fictif', date: '2026-12-04', current: false, archived: true }]
+    mockApi({
+      'GET /stats/overview': (url) => {
+        const id = /event_ids\[?\]?=(\d+)/.exec(url)?.[1]
+        if (id) return json(200, overview({ event_ids: [Number(id)], filters: [eventPart(events.find((e) => String(e.id) === id)?.label ?? '?')] }))
+        return json(200, mode === 'courant' ? overview({ event_ids: [5], filters: [eventPart('Courant B fictif (courant)')] }) : overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => (mode === 'plus de courant' ? heldOptions.promise : json(200, { ...OPTIONS, events: [...events] })),
+    })
+    const { queryClient } = renderAt('/pilotage')
+    expect(await screen.findByText(/Repli A fictif/)).toBeInTheDocument()
+    mode = 'courant'
+    // Lecture hors cycle (autre écran, « Réessayer »…) : le courant B est publié.
+    await act(async () => queryClient.refetchQueries({ predicate: (q) => q.queryKey[0] === 'stats' && q.queryKey[1] === '/stats/overview' }))
+    expect(await screen.findByText('Courant B fictif (courant)')).toBeInTheDocument()
+    mode = 'plus de courant'
+    await tick()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50)
+    })
+    expect(screen.getByText('Courant B fictif (courant)')).toBeInTheDocument()
+    expect(screen.queryByText(/Repli A fictif/)).toBeNull()
+  })
+
+  it('réseau coupé entre la lecture par défaut et l’étape suivante : l’étape part quand même (jamais mise en pause) (constat 5)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let goOffline = false
+    const api = mockApi({
+      'GET /stats/overview': (url) => {
+        if (url.includes('event_ids')) return json(200, overview({ event_ids: [3], filters: [eventPart('Récent archivé')] }))
+        if (goOffline) onlineManager.setOnline(false)
+        return json(200, overview({ event_ids: [], filters: [NO_CURRENT] }))
+      },
+      'GET /stats/options': () => json(200, { ...OPTIONS, events: [{ id: 3, label: 'Récent archivé', date: '2026-12-04', current: false, archived: true }] }),
+    })
+    renderAt('/pilotage')
+    expect(await screen.findByText(/04\/12\/2026/)).toBeInTheDocument()
+    const before = { options: count(api.urls, '/stats/options'), views: api.urls.filter((u) => u.includes('event_ids')).length }
+    goOffline = true
+    try {
+      await tick()
+      await waitFor(() => expect(count(api.urls, '/stats/options')).toBe(before.options + 1))
+      await waitFor(() => expect(api.urls.filter((u) => u.includes('event_ids')).length).toBe(before.views + 1))
+    } finally {
+      act(() => onlineManager.setOnline(true))
+    }
+  })
+
+  it('Statistiques : la vue est relue à 60 s, jamais la liste des filtres ; pas pendant une saisie dans un champ', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const api = mockApi({ 'GET /stats/overview': () => json(200, overview()) })
+    renderAt('/statistiques')
+    expect(await screen.findByText('80 %')).toBeInTheDocument()
+    const optionsBefore = count(api.urls, '/stats/options')
+    await tick()
+    await waitFor(() => expect(count(api.urls, '/stats/overview')).toBe(2))
+    expect(count(api.urls, '/stats/options')).toBe(optionsBefore)
+
+    const field = document.createElement('input')
+    document.body.appendChild(field)
+    field.focus()
+    await tick()
+    expect(count(api.urls, '/stats/overview')).toBe(2)
+    act(() => field.blur())
+    await waitFor(() => expect(count(api.urls, '/stats/overview')).toBe(3))
+    field.remove()
   })
 })

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
+import { currentSessionEpoch } from '../lib/api'
 import type { CurrentUser, RoleName } from '../auth/types'
 
 const TOKEN = 'A'.repeat(64)
@@ -162,11 +163,14 @@ describe('Activer mon compte', () => {
   it('jeton lu dans le fragment, retiré de l’adresse, jamais dans une adresse d’API ; réessai après 422 ; accueil du rôle', async () => {
     let attempts = 0
     let activated = false
+    // Numéro de session AU DÉPART de chaque activation (contre-revue 1 du code T-62, constat 1).
+    const epochs: number[] = []
     const calls = mockApi(
       () => (activated ? user('cme', 'Samira') : null),
       (call) => {
         if (call.url === '/api/v1/activation/check') return json(200, { data: { first_name: 'Samira' } })
         if (call.url === '/api/v1/activation') {
+          epochs.push(currentSessionEpoch())
           attempts += 1
           if (attempts === 1) {
             return json(422, { message: 'x', errors: { password: ['Ce mot de passe est trop courant. Choisissez-en un autre.'] } })
@@ -183,18 +187,67 @@ describe('Activer mon compte', () => {
     expect(screen.getByTestId('location')).toHaveTextContent(/^\/activation$/)
 
     await fillNewPassword()
+    const before = currentSessionEpoch()
     fireEvent.click(screen.getByRole('button', { name: 'Activer mon compte' }))
     expect(await screen.findByText('Ce mot de passe est trop courant. Choisissez-en un autre.')).toBeInTheDocument()
 
     // Même lien, sans rouvrir l'e-mail.
     fireEvent.click(screen.getByRole('button', { name: 'Activer mon compte' }))
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
 
     const posts = calls.filter((c) => c.url === '/api/v1/activation')
     expect(posts).toHaveLength(2)
+    // L'activation ouvre une session : le numéro change AVANT chaque envoi.
+    expect(epochs[0]).toBeGreaterThan(before)
+    expect(epochs[1]).toBeGreaterThan(epochs[0])
     expect(posts.every((c) => c.body?.token === TOKEN)).toBe(true)
     expect(calls.some((c) => c.url.includes(TOKEN))).toBe(false)
     expect(cacheContainsSecret(queryClient)).toBe(false)
+  })
+
+  it.each([
+    ['réussie', true],
+    ['refusée', false],
+  ])('activation encore en vol puis connexion %s dans le même onglet : la connexion attend la fin de l’activation (contre-revue 2 du code T-62, constat 1)', async (_label, accepted) => {
+    let releaseActivation: (r: Response) => void = () => undefined
+    const order: string[] = []
+    const calls = mockApi(
+      () => null,
+      (call) => {
+        if (call.url === '/api/v1/activation/check') return json(200, { data: { first_name: 'Samira' } })
+        if (call.url === '/api/v1/activation') {
+          order.push('activation')
+          return new Promise<Response>((r) => {
+            releaseActivation = r
+          }) as unknown as Response
+        }
+        if (call.url === '/api/v1/login') {
+          order.push('connexion')
+          return accepted ? json(200, { data: user('cme', 'Camille') }) : json(422, { message: 'Identifiants incorrects.', errors: { identifier: ['Identifiants incorrects.'] } })
+        }
+        return undefined
+      },
+    )
+    const queryClient = renderAt(`/activation#${TOKEN}`)
+    expect(await screen.findByText(/Bonjour Samira/)).toBeInTheDocument()
+    await fillNewPassword()
+    fireEvent.click(screen.getByRole('button', { name: 'Activer mon compte' }))
+    await waitFor(() => expect(order).toEqual(['activation']))
+
+    fireEvent.click(screen.getByRole('link', { name: 'Retour à la connexion' }))
+    fireEvent.change(await screen.findByLabelText("E-mail ou nom d'utilisateur"), { target: { value: 'camille-fictive' } })
+    fireEvent.change(screen.getByLabelText('Mot de passe'), { target: { value: 'mot-de-passe-fictif' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Se connecter' }))
+    await new Promise((r) => setTimeout(r, 50))
+    // La connexion ne part pas tant que l'activation n'est pas terminée.
+    expect(order).toEqual(['activation'])
+
+    releaseActivation(json(200, { data: user('direction', 'Samira') }))
+    await waitFor(() => expect(order).toEqual(['activation', 'connexion']))
+    // Le compte affiché est celui de la DERNIÈRE transition terminée, comme le cookie de session.
+    const expected = accepted ? 'Camille' : 'Samira'
+    await waitFor(() => expect(queryClient.getQueryData<CurrentUser>(['auth', 'me'])?.first_name).toBe(expected))
+    expect(calls.filter((c) => c.url === '/api/v1/login')).toHaveLength(1)
   })
 
   it('lien invalide (410) : message et formulaire de nouveau lien', async () => {
@@ -239,7 +292,7 @@ describe('Activer mon compte', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Activer mon compte' }))
     expect(await screen.findByText('Trop de demandes. Réessayez dans 30 secondes.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Activer mon compte' }))
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
   })
 
   it('les deux saisies doivent correspondre (contrôle avant envoi)', async () => {

@@ -1872,3 +1872,47 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(screen.getByLabelText('Précisez (facultatif)')).toHaveValue('Second texte')
   })
 })
+
+describe('Réouverture avec les options déjà en mémoire (correction e2e du 18/12)', () => {
+  it('« Autre » reconnue : une réponse arrivée entre la frappe et l’enregistrement ne vide pas le texte', async () => {
+    let release: () => void = () => undefined
+    let current = evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') })
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', ended_at: '2026-12-15T11:00:00+00:00', evaluation: current }) }),
+      'PATCH /me/passages/7/evaluation': async (body, n) => {
+        if (n === 1) {
+          await new Promise<void>((r) => {
+            release = r
+          })
+        }
+        current = applyBody(current, body ?? {})
+        return json(200, { data: current, saved_at: 'x', replayed: false })
+      },
+    })
+    const router = renderAt()
+    // Première ouverture, puis réouverture : la liste des options est DÉJÀ en mémoire.
+    await screen.findByRole('radio', { name: 'Autre fictive' })
+    await act(async () => router.navigate('/entreprise/apprenants'))
+    await screen.findByText('Aucun événement pour votre entreprise')
+    await act(async () => router.navigate('/entreprise/entretien/7', { state: { listUrl: '/entreprise/apprenants' } }))
+
+    fireEvent.click(await screen.findByRole('button', { name: /^À l’étude/ }))
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(opp('Autre fictive'))
+    const field = await screen.findByLabelText('Précisez (facultatif)')
+    field.focus()
+    fireEvent.change(field, { target: { value: 'Mission E2E fictive' } })
+    // Réponse de la suite arrivée entre la frappe et l'enregistrement.
+    await act(async () => {
+      release()
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(field).toHaveValue('Mission E2E fictive')
+    const save = button('Enregistrer les modifications')
+    save.focus()
+    fireEvent.click(save)
+    await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/apprenants'), { timeout: 3000 })
+    expect(api.patches().some((b) => b.opportunity_other === 'Mission E2E fictive')).toBe(true)
+    expect(api.patches().every((b) => b.opportunity_other !== '')).toBe(true)
+  })
+})

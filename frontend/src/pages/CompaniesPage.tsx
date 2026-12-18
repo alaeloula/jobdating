@@ -8,62 +8,12 @@ import CompanyForm from '../companies/CompanyForm'
 import CredentialsSheet from '../companies/CredentialsSheet'
 import ProfilesPanel from '../companies/ProfilesPanel'
 import { resetCompanyPassword, useCompanies, useCompanyMutations, type Company, type CompanyFilters, type Credentials } from '../companies/api'
+import { CompanyAvatar, ProfileBadges } from '../companies/CompanyBadges'
+import CompaniesConsultation from '../companies/CompaniesConsultation'
 
 const COMPANIES_MANAGE = 'companies.manage'
 const PARTICIPANTS_MANAGE = 'participants.manage'
 const button = 'min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50'
-
-/**
- * Logo en cercle (48 px) ; à défaut, ou si l'image ne se charge pas, initiales de l'entreprise
- * dans un cercle (contre-revue Codex T-11, constat 5). L'échec est mémorisé par adresse : une
- * nouvelle adresse retente le chargement.
- */
-function CompanyAvatar({ company }: { company: Company }) {
-  const src = `/api/v1/companies/${company.id}/logo`
-  const [failedSrc, setFailedSrc] = useState<string | null>(null)
-  if (company.has_logo && failedSrc !== src) {
-    return (
-      <img
-        src={src}
-        onError={() => setFailedSrc(src)}
-        alt={`Logo de ${company.name}`}
-        className="h-12 w-12 shrink-0 rounded-full border border-slate-200 bg-white object-contain p-1"
-      />
-    )
-  }
-  const initials = company.name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0]?.toUpperCase())
-    .join('')
-  return (
-    <span aria-hidden="true" className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-indigo-50 font-bold text-indigo-800">
-      {initials}
-    </span>
-  )
-}
-
-/** Profils recherchés visibles directement dans la liste (filières en bleu, compétences en vert). */
-function ProfileBadges({ company }: { company: Company }) {
-  if (company.filieres.length === 0 && company.competences.length === 0) {
-    return <p className="mt-1 text-xs text-slate-600">Aucun profil recherché</p>
-  }
-  return (
-    <ul aria-label={`Profils recherchés par ${company.name}`} className="mt-1 flex flex-wrap gap-1">
-      {company.filieres.map((f) => (
-        <li key={`f-${f.id}`} className={`rounded-full px-2 py-0.5 text-xs ${f.active ? 'bg-indigo-50 text-indigo-800' : 'bg-slate-100 text-slate-600 line-through'}`}>
-          {f.label}
-        </li>
-      ))}
-      {company.competences.map((c) => (
-        <li key={`c-${c.id}`} className={`rounded-full px-2 py-0.5 text-xs ${c.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600 line-through'}`}>
-          {c.label}
-        </li>
-      ))}
-    </ul>
-  )
-}
 
 type Panel ={ kind: 'new' } | { kind: 'edit'; company: Company } | { kind: 'profiles'; company: Company } | null
 type Pending = { kind: 'reset' | 'deactivate'; company: Pick<Company, 'id' | 'name'>; eventId?: number } | null
@@ -74,13 +24,23 @@ type Pending = { kind: 'reset' | 'deactivate'; company: Pick<Company, 'id' | 'na
  */
 export default function CompaniesPage() {
   const { data: me } = useMe()
+  // Direction (T-62) : consultation seule, sans aucune donnée du compte ni commande ; jamais sans `companies.view`.
+  if (me?.role === 'direction') {
+    return me.permissions.includes('companies.view') ? <CompaniesConsultation /> : <p className="text-slate-600">Vous n’avez pas accès à cette page.</p>
+  }
+  return <CompaniesManagement />
+}
+
+/** Gestion (administrateur) et profils recherchés (CME) : inchangé. */
+function CompaniesManagement() {
+  const { data: me } = useMe()
   const canManage = me?.permissions.includes(COMPANIES_MANAGE) ?? false
   const canParticipants = me?.permissions.includes(PARTICIPANTS_MANAGE) ?? false
   const [tab, setTab] = useState<'participants' | 'all'>('participants')
   const showParticipants = canParticipants && tab === 'participants'
   const refreshEvents = useRefreshEvents()
   const [filters, setFilters] = useState<CompanyFilters>({ search: '', status: '', page: 1 })
-  const companies = useCompanies(filters)
+  const companies = useCompanies<Company>(filters, 'manage')
   const { action, refresh } = useCompanyMutations()
   const [panel, setPanel] = useState<Panel>(null)
   const [pending, setPending] = useState<Pending>(null)

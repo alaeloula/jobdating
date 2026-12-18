@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, apiRequest } from '../lib/api'
-import { clearClientSession } from './session'
+import { ApiError, apiRequest, nextSessionEpoch } from '../lib/api'
+import { clearClientSession, sessionTransition } from './session'
 import type { CurrentUser } from './types'
 
 export const meQueryKey = ['auth', 'me'] as const
@@ -47,21 +47,24 @@ export function useLogin() {
     // L'envoi contient le mot de passe saisi : il n'est pas conservé dans le cache des
     // mutations une fois l'écran de connexion fermé (revue Codex T-04, contre-revue).
     gcTime: 0,
-    mutationFn: async (input: LoginInput) => {
-      const response = await apiRequest<{ data: CurrentUser }>('/login', {
-        method: 'POST',
-        body: input,
-        silent: true,
-      })
-      return response.data
-    },
-    onSuccess: (user) => {
-      queryClient.setQueryData(sessionExpiredQueryKey, false)
-      queryClient.setQueryData(loggedOutQueryKey, false)
-      // L'utilisateur devient connecté : GuestOnly le dirige alors vers la page demandée
-      // ou son accueil (un seul chemin de navigation).
-      queryClient.setQueryData(meQueryKey, user)
-    },
+    // Changement de session à la file : envoi, puis identité installée, avant toute autre transition.
+    mutationFn: (input: LoginInput) =>
+      sessionTransition(async () => {
+        // Nouveau numéro AVANT d'envoyer la connexion : le serveur installe le cookie de la nouvelle session dès
+        // les en-têtes de sa réponse ; aucune opération de la session précédente ne peut plus partir avec lui
+        // (contre-revue 1 du code T-62, constat 1).
+        nextSessionEpoch()
+        const response = await apiRequest<{ data: CurrentUser }>('/login', {
+          method: 'POST',
+          body: input,
+          silent: true,
+        })
+        // Nouvelle identité : toutes les données du compte précédent sont purgées, et ses réponses encore en
+        // route ignorées (plan T-62 v1.3, § 3.1). L'utilisateur devient connecté : GuestOnly le dirige alors
+        // vers la page demandée ou son accueil (un seul chemin de navigation).
+        clearClientSession(queryClient, response.data, false)
+        return response.data
+      }),
   })
 }
 
@@ -70,21 +73,19 @@ export function useLogout() {
 
   return useMutation({
     gcTime: 0,
-    mutationFn: async () => {
-      try {
-        await apiRequest<void>('/logout', { method: 'POST', silent: true })
-      } catch (error) {
-        // 401 : le serveur n'a déjà plus de session, la déconnexion est effective.
-        if (error instanceof ApiError && error.status === 401) return
-        // Toute autre erreur (réseau, serveur) : la session peut être encore ouverte.
-        throw error
-      }
-    },
-    // Uniquement après une déconnexion confirmée par le serveur.
-    onSuccess: () => {
-      // Aucune donnée de l'utilisateur précédent ne reste en mémoire (requêtes et envois terminés :
-      // identifiant, mot de passe, identité renvoyée). La déconnexion en cours est gardée.
-      clearClientSession(queryClient, null, true)
-    },
+    // Changement de session à la file (contre-revue 2 du code T-62, constat 1).
+    mutationFn: () =>
+      sessionTransition(async () => {
+        try {
+          await apiRequest<void>('/logout', { method: 'POST', silent: true })
+        } catch (error) {
+          // 401 : le serveur n'a déjà plus de session, la déconnexion est effective. Toute autre erreur
+          // (réseau, serveur) : la session peut être encore ouverte.
+          if (!(error instanceof ApiError && error.status === 401)) throw error
+        }
+        // Uniquement après une déconnexion confirmée par le serveur : aucune donnée de l'utilisateur précédent
+        // ne reste en mémoire (requêtes et envois terminés : identifiant, mot de passe, identité renvoyée).
+        clearClientSession(queryClient, null, true)
+      }),
   })
 }

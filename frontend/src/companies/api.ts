@@ -16,6 +16,21 @@ export interface Recruiter {
   job_title: string | null
 }
 
+/** Fiche en consultation (Direction, T-62) : aucune donnée du compte. */
+export interface CompanyRead {
+  id: number
+  name: string
+  sector: RefValue | null
+  description: string | null
+  website: string | null
+  contact_name: string | null
+  contact_email: string | null
+  has_logo: boolean
+  filieres: RefValue[]
+  competences: RefValue[]
+  recruiters: Recruiter[]
+}
+
 export interface Company {
   id: number
   name: string
@@ -57,17 +72,33 @@ interface Paginated {
 
 const companiesKey = ['companies'] as const
 
-export function useCompanies(filters: CompanyFilters) {
+/** Projection lue : `manage` (administrateur, CME) ou `read` (Direction, sans données du compte). */
+export type CompanyProjection = 'manage' | 'read'
+
+/**
+ * Liste des entreprises. La projection fait partie de la clé (plan T-62 v1.3, § 3.1) : une réponse
+ * « gestion » d'un autre compte n'est jamais servie à une lecture en consultation, et inversement.
+ */
+export function useCompanies<T extends CompanyRead = Company>(filters: CompanyFilters, projection: CompanyProjection) {
   const params = new URLSearchParams()
   if (filters.search.trim()) params.set('search', filters.search.trim())
-  if (filters.status) params.set('status', filters.status)
+  if (filters.status && projection === 'manage') params.set('status', filters.status)
   if (filters.page > 1) params.set('page', String(filters.page))
   const query = params.toString()
 
   return useQuery({
-    queryKey: [...companiesKey, query],
-    queryFn: () => apiRequest<Paginated>(`/companies${query ? `?${query}` : ''}`),
+    queryKey: [...companiesKey, projection, query],
+    queryFn: ({ signal }) => apiRequest<{ data: T[]; meta: Paginated['meta'] }>(`/companies${query ? `?${query}` : ''}`, { signal }),
     placeholderData: keepPreviousData,
+  })
+}
+
+/** Fiche d'une entreprise en consultation (Direction). */
+export function useCompanySheet(id: number | null) {
+  return useQuery({
+    queryKey: [...companiesKey, 'read', 'sheet', id],
+    queryFn: ({ signal }) => apiRequest<{ data: CompanyRead }>(`/companies/${id}`, { signal }).then((r) => r.data),
+    enabled: id !== null,
   })
 }
 

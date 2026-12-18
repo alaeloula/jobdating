@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\CompaniesReadAccess;
 use App\Http\Middleware\EnsureSessionIsValid;
 use App\Http\Middleware\NoStore;
 use App\Http\Middleware\RejectHead;
@@ -43,6 +44,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'session.valid' => EnsureSessionIsValid::class,
             'no.store' => NoStore::class,
             'no.head' => RejectHead::class,
+            'companies.read' => CompaniesReadAccess::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

@@ -168,7 +168,7 @@ describe('Gardes de route', () => {
 
     await fillAndSubmit('compte@example.test', 'mot-de-passe-fictif')
 
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
   })
 
   it("renvoie vers l'accueil du rôle avec un message pour une page non autorisée", async () => {
@@ -183,7 +183,7 @@ describe('Gardes de route', () => {
     mockFetch({ '/api/v1/me': () => json(200, { data: fakeUser('direction') }) })
     renderApp('/')
 
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
     expect(screen.getByText('Lecture seule')).toBeInTheDocument()
   })
 
@@ -248,7 +248,7 @@ describe('Gardes de route', () => {
 
     await fillAndSubmit('compte@example.test', 'mot-de-passe-fictif')
 
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
     expect(screen.getByTestId('location')).toHaveTextContent('/pilotage?filtre=exemple')
   })
 
@@ -268,7 +268,7 @@ describe('Gardes de route', () => {
       const { queryClient } = renderApp('/login')
 
       await fillAndSubmit('compte@example.test', password)
-      expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
 
       // Après la connexion : l'écran de connexion est fermé, son envoi n'est plus conservé.
       await waitFor(() => expect(mutationsRetain(queryClient, password)).toBe(false))
