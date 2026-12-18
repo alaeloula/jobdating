@@ -4,7 +4,7 @@ import { useLogout, useMe } from '../auth/queries'
 import type { CurrentUser, FlashLocationState, RoleName } from '../auth/types'
 import { usePassagesSummary } from '../companies/myPassagesApi'
 import { CompanyEventCard } from '../pages/CompanyHomePage'
-import { CloseIcon, FileIcon, HomeIcon, ListIcon, LogoutIcon, MenuIcon, SearchIcon, UserIcon } from './icons'
+import { CloseIcon, FileIcon, HomeIcon, ListIcon, LogoutIcon, MeetingsIcon, MenuIcon, SearchIcon, UserIcon } from './icons'
 
 /** Permissions des liens de navigation (CDC 3.2). Le serveur reste seul juge des droits. */
 const AUDIT_VIEW = 'audit.view'
@@ -52,8 +52,9 @@ function navItems(user: CurrentUser): NavItem[] {
   if (user.role === 'apprenant') {
     return [
       { to: user.home, label: 'Ma journée', icon: HomeIcon, end: true },
-      // T-40 : « Mes passages » viendra avec JD-46 (après T-30).
       { to: '/ma-journee/entreprises', label: 'Entreprises', icon: ListIcon },
+      // T-40b (JD-46) : « Mes passages », entre « Entreprises » et « Mon CV » (barre du bas, téléphone et ordinateur).
+      { to: '/ma-journee/passages', label: 'Mes passages', icon: MeetingsIcon },
       { to: '/mon-cv', label: 'Mon CV', icon: FileIcon },
     ]
   }
@@ -408,7 +409,8 @@ function TabLink({ item }: { item: NavItem }) {
       to={item.to}
       end={item.end}
       className={({ isActive }) =>
-        `flex flex-col items-center gap-1 px-2 py-3 text-sm font-medium ${isActive ? 'text-indigo-700' : 'text-slate-600 hover:text-slate-900'}`
+        // T-40b : 4 onglets ; libellés sur une ligne à 375 px (police réduite sous 400 px seulement).
+        `flex flex-col items-center gap-1 whitespace-nowrap px-1 py-3 text-xs font-medium min-[400px]:px-2 min-[400px]:text-sm ${isActive ? 'text-indigo-700' : 'text-slate-600 hover:text-slate-900'}`
       }
     >
       {Icon && <Icon className="h-6 w-6" />}

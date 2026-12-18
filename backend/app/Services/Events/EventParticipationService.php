@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\EventCompany;
 use App\Models\EventLearner;
 use App\Models\Learner;
+use App\Models\Passage;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Learners\CompanySuggestions;
@@ -314,7 +315,16 @@ class EventParticipationService
             ->whereHas('company.user', fn ($u) => $u->whereNull('deactivated_at')->whereNull('deleted_at'))
             ->get();
         // Suggestions (T-45) calculées sur la seule liste déjà autorisée ; intersection uniquement.
-        $suggestions = $this->suggestions->for($learner, $rows->map(fn (EventCompany $row) => (int) $row->company_id)->values()->all());
+        $companyIds = $rows->map(fn (EventCompany $row) => (int) $row->company_id)->values()->all();
+        $suggestions = $this->suggestions->for($learner, $companyIds);
+        // « Rencontrée » (T-40b, DECISIONS 01/12) : au moins un passage NON ANNULÉ de CET apprenant avec
+        // l'entreprise, dans l'événement COURANT. Une seule lecture groupée, limitée à la liste déjà autorisée ;
+        // jamais l'évaluation ni la finalisation (plan T-40b v1.2, § 2.2).
+        $met = array_flip(Passage::query()->counted()
+            ->where('passages.learner_id', $learner->id)
+            ->where('passages.event_id', $event->id)
+            ->whereIn('passages.company_id', $companyIds === [] ? [0] : $companyIds)
+            ->distinct()->pluck('passages.company_id')->map(fn ($id) => (int) $id)->all());
 
         $companies = $rows
             // Suggérées d'abord, puis nom sans accents ni majuscules, puis identifiant (ordre stable).
@@ -331,6 +341,7 @@ class EventParticipationService
                 'table_label' => $row->table_label,
                 'suggested' => isset($suggestions[$row->company_id]),
                 'reasons' => $suggestions[$row->company_id] ?? ['filiere' => null, 'competences' => []],
+                'met' => isset($met[$row->company_id]),
             ])->values()->all();
 
         return [

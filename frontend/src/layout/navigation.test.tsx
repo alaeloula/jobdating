@@ -69,7 +69,8 @@ describe('Navigation par rôle', () => {
     ['direction', ['Tableau de bord', 'Programme de la journée', 'Apprenants']],
     // T-33 : « Mes passages » ; « Profil entreprise » reste dans la barre latérale (téléphone : « Mon compte »).
     ['entreprise', ['Accueil', 'Apprenants', 'Mes passages', 'Profil entreprise']],
-    ['apprenant', ['Ma journée', 'Entreprises', 'Mon CV']],
+    // T-40b : « Mes passages » entre « Entreprises » et « Mon CV ».
+    ['apprenant', ['Ma journée', 'Entreprises', 'Mes passages', 'Mon CV']],
   ] as [RoleName, string[]][])('%s : liens dans l’ordre des maquettes, écrans existants seulement', async (role, expected) => {
     renderAs(role)
     expect(await navLinks()).toEqual(expected)

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router'
 import { useMyLearnerEvent } from '../events/api'
 import { GridGlyph, ListGlyph } from '../companies/ui'
 import { LearnerCompanyCard, LearnerCompanyRow, SuggestedCount } from '../learner/LearnerCompanyCard'
-import { MISSING, applyFilters, floorOptions, normalize, sectorOptions, type FilterOption } from '../learner/companyFilters'
+import { MISSING, applyFilters, floorOptions, normalize, readMetFilter, sectorOptions, type FilterOption } from '../learner/companyFilters'
 
 const select = 'mt-1 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2'
 const button = 'min-h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50'
@@ -47,6 +47,9 @@ export default function LearnerCompaniesPage() {
   const q = params.get('q') ?? ''
   const sector = readFilter(params.get('secteur'), 's:')
   const floor = readFilter(params.get('etage'), 'f:')
+  // T-40b : « Rencontre » ; une valeur inconnue vaut « Toutes » (retirée de l'adresse ci-dessous).
+  const rawMet = params.get('rencontre')
+  const met = readMetFilter(rawMet)
 
   // Ouverte depuis le bas de « Ma journée » (« Tout voir ») : on part du haut, où sont la recherche et les filtres.
   useEffect(() => {
@@ -57,9 +60,9 @@ export default function LearnerCompaniesPage() {
   const companies = useMemo(() => day.data?.companies ?? [], [day.data])
   const sectors = useMemo(() => sectorOptions(companies), [companies])
   const floors = useMemo(() => floorOptions(companies), [companies])
-  const shown = useMemo(() => applyFilters(companies, { q, sector, floor }), [companies, q, sector, floor])
+  const shown = useMemo(() => applyFilters(companies, { q, sector, floor, met }), [companies, q, sector, floor, met])
   const suggestedCount = companies.filter((c) => c.suggested).length
-  const filtered = q.trim() !== '' || sector !== '' || floor !== ''
+  const filtered = q.trim() !== '' || sector !== '' || floor !== '' || met !== ''
 
   // Constat 2 de la revue du plan : valeurs inconnues retirées seulement après une lecture RÉUSSIE avec
   // un événement ; la recherche et les filtres encore valides sont gardés ; rien pendant un chargement,
@@ -81,10 +84,14 @@ export default function LearnerCompaniesPage() {
       next.delete('etage')
       changed = true
     }
+    if (rawMet !== null && met === '') {
+      next.delete('rencontre')
+      changed = true
+    }
     if (changed) setParams(next, { replace: true })
-  }, [ready, sector, floor, sectors, floors, params, setParams])
+  }, [ready, sector, floor, sectors, floors, rawMet, met, params, setParams])
 
-  const update = (key: 'q' | 'secteur' | 'etage', value: string) => {
+  const update = (key: 'q' | 'secteur' | 'etage' | 'rencontre', value: string) => {
     const next = new URLSearchParams(params)
     if (value === '') next.delete(key)
     else next.set(key, value)
@@ -135,7 +142,7 @@ export default function LearnerCompaniesPage() {
                 className="mt-1 block w-full rounded-xl border border-slate-300 px-3 py-2"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <div className="min-w-0">
                 <label htmlFor="company-sector" className="block text-sm font-semibold text-slate-700">
                   Secteur
@@ -160,6 +167,16 @@ export default function LearnerCompaniesPage() {
                       {o.value === MISSING ? o.label : `Étage ${o.label}`}
                     </option>
                   ))}
+                </select>
+              </div>
+              <div className="col-span-2 min-w-0 sm:col-span-1">
+                <label htmlFor="company-met" className="block text-sm font-semibold text-slate-700">
+                  Rencontre
+                </label>
+                <select id="company-met" value={met} onChange={(e) => update('rencontre', e.target.value)} className={select}>
+                  <option value="">Toutes</option>
+                  <option value="oui">Rencontrées</option>
+                  <option value="non">Pas encore rencontrées</option>
                 </select>
               </div>
             </div>

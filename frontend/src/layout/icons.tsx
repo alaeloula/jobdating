@@ -52,6 +52,16 @@ export function ListIcon(props: IconProps) {
   )
 }
 
+/** Rencontres passées (onglet « Mes passages » de l'apprenant, T-40b). */
+export function MeetingsIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8.5 12 2.5 2.5 4.5-5" />
+    </Svg>
+  )
+}
+
 /** Loupe (onglet « Apprenants » de l'entreprise, entreprise-02). */
 export function SearchIcon(props: IconProps) {
   return (
