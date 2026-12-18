@@ -14,7 +14,7 @@ import CompanyLearnersPage from './pages/CompanyLearnersPage'
 import EventsPage from './pages/EventsPage'
 import FollowUpsPage from './pages/FollowUpsPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
-import HomePage from './pages/HomePage'
+import DashboardPage from './pages/DashboardPage'
 import LearnerCompaniesPage from './pages/LearnerCompaniesPage'
 import LearnerDayPage from './pages/LearnerDayPage'
 import MyCvPage from './pages/MyCvPage'
@@ -64,7 +64,8 @@ export default function AppRoutes() {
           <Route element={<AppLayout />}>
             <Route path="/profil" element={<ProfilePage />} />
             <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>
-              <Route path="/pilotage" element={<HomePage title="Tableau de bord de pilotage" />} />
+              {/* Tableau de bord (T-62) : vue globale de l'événement courant, relue toutes les 60 s. */}
+              <Route path="/pilotage" element={<DashboardPage />} />
               <Route path="/apprenants" element={<LearnersPage />} />
             </Route>
             <Route element={<RequireAuth roles={['administrateur']} />}>
@@ -76,11 +77,13 @@ export default function AppRoutes() {
             </Route>
             <Route element={<RequireAuth roles={['administrateur', 'cme']} />}>
               <Route path="/referentiels" element={<ReferentialsPage />} />
-              <Route path="/entreprises" element={<CompaniesPage />} />
               <Route path="/emplacements" element={<LocationsPage />} />
               <Route path="/cv" element={<CvPage />} />
-              {/* Statistiques (T-60) : administrateur et CME ; Direction : T-62. */}
+            </Route>
+            {/* Statistiques (T-60) et Entreprises (T-11) : administrateur et CME ; Direction en lecture (T-62). */}
+            <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>
               <Route path="/statistiques" element={<StatsPage />} />
+              <Route path="/entreprises" element={<CompaniesPage />} />
             </Route>
             {/* Suivi des passages (T-44) : administrateur et CME (gestion), Direction (lecture). */}
             <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>

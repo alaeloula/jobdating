@@ -4,9 +4,9 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
 import { useMe } from '../auth/queries'
-import { clearClientSession, logoutOtherAccount } from '../auth/session'
+import { clearClientSession, logoutOtherAccount, sessionTransition } from '../auth/session'
 import type { LoginLocationState } from '../auth/types'
-import { ApiError, apiRequest } from '../lib/api'
+import { ApiError, apiRequest, nextSessionEpoch } from '../lib/api'
 import {
   Alert,
   NewPasswordFields,
@@ -41,16 +41,23 @@ export default function ResetPasswordPage() {
     setSubmitError(null)
     setPending(true)
     try {
-      if (currentUser) await logoutOtherAccount(queryClient)
-      const response = await apiRequest<{ message: string }>('/password/reset', {
-        method: 'POST',
-        body: { token: link.token, ...values },
-        silent: true,
+      const token = link.token
+      // Changement de session à la file (contre-revue 2 du code T-62, constat 1).
+      const response = await sessionTransition(async () => {
+        if (currentUser) await logoutOtherAccount(queryClient)
+        // Changement d'identité côté serveur : nouveau numéro AVANT l'envoi (contre-revue 1 du code T-62, constat 1).
+        nextSessionEpoch()
+        const reply = await apiRequest<{ message: string }>('/password/reset', {
+          method: 'POST',
+          body: { token, ...values },
+          silent: true,
+        })
+        // Les sessions du compte sont fermées par le serveur : plus aucune donnée en mémoire.
+        clearClientSession(queryClient, null, true)
+        return reply
       })
       link.clear()
       reset()
-      // Les sessions du compte sont fermées par le serveur : plus aucune donnée en mémoire.
-      clearClientSession(queryClient, null, true)
       const state: LoginLocationState = { notice: response.message }
       navigate('/login', { replace: true, state })
     } catch (error) {

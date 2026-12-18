@@ -283,7 +283,10 @@ function Body({
     setLabels((book) => mergeLabels(book, labelsOf(p.evaluation)))
   }
   // … et par les valeurs proposées : tout libellé vu dans les options est connu avant même la sauvegarde.
-  const [optionsFrom, setOptionsFrom] = useState(options.data)
+  // Départ à `undefined` : des options DÉJÀ en mémoire à l'ouverture (réouverture de l'écran) sont reprises
+  // aussi. Sans elles, « Autre » n'était pas reconnue (`is_other`) et une réponse arrivée entre la frappe et
+  // l'enregistrement vidait son texte avant l'envoi (échec intermittent de l'e2e, 18/12).
+  const [optionsFrom, setOptionsFrom] = useState<typeof options.data>(undefined)
   if (optionsFrom !== options.data) {
     setOptionsFrom(options.data)
     if (options.data) {

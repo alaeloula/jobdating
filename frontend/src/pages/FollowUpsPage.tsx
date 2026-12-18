@@ -38,7 +38,10 @@ import {
   type Sort,
   type StatusValue,
 } from '../followups/api'
-import { ApiError } from '../lib/api'
+import { ApiError, currentSessionEpoch, isStaleSession } from '../lib/api'
+import { outcomeOf, useAutoRefresh } from '../lib/autoRefresh'
+import { useEditingFlag } from '../lib/editing'
+import UpdatedAt from '../lib/UpdatedAt'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
 import MultiSelect, { type Choice } from '../stats/MultiSelect'
 
@@ -72,6 +75,9 @@ export default function FollowUpsPage() {
   const [params, setParams] = useSearchParams()
   const state = stateFrom(params)
   const list = useFollowUps(state)
+  // Actualisation automatique de la LISTE seulement (plan T-62 v1.3, décision 10) : la fiche ouverte n'est
+  // jamais relue automatiquement ; aucune relecture pendant une saisie déclarée ou un champ actif.
+  useAutoRefresh({ enabled: true, refresh: async () => outcomeOf([await list.refetch({ cancelRefetch: false })]) })
 
   const go = (patch: Partial<FollowUpState>, keepPage = false) => {
     const next = { ...state, ...patch }
@@ -88,6 +94,9 @@ export default function FollowUpsPage() {
             Suivi des passages
           </h1>
           <p className="mt-1 text-sm text-slate-600">Choix du jour J, entretien complémentaire et suivi de l’équipe CME. La liste et l’export utilisent les mêmes filtres.</p>
+          <p className="mt-1">
+            <UpdatedAt at={list.dataUpdatedAt} />
+          </p>
         </div>
         <div className="flex flex-wrap items-start gap-2">
           {hasFilters(state) && (
@@ -252,7 +261,7 @@ function Loaded({ query, children }: { query: UseQueryResult<FollowUpList>; chil
       {query.isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
           <AlertGlyph className="h-4 w-4 shrink-0" />
-          <span>Actualisation impossible : vous voyez la dernière liste chargée pour ces filtres.</span>
+          <span>Actualisation impossible : vous voyez la dernière liste chargée pour ces filtres. Nouvel essai automatique à la prochaine actualisation.</span>
           <button type="button" onClick={() => void query.refetch()} className="cursor-pointer font-semibold underline">
             Réessayer
           </button>
@@ -529,6 +538,8 @@ function PassageDialog({ id, listed, listFetching, onClose }: { id: string; list
                 <p className="text-sm text-slate-500">
                   {d.learner.filiere} · {d.learner.campus} · {dateTime(d.started_at)} · {d.event.name}
                 </p>
+                {/* Fiche jamais relue automatiquement (T-62, décision 10) : heure de SA lecture. */}
+                <UpdatedAt at={query.dataUpdatedAt} label="Lu à" />
               </>
             ) : (
               <p className="text-lg font-bold text-slate-900">Suivi du passage</p>
@@ -647,6 +658,8 @@ function StatusEditor({ d, canManage, reread }: { d: FollowUpDetailResponse; can
   const stored = `${d.revision}-${d.status.value}-${storedType}`
   const [seen, setSeen] = useState({ key: stored, status: d.status.value as StatusValue, type: storedType })
   const [remote, setRemote] = useState(false)
+  // Édition en cours (T-62) : statut ou type modifié non enregistré, ou envoi en attente → pas d'actualisation.
+  useEditingFlag(canManage && (pending || choice !== d.status.value || (choice === 'concluant' && typeId !== storedType)))
   if (seen.key !== stored) {
     const untouched = choice === seen.status && (choice !== 'concluant' || typeId === seen.type)
     const same = choice === d.status.value && (choice !== 'concluant' || typeId === storedType)
@@ -683,12 +696,16 @@ function StatusEditor({ d, canManage, reread }: { d: FollowUpDetailResponse; can
     setMessage(null)
     setConflictCount(null)
     const detailKey = [...FOLLOW_UPS_KEY, 'detail', String(d.id)]
+    // Session au départ : une opération d'une session précédente se termine SANS aucun effet (message,
+    // relecture) sur la session suivante (revue du code T-62, constat 2).
+    const epoch = currentSessionEpoch()
     let conflict = false
     try {
       const saved = await changeStatus(d.id, { status: choice, opportunity_type_id: newType, expected_revision: d.revision, expected_status: d.status.value })
       queryClient.setQueryData(detailKey, saved.data)
       setMessage({ tone: 'ok', text: 'Statut enregistré.' })
     } catch (e) {
+      if (isStaleSession(e)) return
       // 409 : le suivi a changé depuis l'affichage ; on relit l'état courant, sans rejouer l'écriture.
       if (e instanceof ApiError && e.status === 409) {
         conflict = true
@@ -696,6 +713,7 @@ function StatusEditor({ d, canManage, reread }: { d: FollowUpDetailResponse; can
         void queryClient.refetchQueries({ queryKey: detailKey, exact: true })
       } else setMessage({ tone: 'error', text: errorText(e, 'Le statut n’a pas pu être enregistré.') })
     } finally {
+      if (epoch === currentSessionEpoch()) {
       setPending(false)
       // Liste, compteurs, bandeau et détail relus après chaque essai (plan, § 3). Après un 409, le détail est
       // relu UNE fois, par la relecture ci-dessus : la relecture générale ne l'annule pas (contre-revue 2, constat 2).
@@ -703,6 +721,7 @@ function StatusEditor({ d, canManage, reread }: { d: FollowUpDetailResponse; can
         queryKey: FOLLOW_UPS_KEY,
         predicate: (q) => !conflict || JSON.stringify(q.queryKey) !== JSON.stringify(detailKey),
       })
+      }
     }
   }
 
@@ -902,24 +921,30 @@ function Comments({ d, canManage }: { d: FollowUpDetailResponse; canManage: bool
   const addButton = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Nouveau commentaire en cours de rédaction ou d'envoi (T-62) : pas d'actualisation.
+  useEditingFlag(text.trim() !== '' || pending)
   const reread = () => void queryClient.invalidateQueries({ queryKey: FOLLOW_UPS_KEY })
 
   const add = async () => {
     if (pending || text.trim() === '') return
     setPending(true)
     setError(null)
+    const epoch = currentSessionEpoch()
     try {
       await addComment(d.id, text.trim())
       setText('')
     } catch (e) {
-      setError(errorText(e, 'Le commentaire n’a pas pu être ajouté.'))
+      if (!isStaleSession(e)) setError(errorText(e, 'Le commentaire n’a pas pu être ajouté.'))
     } finally {
+      // Opération d'une session précédente : aucun effet (revue du code T-62, constat 2).
+      if (epoch === currentSessionEpoch()) {
       // Pendant l'envoi, le champ est en lecture seule et « Ajouter » garde le focus (`aria-disabled`) ; à la
       // réponse, le focus va au champ si l'utilisateur n'est pas passé ailleurs (contre-revues 4 et 5, constat 1/2).
       const stayed = focusStayedOn([newField.current, addButton.current])
       flushSync(() => setPending(false))
       if (stayed) newField.current?.focus()
       reread()
+      }
     }
   }
 
@@ -978,6 +1003,8 @@ function CommentItem({ passage, c, onDone, onGone }: { passage: number; c: Comme
   const [text, setText] = useState(c.body)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // « Corriger » ou « Supprimer » ouvert, dès l'ouverture et avant toute frappe (T-62) : pas d'actualisation.
+  useEditingFlag(mode !== 'view' || pending)
   const editButton = useRef<HTMLButtonElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
   const editField = useRef<HTMLTextAreaElement>(null)
@@ -994,13 +1021,16 @@ function CommentItem({ passage, c, onDone, onGone }: { passage: number; c: Comme
     if (pending || (kind === 'edit' && text.trim() === '')) return
     setPending(true)
     setError(null)
+    const epoch = currentSessionEpoch()
     let ok = false
     try {
       await action()
       ok = true
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 404 ? 'Ce commentaire n’existe plus : il a été supprimé entre-temps.' : errorText(e, fallback))
+      if (!isStaleSession(e)) setError(e instanceof ApiError && e.status === 404 ? 'Ce commentaire n’existe plus : il a été supprimé entre-temps.' : errorText(e, fallback))
     } finally {
+      // Opération d'une session précédente : aucun effet (revue du code T-62, constat 2).
+      if (epoch === currentSessionEpoch()) {
       // Mesuré AVANT le retour en lecture, qui retire les contrôles de l'opération (contre-revue 5, constat 2).
       const stayed = focusStayedOn(kind === 'edit' ? [editField.current, saveEdit.current] : [confirmDelete.current, keepComment.current])
       flushSync(() => {
@@ -1013,6 +1043,7 @@ function CommentItem({ passage, c, onDone, onGone }: { passage: number; c: Comme
         else (kind === 'edit' ? editField : keepComment).current?.focus()
       }
       onDone()
+      }
     }
   }
 

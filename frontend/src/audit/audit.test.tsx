@@ -108,7 +108,7 @@ describe('Journal d’audit', () => {
     const calls = mockApi(user('cme', []))
     renderAt('/journal-audit')
 
-    expect(await screen.findByRole('heading', { name: 'Tableau de bord de pilotage' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Tableau de bord' })).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent("Vous n'avez pas accès à cette page.")
     expect(screen.queryByRole('link', { name: 'Journal d’audit' })).not.toBeInTheDocument()
     expect(calls.some((u) => u.startsWith('/api/v1/audit-logs'))).toBe(false)

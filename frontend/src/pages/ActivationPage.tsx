@@ -4,9 +4,9 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
 import { useMe } from '../auth/queries'
-import { clearClientSession, logoutOtherAccount } from '../auth/session'
+import { clearClientSession, logoutOtherAccount, sessionTransition } from '../auth/session'
 import type { CurrentUser } from '../auth/types'
-import { ApiError, apiRequest } from '../lib/api'
+import { ApiError, apiRequest, nextSessionEpoch } from '../lib/api'
 import {
   Alert,
   EmailLinkForm,
@@ -42,18 +42,25 @@ export default function ActivationPage() {
     setSubmitError(null)
     setPending(true)
     try {
-      // Décision B : un autre compte connecté ici est d'abord déconnecté (le serveur le fait aussi).
-      if (currentUser) await logoutOtherAccount(queryClient)
-      const response = await apiRequest<{ data: CurrentUser }>('/activation', {
-        method: 'POST',
-        body: { token: link.token, ...values },
-        silent: true,
+      const token = link.token
+      // Changement de session à la file, jusqu'à l'identité installée (contre-revue 2 du code T-62, constat 1).
+      const user = await sessionTransition(async () => {
+        // Décision B : un autre compte connecté ici est d'abord déconnecté (le serveur le fait aussi).
+        if (currentUser) await logoutOtherAccount(queryClient)
+        // L'activation ouvre une session : nouveau numéro AVANT l'envoi (contre-revue 1 du code T-62, constat 1).
+        nextSessionEpoch()
+        const response = await apiRequest<{ data: CurrentUser }>('/activation', {
+          method: 'POST',
+          body: { token, ...values },
+          silent: true,
+        })
+        // Nouvelle identité : aucune donnée du compte précédent ne reste en mémoire.
+        clearClientSession(queryClient, response.data, false)
+        return response.data
       })
       link.clear()
       reset()
-      // Nouvelle identité : aucune donnée du compte précédent ne reste en mémoire.
-      clearClientSession(queryClient, response.data, false)
-      navigate(response.data.home, { replace: true })
+      navigate(user.home, { replace: true })
     } catch (error) {
       if (error instanceof ApiError && error.status === 410) {
         link.invalidate()

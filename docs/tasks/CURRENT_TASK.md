@@ -1,33 +1,40 @@
-# Tâche courante – T-65 (JD-52) : opportunité à choix unique
+# Tâche courante – T-62 (JD-42) : espace Direction en lecture seule et actualisation automatique
 
-Branche : `feature/T-65-opportunite-unique` (base `develop`, `3b8b2b2`).
+Branche prévue : `feature/T-62-direction` (base `develop`, `e309979`).
 
-Pas de `US-XXX.md` : ce fichier sert de référence (processus du 14/11). Sprint **S6 – Suivi de la journée et mise en ligne**. **À faire en premier** : change la saisie du jour J (événement du 25/12).
+Pas de `US-XXX.md` : ce fichier sert de référence (processus du 14/11). Sprint **S6**. Tâche suivante : T-40b.
 
 ## Références
 
-- DECISIONS **16/12 « Opportunité : un seul choix »** (retour de l'équipe du 16/12) : un seul choix parmi **Stage de pré-embauche**, **Emploi (CDI / CDD)** et **Autre** ; « Autre » affiche un texte **facultatif** (150 caractères au plus), vidé si on change de choix ; **Alternance** et **Freelance / mission** désactivées ; le **type final** du suivi (T-44) n'utilise plus que ces 3 valeurs ; évaluations existantes à plusieurs opportunités : une seule gardée, n'importe laquelle.
-- CDC V2 : **ENT-05** rubrique 2 (« Choix multiple, affiché si Retenu ou À l'étude » — **remplacé** par la décision), **RG-EVA-02** (tous les champs facultatifs), **RG-EVA-07** (rubrique masquée et vidée si « Non retenu »), **RG-EVA-08** (référentiel administré, ADM-09), modèle 8.2 (`evaluation_opportunities`), STAT (répartition des opportunités), PC-23 (libellés).
-- DECISIONS 16/11 « Référentiels » (aucune valeur supprimée : désactivée ou libellé corrigé) ; 04/12 « Grille d'évaluation : effets automatiques » (opportunités vidées si la suite devient « Non retenu » ou est retirée) ; 15/12 « Suivi des passages (T-44) » (type final).
+- CDC V2 **3.1 « Direction (lecture seule) »** : suivre le JobDating sans intervenir ; consultation du tableau de bord global, des statistiques par entreprise et par apprenant, du programme, des entreprises, des apprenants (fiches et CV validés), des passages, évaluations et commentaires ; **export Excel** avec les mêmes filtres que l'administrateur ; **aucun bouton d'action** ; consultations de CV et exports tracés.
+- CDC **3.2** (matrice des droits, colonne Direction), **5.2 STAT-01** (tableau de bord général), RG-ACC-01 à 04.
+- DECISIONS **16/12 « Actualisation automatique »** : Statistiques, Tableau de bord et Suivi des passages relus **toutes les 60 s**, seulement si l'onglet est visible, **jamais pendant une saisie**.
+- Choix de l'utilisateur du 17/12 : le Tableau de bord (`/pilotage`) affiche la **vue globale des statistiques** ; la page **Entreprises** est ouverte à la Direction **en lecture seule**.
 - Code existant :
-  - référentiel `opportunity_types` (`seed_key`, `active`, `position`), `ReferentialsSeeder::OPPORTUNITIES`, écran des référentiels (`frontend/src/referentials`) ;
-  - grille : `evaluation_opportunities`, `EvaluationService` (`opportunity_ids`, sauvegarde automatique avec `save_id`), `EvaluationGrid.tsx`, `useEvaluationAutosave.ts`, `evaluationApi.ts` ;
-  - lecture : `EvaluationResource`, « Mes passages » de l'entreprise (`CompanyPassageList`, `MyPassageRowResource`), fiche du suivi (T-44) ;
-  - statistiques (`StatsService`, filtre « opportunité », graphiques) et exports (`StatsExport`, `CompanyPassagesExport`, `FollowUpExport`) ;
-  - suivi T-44 : `FollowUpStatusService` (type final parmi les opportunités actives).
+  - permissions de la Direction déjà prévues (`Role::Direction` : `dashboard.global`, `stats.companies`, `stats.learners`, `evaluations.view`, `exports.create`, `companies.view`, `follow_up.view`, …) ;
+  - routes `/stats/*` réservées aux rôles administrateur et CME (`role:administrateur|cme`, commentaire « Direction : T-62 ») ; écran `/statistiques` (`StatsPage.tsx`, `stats/`) masqué pour la Direction ;
+  - `/pilotage` : page vide (`HomePage.tsx`) pour l'administrateur, la CME et la Direction ;
+  - entreprises : routes de lecture réservées à `companies.manage` ou `companies.profiles_manage` ; écran `CompaniesPage.tsx` (administrateur, CME) ;
+  - suivi des passages (T-44) déjà en lecture pour la Direction (`FollowUpsPage.tsx`).
 
-## Points à trancher (proposés le 16/12) — **validés le 16/12**, tels que proposés
+## Points à trancher (proposés le 17/12) — **validés le 17/12**, tels que proposés
 
-1. **Stockage** : remplacer la table `evaluation_opportunities` par deux colonnes de `evaluations` — `opportunity_type_id` (facultatif) et `opportunity_other` (texte, 150 caractères, rempli seulement avec « Autre ») — avec reprise des données existantes, puis suppression de la table ? (Alternative : garder la table avec une contrainte « une seule ligne par évaluation » ; plus de code à garder, moins clair.)
-2. **Reconnaître « Autre »** : par sa clé fixe `opportunity.autre` (le libellé reste modifiable à l'écran des référentiels) ?
-3. **Référentiel des opportunités** : il reste administrable (libellé, ordre, désactivation, **ajout**) comme aujourd'hui ? Une valeur ajoutée par l'administrateur s'affiche comme une option de plus, sans texte libre. Ou bien on **verrouille** la liste aux 3 valeurs (plus d'ajout) ?
-4. **Désactivation d'Alternance et de Freelance** : par une **migration de données** (et le seeder ne les recrée plus actives), pour qu'elle s'applique aussi à la future base de production ? Elles restent lisibles sur les anciennes évaluations (décision du 16/11).
-5. **Écran de la grille** : la rubrique devient des **boutons radio** (un seul choix, avec possibilité de **désélectionner** puisque le champ est facultatif) ; « Autre » choisi → champ texte avec compteur « n / 150 », enregistré par la sauvegarde automatique (pas d'enregistrement à chaque frappe : même rythme que le commentaire de la grille) ?
-6. **Effets automatiques** : la suite devient « Non retenu » ou est retirée → l'opportunité **et** le texte « Autre » sont vidés (RG-EVA-07, décision du 04/12) ; une opportunité autre qu'« Autre » → texte vidé ?
-7. **Type final du suivi (T-44)** : les mêmes 3 valeurs, **sans** texte libre pour « Autre » (les commentaires de l'équipe CME servent à préciser) ? Un type final déjà enregistré sur une valeur désactivée reste affiché (décision 5 de T-44).
-8. **Lecture** : l'opportunité s'affiche « Autre : *texte* » (ou « Autre » si vide) dans « Mes passages » de l'entreprise, la fiche du suivi, et les exports (une seule colonne « Opportunité »). Jamais visible par l'apprenant (inchangé).
-9. **Statistiques** : la répartition des opportunités compte désormais **une** opportunité par évaluation ; « Autre » est une catégorie, sans le détail des textes ; le filtre « opportunité » devient un filtre sur cette valeur unique (choix multiple de valeurs conservé dans le filtre) ?
-10. **Reprise des données existantes** : une évaluation à plusieurs opportunités garde **la première dans l'ordre du référentiel** (règle simple et reproductible) ; la reprise est journalisée dans le résumé de la migration, pas dans le journal d'audit ?
-11. **Hors périmètre** : la saisie ne change pas pour les autres rubriques ; aucun changement pour l'apprenant ; aucune nouvelle permission.
+1. **Statistiques pour la Direction** : ouvrir les routes `/stats/*` et l'export des statistiques au rôle Direction (mêmes permissions qu'aujourd'hui) ; menu « Statistiques » affiché pour la Direction. Rien ne change pour l'administrateur et la CME.
+2. **Tableau de bord `/pilotage`** (administrateur, CME, Direction) : reprend la **vue globale** des statistiques (compteurs, répartitions, classements), filtrée sur **l'événement en cours** (ou le dernier événement s'il n'y en a pas en cours), avec un lien « Voir les statistiques détaillées » qui ouvre `/statistiques` avec ce filtre. Pas de barre de filtres sur le tableau de bord. Les **alertes STAT-06** restent pour T-42.
+3. **Entreprises pour la Direction** : liste et fiche en **lecture seule** (`/entreprises`), sans bouton (création, modification, logo, désactivation, mot de passe, import) ; côté serveur, lecture ouverte au rôle Direction avec `companies.view`, sans élargir l'entreprise ni l'apprenant (qui ont aussi `companies.view` pour leur propre périmètre). La Direction ne voit **ni l'identifiant de connexion, ni l'état du compte, ni l'e-mail de connexion** de l'entreprise (gestion des comptes interdite, CDC 3.1) ; elle voit le nom, le logo, les profils recherchés, les filières et les contacts publics de la fiche.
+4. **Actualisation automatique (60 s)** sur Statistiques, Tableau de bord et Suivi des passages, pour **tous les rôles** qui ont ces écrans :
+   - seulement si l'onglet est **visible** ; au retour sur l'onglet, une relecture immédiate si la dernière date de plus de 60 s ;
+   - **jamais pendant une saisie** : pause tant qu'une fenêtre ou un volet de modification est ouvert (statut, commentaire du suivi) ou qu'un champ de recherche a le focus ; reprise ensuite ;
+   - jamais de « clignotement » : les chiffres affichés restent jusqu'à la nouvelle réponse ; une relecture en échec garde les chiffres et affiche discrètement « Actualisation impossible, nouvel essai dans 60 s » ;
+   - indication discrète « Mis à jour à hh:mm » ;
+   - les volets de détail (entreprise, apprenant) se relisent aussi, avec les protections existantes (aucun ancien chiffre présenté comme à jour) ; **précision du 17/12** (après la 2e contre-revue du plan) : la **fiche du suivi ouverte ne se relit pas seule**, seule la liste du suivi se relit.
+5. **Lecture seule partout pour la Direction** : vérification écran par écran qu'aucun bouton d'action n'apparaît (Statistiques, Tableau de bord, Entreprises, Apprenants, fiche et CV, Programme, Suivi des passages) ; les droits restent vérifiés par le serveur (tests des 5 rôles).
+6. **Journal** : les exports et consultations de CV de la Direction sont déjà tracés (T-21, T-61) ; aucun nouvel événement d'audit.
+7. **Hors périmètre** : alertes STAT-06 (T-42), notifications (T-41), conventions de partenariat (T-66), aucune nouvelle permission, aucune nouvelle dépendance (actualisation par TanStack Query, déjà présent).
 
-Précision de la validation du 16/12 : point 3 — le référentiel des opportunités **reste administrable** (libellé, ordre, désactivation, ajout).
+## Critères d'acceptation
+
+- La Direction se connecte sur `/pilotage` et voit la vue globale de l'événement en cours ; elle ouvre Statistiques (3 onglets, volets, export Excel), Entreprises, Apprenants, Programme et Suivi des passages, **sans aucun bouton d'action**.
+- Les routes d'écriture restent refusées à la Direction (403) ; l'entreprise et l'apprenant n'obtiennent rien de plus.
+- Les trois écrans se relisent seuls toutes les 60 s quand l'onglet est visible, jamais pendant une saisie, sans effacer les chiffres affichés.
+- Tests serveur (droits des 5 rôles, champs masqués) et écran (actualisation : minuterie, onglet caché, saisie en cours, échec), mutations, recette navigateur sur données fictives à 1280 et 375 px.

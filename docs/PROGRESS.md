@@ -1152,3 +1152,57 @@ Suite serveur complète (17/12), lancée seule : **1 005 tests réussis** (6 486
 CI de la PR #37 : le test « mode Modifier… » (`evaluation.test.tsx`, déjà cité en **E-08**) a dépassé l'attente par défaut (1 s) à la réouverture de l'écran, réussi en local ; délai porté à 5 s pour cette attente. Nouvel échec sur la CI (délai du test dépassé) : à la réouverture, la page revient sur la liste (reproduit 1 fois sur environ 50 en local, après le test « Entretien complémentaire »). Le test attend désormais que la liste soit entièrement chargée avant de rouvrir, puis vérifie l'adresse avant la grille. Correction confirmée par la CI suivante, où le même défaut est apparu dans « scénario B » : protection commune (`reopen`) appliquée aux trois tests qui rouvrent l'écran depuis la liste.
 
 CI backend : tous les tests réussis, mais `composer audit` en échec (26 alertes publiées les 16 et 17/12). Mise à jour de sécurité acceptée le 17/12 : `guzzlehttp/guzzle` 7.18.0 → 7.19.1 (et `guzzlehttp/psr7` 2.13.8), `symfony/error-handler`, `http-foundation`, `http-kernel`, `mailer`, `mime`, `routing` v7.4.26 → v7.4.27 ; aucune nouvelle dépendance. `composer audit` sans alerte, PHPStan sans erreur, tests ciblés (Auth, Passwords, Cv, Exports, Authorization) **374 réussis**.
+
+## 2026-12-17 — T-62 (JD-42) : espace Direction en lecture seule et actualisation automatique
+
+Branche `feature/T-62-direction` (base `develop` `e309979`). Tâche `docs/tasks/CURRENT_TASK.md` (7 points validés le 17/12). Plan `docs/tasks/PLAN-T-62.md` **v1.3** : revue Codex du plan (« Plan à revoir »), puis deux contre-revues (« Plan à revoir ») ; choix de l'utilisateur : dernier événement par date (archives comprises), carnet complet des recruteurs, **fiche du suivi ouverte non relue automatiquement**, pas de 3e contre-revue ; cas rare reporté en **E-17**. Aperçu visuel validé le 17/12.
+
+Serveur :
+- statistiques (`/stats/*`, export) ouvertes au rôle Direction, permissions par vue inchangées ;
+- entreprises : middleware `companies.read` (gestion : `companies.manage` ou `companies.profiles.manage` ; consultation : rôle Direction ET `companies.view`) ; `CompanyReadResource` sans données du compte (identifiant, état, identifiants) ; recherche sur le nom seulement et filtre « État » refusé (422) en consultation ; écritures toujours refusées.
+
+Écran :
+- **numéro de session** (`lib/api.ts`) : une réponse d'une session précédente (requête, export, lecture du CV) n'a aucun effet global et n'est jamais appliquée ; purge des données à chaque connexion ; signal d'annulation transmis aux lectures ;
+- **actualisation automatique** (`lib/autoRefresh.ts`, `lib/editing.ts`) : un contrôle unique (échéance de 60 s, onglet visible, retour sur l'onglet, report pendant une saisie — champ actif ou édition déclarée —, pas de relance d'une lecture en vol, arrêt sur 401 / 403) ; lectures concernées sans nouvelle tentative interne ni relecture au retour du réseau ; « Mis à jour à hh:mm » ;
+- **Tableau de bord** `/pilotage` (`DashboardPage.tsx`, nouveau ; administrateur, CME, Direction) : vue globale partagée avec les statistiques (`stats/OverviewContent.tsx`, extraite sans changement d'affichage), événement courant ; sans courant, dernier événement par date avec bandeau ; cycle de relecture contrôlé à chaque étape ; aucune requête sans `dashboard.global` ;
+- **Statistiques** : menu et écran pour la Direction ; vue active et volet ouvert relus, jamais les listes des filtres ;
+- **Entreprises** : consultation pour la Direction (`CompaniesConsultation.tsx`) : liste sans commande ni colonne du compte, recherche par nom, fiche en volet (profils, contact, carnet des recruteurs) ; clés du cache séparées par projection ;
+- **Suivi des passages** : liste relue toutes les 60 s, fiche ouverte jamais (« Lu à hh:mm ») ; éditions déclarées dès leur ouverture (statut modifié, nouveau commentaire, « Corriger » / « Supprimer »).
+
+Contrôles :
+- serveur : `CompaniesDirectionTest` (5) et tests des statistiques et de l'export pour la Direction ; statistiques, entreprises et export **146 réussis**, droits **170 réussis** ; PHPStan et Pint sans erreur ; **8 mutations sur 8** détectées ;
+- écran : lint, `tsc -b`, build et **482 tests Vitest** réussis (dont `lib/autoRefresh.test.tsx`, `lib/session.test.ts`, tableau de bord, entreprises en consultation, suivi) ; **23 mutations** : 20 détectées après renforcement de 3 tests (purge à la connexion, clé de projection, fichier d'export pendant sa lecture), 3 équivalentes (contrôle redondant déjà assuré ailleurs) ;
+- recette (Playwright, faux serveur, **données fictives**) à 1280 et 375 px : tableau de bord, statistiques, entreprises et fiche (Échap, retour du focus), suivi ; aucun débordement, aucune écriture, aucune erreur de console.
+
+**Revue du code (17/12)** — `docs/reviews/REVIEW-T-62-direction.md` : « À reprendre » (1 bloquant, 4 majeurs, 1 mineur ; chez Codex : 358 tests serveur, 482 tests Vitest, PHPStan, Pint, build). Corrections :
+- constat 1 (bloquant) : le numéro de session est vérifié **juste avant chaque envoi**, après l'attente du jeton CSRF et avant la relance d'un 419 : une écriture ne part jamais au nom du compte suivant ;
+- constat 2 : dans le suivi, une opération d'une session précédente (statut, commentaire, correction, suppression) se termine sans message ni relecture ;
+- constat 3 : la fiche du suivi n'a plus de relecture au retour du réseau ni de nouvelle tentative interne ;
+- constat 4 : tableau de bord — la liste des événements et la vue de repli ne partent que depuis un cycle (ou une seule fois à l'ouverture), contrôle commun vérifié avant chaque envoi, sans nouvelle tentative ;
+- constat 5 : une étape du repli en échec garde les derniers chiffres et leur heure avec le bandeau ; liste des événements vide (lectures réussies) → état vide, sans lien ;
+- constat 6 : le lien « Voir les statistiques détaillées » porte toujours l'identifiant de l'événement affiché.
+
+Contrôles après corrections : 8 nouveaux tests ; lint, `tsc -b`, build et **490 tests Vitest** réussis ; **8 mutations** : 7 détectées, 1 équivalente (deux séries de repli simultanées : TanStack Query regroupe déjà les lectures identiques en vol) ; recette fictive à 1280 et 375 px sans débordement, sans écriture ni erreur de console.
+
+**1re contre-revue du code (17/12)** — `docs/reviews/REVIEW-T-62-contre-revue.md` : « À reprendre » (3 constats corrigés, 3 partiels ; 1 bloquant, 4 majeurs, 1 mineur nouveaux). Corrections :
+- constat 1 (bloquant) : le numéro de session change **dès l'expiration** (401 reçu) et **avant l'envoi** de la connexion, de l'activation et de la réinitialisation du mot de passe : le cookie d'une nouvelle session ne peut plus servir à une écriture de la session précédente ;
+- constat 2 : tableau de bord — le repli ne continue que si la lecture par défaut a réussi ; sinon derniers chiffres et heure gardés avec le bandeau, y compris sur l'état « aucun événement » ; « Réessayer » relance un cycle complet ;
+- constat 3 : dès qu'un événement courant est affiché, l'ancien repli est oublié ; l'événement affiché reste jusqu'au nouveau résultat complet ;
+- constat 4 : à la sortie de l'écran, le cycle en cours est abandonné (plus aucun envoi ni effet, pas de redirection sur un refus tardif) ;
+- constat 5 : lectures périodiques (statistiques, liste et fiche du suivi, étapes du repli) en `networkMode: 'always'` : jamais mises en pause hors ligne puis relancées seules au retour du réseau ;
+- constat 6 (mineur, rare) : reporté en **E-18** ;
+- sensibilité des tests : fiche du suivi testée avec la configuration réelle (nouvelles tentatives actives par défaut).
+
+Contrôles : 9 nouveaux tests ; lint, `tsc -b`, build et **499 tests Vitest** réussis ; **11 mutations détectées sur 11** ; recette fictive à 1280 et 375 px sans débordement, sans écriture ni erreur de console.
+
+**2e et dernière contre-revue du code (17/12)** — `docs/reviews/REVIEW-T-62-contre-revue-2.md` : « À reprendre » (3 constats touchant à l'identité de session ou aux chiffres, à corriger avant fusion ; E-18 accepté). Limite de 2 contre-revues atteinte : corrections vérifiées par les tests, les mutations et la recette, sans nouvelle revue de Codex.
+- constat 1 (bloquant) : **changements de session à la file** (`sessionTransition`, `auth/session.ts`) — connexion, activation, réinitialisation et déconnexion attendent la fin complète de la précédente (réponse et identité installée) avant de partir ; la dernière l'emporte pour le cookie comme pour le compte affiché ;
+- constat 2 : les étapes du repli du tableau de bord sont des lectures silencieuses ; un refus (401 / 403) n'est traité globalement que si le cycle est encore actif (`notifyForbidden` ajouté) : plus de redirection après la sortie de l'écran ;
+- constat 3 : le premier repli n'est lancé qu'après une lecture par défaut réussie **faite à l'ouverture** (jamais d'après le cache) ; dès qu'un événement courant est publié, quelle que soit la lecture qui l'apporte, l'ancien repli est oublié ;
+- test ajouté : réseau coupé entre la lecture par défaut et l'étape suivante du repli.
+
+Contrôles : 8 nouveaux tests ; lint, `tsc -b`, build et **507 tests Vitest** réussis ; **8 mutations détectées sur 8** ; recette fictive à 1280 et 375 px sans débordement, sans écriture ni erreur de console.
+
+Suite serveur complète (17/12), lancée seule : **1 010 tests réussis** (6 552 assertions) en 2 072 s.
+
+**E2E du 18/12 : défaut de T-65 trouvé et corrigé.** `npm run e2e` échouait environ 2 fois sur 5 à l'étape 4 (« Autre » et son texte, puis « Enregistrer les modifications ») : le texte n'était jamais envoyé (base `jobdating_e2e` fictive : opportunité « Autre » enregistrée, texte NULL ; requête reçue avec `opportunity_other` vide). Cause : à la **réouverture** de l'écran d'entretien, les options déjà en mémoire n'étaient pas reprises dans le carnet des libellés (`CompanyInterviewPage.tsx`, état `optionsFrom` initialisé avec les options déjà présentes) ; « Autre » n'y était donc pas reconnue (`is_other`) et une réponse arrivée entre la frappe et l'enregistrement vidait le texte avant l'envoi. Correction : `optionsFrom` part de `undefined` (options en mémoire reprises dès l'ouverture). Test de non-régression « Réouverture avec les options déjà en mémoire » (détecte la mutation inverse) ; **508 tests Vitest** et build réussis ; **`npm run e2e` réussi 6 fois sur 6**. Aucun changement serveur (la suite complète du 17/12 reste valable).

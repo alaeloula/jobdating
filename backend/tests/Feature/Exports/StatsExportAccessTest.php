@@ -47,8 +47,10 @@ class StatsExportAccessTest extends StatsTestCase
     public function test_roles_refuses_quels_que_soient_les_parametres(): void
     {
         $direction = User::factory()->withRole(Role::Direction)->create();
-        foreach (self::QUERIES as $query) {
-            $this->export($query, $direction)->assertForbidden();
+        $this->withoutMiddleware(ThrottleRequests::class);
+        foreach (self::QUERIES as $view => $query) {
+            // Direction : export autorisé (CDC 3.1, T-62) — la garde de transaction des tests répond 500, jamais 403.
+            self::assertSame(500, $this->export($query, $direction)->status(), $view);
             $this->export($query + ['company_ids' => [$this->ref->x->id]], $this->ref->x->user)->assertForbidden();
             $this->export($query, $this->ref->a->user)->assertForbidden();
         }

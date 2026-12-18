@@ -1,5 +1,5 @@
 import type * as Pdfjs from 'pdfjs-dist'
-import { apiRequest, notifyUnauthorized } from '../lib/api'
+import { apiRequest, currentSessionEpoch, notifyUnauthorized } from '../lib/api'
 
 /**
  * Consultation du CV (T-21, plan v1.2). pdf.js est chargé À LA DEMANDE (aucun import statique dans le
@@ -76,15 +76,23 @@ export class CvFetchError extends Error {
  * 503 et réseau : momentanément inaccessible.
  */
 export async function fetchCvPdf(url: string, download = false, signal?: AbortSignal): Promise<ArrayBuffer> {
+  // Numéro de session au départ (plan T-62 v1.3, § 3.1) : une ancienne lecture n'affiche rien et ne ferme
+  // pas la session actuelle.
+  const epoch = currentSessionEpoch()
   let response: Response
   try {
     response = await fetch(download ? `${url}&download=1` : url, { credentials: 'same-origin', headers: { Accept: 'application/pdf, application/json' }, signal })
   } catch {
     throw new CvFetchError('unavailable')
   }
-  if (response.ok) return response.arrayBuffer()
+  if (epoch !== currentSessionEpoch()) throw new CvFetchError('unavailable')
+  if (response.ok) {
+    const bytes = await response.arrayBuffer()
+    if (epoch !== currentSessionEpoch()) throw new CvFetchError('unavailable')
+    return bytes
+  }
   if (response.status === 401) {
-    notifyUnauthorized()
+    notifyUnauthorized(epoch)
     throw new CvFetchError('denied')
   }
   if (response.status === 410) throw new CvFetchError('expired')

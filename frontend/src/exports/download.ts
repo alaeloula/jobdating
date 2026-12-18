@@ -4,7 +4,7 @@
 // Trois cas : taille vérifiée → enregistré ; lecture interrompue ou taille différente → erreur ;
 // taille indisponible → erreur. Rien n'est enregistré en cas d'erreur.
 
-import { ApiError, NETWORK_ERROR_MESSAGE, notifyUnauthorized } from '../lib/api'
+import { ApiError, NETWORK_ERROR_MESSAGE, currentSessionEpoch, notifyUnauthorized, staleSessionError } from '../lib/api'
 
 export const EXPORT_MESSAGES = {
   throttled: 'Trop d’exports à la suite. Réessayez dans une minute.',
@@ -23,10 +23,11 @@ export function fileNameFrom(disposition: string | null, fallback: string): stri
   return name && !/[\\/]/.test(name) ? name : fallback
 }
 
-async function errorFrom(response: Response): Promise<ApiError> {
+async function errorFrom(response: Response, epoch: number): Promise<ApiError> {
   const payload = (await response.json().catch(() => null)) as { message?: unknown; errors?: Record<string, string[]> } | null
+  if (epoch !== currentSessionEpoch()) return staleSessionError()
   if (response.status === 401) {
-    notifyUnauthorized()
+    notifyUnauthorized(epoch)
     return new ApiError(401, 'Votre session a expiré. Reconnectez-vous.')
   }
   if (response.status === 429) return new ApiError(429, EXPORT_MESSAGES.throttled)
@@ -62,6 +63,8 @@ function save(bytes: ArrayBuffer, type: string, name: string): void {
  * lisible sinon (le fichier n'est alors jamais enregistré).
  */
 export async function downloadExport(path: string): Promise<string> {
+  // Numéro de session au départ (plan T-62 v1.3, § 3.1) : un ancien export n'a aucun effet sur la session actuelle.
+  const epoch = currentSessionEpoch()
   let response: Response
   try {
     response = await fetch(`/api/v1${path}`, {
@@ -73,7 +76,8 @@ export async function downloadExport(path: string): Promise<string> {
     throw new ApiError(0, NETWORK_ERROR_MESSAGE, { code: 'network_error' })
   }
 
-  if (!response.ok) throw await errorFrom(response)
+  if (!response.ok) throw await errorFrom(response, epoch)
+  if (epoch !== currentSessionEpoch()) throw staleSessionError()
 
   const announced = response.headers.get('X-Export-Size')
   const expected = announced !== null && /^\d+$/.test(announced) ? Number(announced) : null
@@ -92,6 +96,7 @@ export async function downloadExport(path: string): Promise<string> {
     throw new ApiError(response.status, EXPORT_MESSAGES.incomplete, { code: 'incomplete' })
   }
 
+  if (epoch !== currentSessionEpoch()) throw staleSessionError()
   const type = response.headers.get('Content-Type') ?? 'application/octet-stream'
   const name = fileNameFrom(response.headers.get('Content-Disposition'), type.includes('csv') ? 'export.csv' : 'export.xlsx')
   save(bytes, type, name)

@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router'
-import { onApiEvent } from '../lib/api'
+import { nextSessionEpoch, onApiEvent } from '../lib/api'
 import { loggedOutQueryKey, meQueryKey, sessionExpiredQueryKey, useMe } from './queries'
 import {
   FORBIDDEN_MESSAGE,
@@ -34,6 +34,9 @@ export function ApiEventsListener() {
         const user = queryClient.getQueryData<CurrentUser | null>(meQueryKey)
 
         if (event === 'unauthorized') {
+          // Session expirée : ses opérations encore en route sont abandonnées DÈS MAINTENANT, avant toute
+          // nouvelle connexion (contre-revue 1 du code T-62, constat 1).
+          nextSessionEpoch()
           if (user) {
             queryClient.setQueryData(sessionExpiredQueryKey, true)
           }
