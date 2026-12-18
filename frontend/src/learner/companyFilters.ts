@@ -65,10 +65,18 @@ export function floorOptions(companies: LearnerCompany[]): FilterOption[] {
   return options(companies, floorValue, (c) => present(c.floor), FLOOR_MISSING_LABEL)
 }
 
+/** Filtre « Rencontre » (T-40b) : `oui`, `non`, ou vide (toutes) ; toute autre valeur vaut « toutes ». */
+export type MetFilter = '' | 'oui' | 'non'
+
+export function readMetFilter(raw: string | null): MetFilter {
+  return raw === 'oui' || raw === 'non' ? raw : ''
+}
+
 export interface Filters {
   q: string
   sector: string
   floor: string
+  met?: MetFilter
 }
 
 /** Garde l'ordre du serveur (suggérées d'abord). */
@@ -78,6 +86,7 @@ export function applyFilters(companies: LearnerCompany[], filters: Filters): Lea
     (c) =>
       (query === '' || normalize(c.name).includes(query)) &&
       (filters.sector === '' || sectorValue(c) === filters.sector) &&
-      (filters.floor === '' || floorValue(c) === filters.floor),
+      (filters.floor === '' || floorValue(c) === filters.floor) &&
+      (!filters.met || c.met === (filters.met === 'oui')),
   )
 }

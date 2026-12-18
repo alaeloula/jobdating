@@ -765,6 +765,8 @@ class EventTest extends TestCase
             'id' => $visible->id, 'name' => 'Visible', 'sector' => 'Banque', 'floor' => '1', 'table_label' => 'B12',
             // T-45 : sans profil recherché, jamais suggérée ; raisons vides mais typées.
             'suggested' => false, 'reasons' => ['filiere' => null, 'competences' => []],
+            // T-40b : aucun passage de cet apprenant avec l'entreprise.
+            'met' => false,
         ]], $response->json('data.companies'));
         $raw = (string) $response->getContent();
         foreach (['Sentinelle', 'sentinelle', 'entreprise-', 'username', 'cnie', 'ZZ0'] as $forbidden) {

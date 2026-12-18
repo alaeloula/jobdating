@@ -16,6 +16,7 @@ import FollowUpsPage from './pages/FollowUpsPage'
 import ForgotPasswordPage from './pages/ForgotPasswordPage'
 import DashboardPage from './pages/DashboardPage'
 import LearnerCompaniesPage from './pages/LearnerCompaniesPage'
+import LearnerPassagesPage from './pages/LearnerPassagesPage'
 import LearnerDayPage from './pages/LearnerDayPage'
 import MyCvPage from './pages/MyCvPage'
 import LearnerImportPage from './pages/LearnerImportPage'
@@ -103,6 +104,7 @@ export default function AppRoutes() {
             <Route element={<RequireAuth roles={['apprenant']} />}>
               <Route path="/ma-journee" element={<LearnerDayPage />} />
               <Route path="/ma-journee/entreprises" element={<LearnerCompaniesPage />} />
+              <Route path="/ma-journee/passages" element={<LearnerPassagesPage />} />
               <Route path="/mon-cv" element={<MyCvPage />} />
             </Route>
           </Route>

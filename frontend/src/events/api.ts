@@ -87,6 +87,8 @@ export interface LearnerDay {
     table_label: string | null
     suggested: boolean
     reasons: { filiere: string | null; competences: string[] }
+    /** T-40b : au moins un passage non annulé de l'apprenant avec elle, dans l'événement courant. */
+    met: boolean
   }[]
 }
 

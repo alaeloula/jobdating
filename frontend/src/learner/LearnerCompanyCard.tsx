@@ -62,6 +62,23 @@ function SuggestedBadge({ short = false }: { short?: boolean }) {
 }
 
 /**
+ * « Rencontrée » / « Pas encore rencontrée » (T-40b, DECISIONS 01/12) : même libellé dans les cartes, les lignes
+ * de la vue Liste et « Ma journée », d'après le seul booléen `met` du serveur.
+ */
+export function MetBadge({ met }: { met: boolean }) {
+  return met ? (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
+      <svg aria-hidden="true" viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
+        <path d="m5 12 5 5L20 7" />
+      </svg>
+      Rencontrée
+    </span>
+  ) : (
+    <span className="inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 ring-1 ring-slate-200">Pas encore rencontrée</span>
+  )
+}
+
+/**
  * Carte d'une entreprise présente (T-47, aperçu validé le 02/12) : initiales sur fond propre à l'entreprise,
  * nom, secteur en pastille, **emplacement en grand** (étage / table), et pour une entreprise suggérée : bandeau
  * et bordure rouges, badge et raison (T-45). Informations disponibles seulement (DECISIONS du 01/12, T-40).
@@ -80,7 +97,10 @@ export function LearnerCompanyCard({ company }: { company: LearnerCompany }) {
         <span aria-hidden="true" className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-base font-bold ${avatarTone(company.id)}`}>
           {initials(company.name)}
         </span>
-        {company.suggested && <SuggestedBadge />}
+        <div className="flex flex-col items-end gap-1">
+          {company.suggested && <SuggestedBadge />}
+          <MetBadge met={company.met} />
+        </div>
       </div>
       <p className="mt-3 min-w-0 break-words text-base font-bold text-slate-900 [overflow-wrap:anywhere]">{company.name}</p>
       <span
@@ -136,6 +156,7 @@ export function LearnerCompanyRow({ company }: { company: LearnerCompany }) {
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
           <span className="[overflow-wrap:anywhere]">{company.sector ?? 'Secteur non renseigné'}</span>
           {company.suggested && <SuggestedBadge short />}
+          <MetBadge met={company.met} />
         </div>
         {company.suggested && <p className="mt-0.5 break-words text-xs text-red-800 [overflow-wrap:anywhere]">{reasonText(company.reasons)}</p>}
       </div>

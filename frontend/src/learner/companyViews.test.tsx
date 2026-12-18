@@ -16,7 +16,7 @@ const LEARNER: CurrentUser = {
 type Company = LearnerDay['companies'][number]
 
 function company(id: number, name: string, extra: Partial<Company> = {}): Company {
-  return { id, name, sector: null, floor: null, table_label: null, suggested: false, reasons: { filiere: null, competences: [] }, ...extra }
+  return { id, name, sector: null, floor: null, table_label: null, suggested: false, reasons: { filiere: null, competences: [] }, met: false, ...extra }
 }
 
 const COMPANIES = [

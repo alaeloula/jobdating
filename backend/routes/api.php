@@ -28,6 +28,7 @@ use App\Http\Controllers\LearnerImportController;
 use App\Http\Controllers\MyCompanyController;
 use App\Http\Controllers\MyEvaluationController;
 use App\Http\Controllers\MyEventController;
+use App\Http\Controllers\MyLearnerPassageController;
 use App\Http\Controllers\MyPassageController;
 use App\Http\Controllers\MyPassageListController;
 use App\Http\Controllers\ReferentialController;
@@ -173,6 +174,8 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
     // Événement du compte connecté (ENT-01, APP-00) : le courant, pour son propriétaire uniquement.
     Route::get('/me/company-event', [MyEventController::class, 'company'])->name('me.company-event');
     Route::get('/me/learner-event', [MyEventController::class, 'learner'])->name('me.learner-event');
+    // « Mes passages » de l'apprenant (APP-02, T-40b) : SES passages, sans aucune donnée d'évaluation.
+    Route::get('/me/learner-passages', [MyLearnerPassageController::class, 'index'])->middleware('role:apprenant')->name('me.learner-passages');
 
     // « Apprenants » de l'entreprise (ENT-02, T-23) : inscrits à l'événement COURANT, si elle y participe.
     Route::middleware(['role:entreprise', 'permission:'.Permission::LearnersView->value])->group(function () {

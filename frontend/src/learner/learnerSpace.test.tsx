@@ -20,7 +20,7 @@ type Company = LearnerDay['companies'][number]
 const none = { filiere: null, competences: [] }
 
 function company(id: number, name: string, extra: Partial<Company> = {}): Company {
-  return { id, name, sector: null, floor: null, table_label: null, suggested: false, reasons: none, ...extra }
+  return { id, name, sector: null, floor: null, table_label: null, suggested: false, reasons: none, met: false, ...extra }
 }
 
 function day(companies: Company[]): LearnerDay {
