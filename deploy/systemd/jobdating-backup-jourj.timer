@@ -1,0 +1,11 @@
+# Le 25/12/2026, de 9 h à 21 h, toutes les 3 heures (heure du Maroc).
+[Unit]
+Description=Sauvegardes JobDating du jour J
+
+[Timer]
+OnCalendar=2026-12-25 09..21/3:00:00 Africa/Casablanca
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

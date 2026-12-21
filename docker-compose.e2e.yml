@@ -1,0 +1,45 @@
+# Test de bout en bout (T-34, plan v1.2, § 2) : conteneur PHP ISOLÉ, projet Compose « jobdating-e2e ».
+# Lancé uniquement par frontend/e2e/run.mjs (npm run e2e). Même montage en local et en CI (décision 7).
+#
+# Isolation par montages (décision 6) : dans ce conteneur,
+#   - /app/.env est un fichier VIDE (le vrai backend/.env est illisible) ;
+#   - /app/storage et /app/bootstrap/cache sont des volumes VIDES propres à l'e2e (vrais CV invisibles) ;
+#   - le code est monté en lecture seule ; /app/vendor est le volume e2e-vendor (décision 10) ;
+#   - le compte MySQL « jobdating_e2e » n'a de droits que sur la base jobdating_e2e.
+# Aucune variable n'est héritée du poste (ni env_file, ni transmission de l'environnement).
+
+name: jobdating-e2e
+
+services:
+  e2e:
+    build: ./docker/php
+    working_dir: /app
+    volumes:
+      - ./backend:/app:ro
+      - ./docker/e2e/empty.env:/app/.env:ro
+      - e2e-vendor:/app/vendor:${E2E_VENDOR_MODE:-ro}
+      - e2e-storage:/app/storage
+      - e2e-cache:/app/bootstrap/cache
+    environment:
+      APP_ENV: e2e
+      DB_CONNECTION: mysql
+      DB_URL: ""
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_DATABASE: jobdating_e2e
+      DB_USERNAME: jobdating_e2e
+      DB_PASSWORD: e2e-mot-de-passe-fictif
+      COMPOSER_HOME: /tmp/composer
+    networks:
+      - dev
+
+networks:
+  # Réseau du MySQL de développement (projet « jobdating », docker-compose.yml), démarré par le lanceur.
+  dev:
+    name: jobdating_default
+    external: true
+
+volumes:
+  e2e-vendor:
+  e2e-storage:
+  e2e-cache:

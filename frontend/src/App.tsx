@@ -1,16 +1,24 @@
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createBrowserRouter, RouterProvider } from 'react-router'
+import AppRoutes from './AppRoutes'
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { refetchOnWindowFocus: false },
+  },
+})
+
+/**
+ * Routeur de DONNÉES (plan T-31 v1.2, décision 14) : nécessaire à `useBlocker` (confirmation avant de
+ * quitter l'écran d'entretien avec des choix non sauvegardés). Une seule route « tout chemin » affiche
+ * `AppRoutes` inchangé : routes, gardes et pages restent déclarées comme avant.
+ */
+const router = createBrowserRouter([{ path: '*', element: <AppRoutes /> }])
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={
-          <main className="min-h-screen bg-slate-50 p-8 text-slate-900">
-            <h1 className="text-3xl font-semibold">JobDating</h1>
-            <p className="mt-4">Socle technique initialisé.</p>
-          </main>
-        } />
-      </Routes>
-    </BrowserRouter>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   )
 }

@@ -1,0 +1,9 @@
+# Sauvegarde d'une instance JobDating (T-01). Installation : docs/DEPLOIEMENT.md, § 6.
+[Unit]
+Description=Sauvegarde JobDating (%i)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/jobdating/deploy/backup.sh %i
+TimeoutStartSec=30min

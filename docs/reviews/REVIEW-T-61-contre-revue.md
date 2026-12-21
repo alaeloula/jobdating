@@ -1,0 +1,54 @@
+# Contre-revue du code T-61 — Exports CSV et Excel, journal des exports
+
+11 décembre 2026 · Branche `feature/T-61-export` · Base `develop` et HEAD à `774cb82` · Corrections non commitées, fichiers ajoutés inclus.
+
+**Verdict — À reprendre.** Les corrections serveur tiennent, y compris en cas de bascule d'événement ou d'échec de la seconde écriture du journal. Deux scénarios reproduits empêchent encore de garantir la correspondance écran/fichier. Les statistiques permettent d'exporter après l'échec d'une actualisation. Dans le journal d'audit, deux téléchargements successifs suffisent à rendre le second fichier différent de la liste affichée, sans intervention d'un autre utilisateur.
+
+## Suivi de la première revue
+
+| N° | Objet | État et preuve |
+| --- | --- | --- |
+| 1 | Trace des exports dans le journal général | **Corrigé.** L'action `export.prepared` et la ligne `export_logs` sont écrites dans la même transaction. Après un téléchargement, l'API filtrée sur « Imports et exports » et son CSV restituent l'action, son auteur, son IP et la référence de l'export. |
+| 2 | Changement de filtre pendant le chargement | **Corrigé pour le clic signalé, partiel pour l'écran.** À 375 px, en suspendant la nouvelle réponse du journal, l'ancienne ligne disparaît, le bouton est désactivé et aucune demande de fichier ne part. L'export se réactive après réception. L'ancienne pagination reste visible. « Mes passages » bloque aussi le clic pendant la transition et après un échec d'actualisation. Voir constats 1 à 4 pour les cas résiduels. |
+| 3 | Événement courant des statistiques | **Corrigé.** Les paramètres validés sont transmis au service. `StatsExport.php:76` résout les filtres durant la lecture ouverte par `ExportRunner.php:131`. Le test à deux connexions bascule de E1 à E2 juste avant l'instantané. Le classeur désigne E2 comme courant et contient son unique passage. |
+| 4 | Filtres trop longs en XLSX | **Corrigé.** Avec 200 noms fictifs et 40 198 caractères au total, la relecture restitue les 200 noms dans l'ordre sur deux lignes de mentions. Le compteur reste à une ligne pour l'unique ligne de données. |
+| 5 | Nom du campus dans la feuille croisée | **Corrigé.** La relecture des feuilles `Croisé – R-A` et `Croisé – R-A (2)` retrouve respectivement `Campus : R/A` et `Campus : R:A`. La mention finale est écrite hors décompte dans `StatsExport.php:237`. |
+| 6 | Tri incompatible avec la vue | **Corrigé.** La liste entreprises et son export CSV renvoient tous deux 422 pour `sort=cv`. Le test vérifie aussi les tris incompatibles en XLSX et sur le détail CSV. |
+| 7 | HEAD sans format | **Corrigé.** Le middleware `no.head` précède la validation des paramètres. Les trois routes autorisées répondent 405, y compris sans format ou avec des paramètres invalides. Aucun dossier ni export créé. |
+| 8 | Entreprise non participante | **Corrigé.** Le test distingue l'entreprise non participante de l'absence d'événement courant. Le fichier du premier cas donne le motif de non-participation et compte zéro ligne. |
+| 9 | Mémoire d'un très gros export | **Report documenté.** E-09 décrit les allocations PHP et navigateur, le volume attendu et la mesure à effectuer. Le pic mémoire à grande échelle reste à mesurer. |
+| 10 | Fins de ligne de la page entreprise | **Corrigé.** `git diff --check develop` sur le périmètre autorisé sort avec le code 0. |
+| Tests | Indicateurs et purge | **Correction vérifiée pour la disparition d'une rubrique.** En supprimant en mémoire les lignes « Événement », le test échoue désormais sur la rubrique et la valeur manquantes. La purge couvre la seconde exacte et ses deux voisines. Une duplication d'indicateur échappe encore au contrôle, voir constat 5. |
+
+## Nouveaux constats
+
+1. **Majeur — Le CSV des statistiques reste disponible quand les chiffres affichés sont périmés.** `frontend/src/pages/StatsPage.tsx:139` construit le menu à partir des droits et des filtres, indépendamment de l'état de la requête. La même page signale explicitement l'échec d'actualisation à la ligne 261. Dans Chromium à 375 px, une première consultation de « Par entreprise » a affiché zéro entreprise. Après un aller-retour par « Par apprenant », les tentatives de relecture ont reçu une erreur 500. Le tableau a conservé le résultat vide avec son avertissement. Le clic CSV a pourtant téléchargé le nouveau résultat du serveur fictif, qui contenait une entreprise. Transmettre au menu l'état de la requête de la vue active et suspendre le téléchargement tant que cette vue n'a pas de réponse exploitable ou reste en erreur. Tester le clic après l'erreur puis après une relance réussie. **Confirmé, survient dès qu'une actualisation échoue alors que le téléchargement fonctionne. À corriger avant fusion pour RG-EXP-01.**
+
+2. **Majeur — Le journal ne recharge pas l'action créée par son propre export.** `frontend/src/exports/ExportMenu.tsx:81` enregistre le succès du téléchargement. La page qui l'appelle (`frontend/src/pages/AuditLogPage.tsx:197`) ne rafraîchit pas la liste. Reproduction dans « Imports et exports » avec une seule action initiale et deux téléchargements successifs. Le premier CSV contient une action. Sa préparation en crée une deuxième. Sans changer d'écran, le deuxième CSV contient les deux actions et le tableau n'en affiche toujours qu'une. Un test HTTP indépendant confirme la progression réelle des fichiers et de `row_count` de 1 à 2. L'exclusion de l'action du téléchargement en cours est correcte. C'est la trace du **précédent** qui manque à l'écran. Après préparation, invalider les requêtes du journal et attendre le rechargement de la liste active avant de réactiver son export. Tester deux clics successifs sur un filtre incluant ces actions. **Systématique dans ce parcours, à corriger avant fusion pour RG-EXP-01.**
+
+3. **Mineur — Des données de l'ancien filtre restent affichées dans les deux onglets du journal.** À 375 px, la liste générale masque bien ses anciennes lignes, mais `frontend/src/pages/AuditLogPage.tsx:142` conserve leur pagination. Le filtre suivant, en attente, affichait encore « Page 1 / 2 · 61 actions » et « Suivant ». Dans l'onglet « Exports », `frontend/src/audit/api.ts:121` conserve la réponse précédente et `frontend/src/pages/AuditLogPage.tsx:382` en affiche les lignes. En sélectionnant l'auteur fictif Bob avec réponse suspendue, la ligne d'Alice restait visible, sans indication de chargement. Elle disparaissait à réception de la réponse vide. Dériver les lignes **et** la pagination de la réponse du filtre actif dans les deux onglets. Tester avec deux auteurs et des totaux distincts. **Confirmé à chaque transition assez lente. Correction locale, indépendante des tâches suivantes.**
+
+4. **Mineur — La raison précise de l'indisponibilité du bouton est seulement dans son infobulle.** `frontend/src/exports/ExportMenu.tsx:114` désactive le bouton et la ligne 115 porte l'explication dans `title`. Pendant l'attente reproduite sur téléphone, la raison ne figurait dans aucun texte visible et le bouton désactivé ne recevait pas le focus par tabulation. La page affiche un état de chargement général, mais n'explique pas directement pourquoi « Exporter » est indisponible à l'utilisateur tactile ou au clavier. Afficher la courte raison près du bouton et l'associer par `aria-describedby`. **Confirmé à chaque désactivation, correction locale et reportable indépendamment du serveur.**
+
+5. **Suggestion — Le test de parité des indicateurs tolère une ligne en double.** `backend/tests/Feature/Exports/StatsExportTest.php:59` indexe les lignes par libellé et unité. Une deuxième occurrence écrase la première avant la comparaison. En dupliquant en mémoire l'instruction qui écrit chaque ligne « Événement », le test de parité reste vert avec 15 assertions. Cette régression ajouterait une ligne de données et augmenterait le compteur du classeur. Vérifier l'unicité des clés avant indexation ou comparer les listes avec leurs nombres d'occurrences. **Limite du test confirmée. Le classeur courant n'a présenté aucun doublon dans ce scénario. Reportable.**
+
+## Points vérifiés sans autre remarque
+
+- La trace `export.prepared` contient les métadonnées de préparation. Le test vérifie les clés exactes des nouvelles valeurs, le lien vers l'export, la catégorie, l'auteur et l'IP. Les deux CSV successifs contenaient respectivement une et deux lignes de données avec l'IP fictive attendue. Leur propre trace est créée après leur préparation.
+- Une panne injectée lors de l'insertion de l'action d'audit, après l'insertion de la ligne d'export, produit une réponse JSON 500. Les deux journaux gardent leurs effectifs antérieurs. Le test de perte de confirmation après commit retrouve une seule paire de traces et aucun fichier envoyé.
+- La suite ciblée couvre les permissions cumulées, le périmètre de l'entreprise, les rencontres multiples, les sélections multipages, la neutralisation des cellules et le nettoyage des temporaires. La décision T-61 et la clôture de PC-43 figurent dans `docs/DECISIONS.md:83` et `docs/DECISIONS.md:90`.
+
+## Contrôles exécutés
+
+| Contrôle local | Résultat |
+| --- | --- |
+| `php artisan test tests/Feature/Exports tests/Feature/Stats tests/Feature/Audit tests/Feature/Passages tests/Unit` via Docker, sur `jobdating_test` | **202 tests réussis, 1 744 assertions**, 570,75 s. Suites et sondes backend exécutées successivement. |
+| Sonde PHPUnit complémentaire sur les deux CSV et l'échec d'insertion de l'audit | **1 test réussi, 24 assertions**, 27,879 s. |
+| Mutations backend en mémoire, sur le test de parité des indicateurs | Suppression de « Événement » détectée, **1 échec attendu sur 3 assertions**. Duplication non détectée, **1 test réussi sur 15 assertions**. |
+| PHPStan avec `--memory-limit=1G` et Pint avec `--test` | Réussis, respectivement **199** et **317 fichiers**. |
+| `npm run lint`, `npx vitest run`, `npm run build` | Réussis. **399 tests sur 26 fichiers**, 41,42 s. Vite signale un fragment principal de 892,86 kB au-dessus du seuil de 500 kB. |
+| Sonde supplémentaire sur « Mes passages » | **1 test réussi**. Après un échec de relecture avec données en cache, le bouton est désactivé et le clic n'envoie aucune requête d'export. |
+| `npm run e2e`, lancé une seule fois et seul sur `jobdating_e2e` | **1/1 réussi**, un worker, téléphone de 375 px. Parcours entreprise avec téléchargement du CSV en 28,0 s, Playwright en 29,2 s. |
+| Chromium, interface compilée, API entièrement fictive, 375 × 812 px | Transition suspendue, pagination, exports consécutifs, filtrage par auteur et échec d'actualisation statistique reproduits. Les CSV ont été relus après téléchargement. |
+| Génération et relecture d'un XLSX fictif avec OpenSpout | 200 noms restitués sur deux lignes de mentions. Une ligne de données comptée. |
+| `git diff --check develop` sur le périmètre de revue | **Code 0**. Deux avertissements Git de conversion future LF/CRLF. |

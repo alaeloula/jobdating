@@ -1,1 +1,110 @@
 @import "tailwindcss";
+
+/* Fenêtre de fiche (T-24) : fondu du fond et apparition de la fenêtre ; désactivé si l'utilisateur
+   demande moins d'animations (classes `motion-safe:`). */
+@theme {
+  --animate-fade-in: fade-in 0.15s ease-out;
+  --animate-pop-in: pop-in 0.18s ease-out;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+/* Fiche de connexion d'une entreprise (maquette admin-05) : seule partie imprimée. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .fiche-connexion,
+  .fiche-connexion *,
+  .fiches-lot,
+  .fiches-lot * {
+    visibility: visible;
+  }
+  /* Import des entreprises (T-64) : une fiche par page. */
+  .fiches-lot {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+  }
+  .fiche-lot {
+    break-after: page;
+    border: 2px solid #000;
+  }
+  .fiche-connexion {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    border: 2px solid #000;
+  }
+}
+
+/*
+ * Couche de texte de la visionneuse du CV (T-21) : texte transparent posé sur la page dessinée par
+ * pdf.js, lisible par un lecteur d'écran et sélectionnable. Règles reprises de pdfjs-dist
+ * (web/pdf_viewer.css, licence Apache 2.0), réduites au nécessaire.
+ */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.textLayer ::selection {
+  background: rgb(0 0 255 / 0.25);
+  color: transparent;
+}
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  user-select: none;
+}
