@@ -8,7 +8,7 @@
 #   2. confirmation : CI et E2E du commit réussies sur main ;
 #   3. fermeture ; arrêt GRACIEUX de php (requêtes en cours terminées), des workers et du scheduler ;
 #   4. sauvegarde complète (sous-opération : le site reste fermé) ;
-#   5. migrations par un conteneur ponctuel de la NOUVELLE image, avec le compte propriétaire ;
+#   5. migrations, puis droits des rôles, par un conteneur ponctuel de la NOUVELLE image, avec le compte propriétaire ;
 #   6. php et web recréés, santé vérifiée, PUIS tâches de fond ;
 #   7. réouverture.
 # Échec avant 5 : dernière version saine relancée. Échec à 5 ou après : SITE LAISSÉ FERMÉ et tâches de fond
@@ -59,6 +59,8 @@ bash "$BASE/deploy/backup.sh" "$INSTANCE" --complet --sous-operation || back_to_
 set_compose_value RELEASE "$NEW"
 ensure_app_account || back_to_old "compte de l'application"
 owner_artisan migrate --force || stay_closed "migration en échec ou partielle"
+# Rôles et permissions du code (relançable) : sans cela, un nouvel écran resterait interdit à tous.
+owner_artisan db:seed --class=RolesAndPermissionsSeeder --force || stay_closed "droits des rôles"
 
 dc up -d --remove-orphans php web >/dev/null || stay_closed "démarrage"
 wait_ready 180 || stay_closed "contrôle complet (santé, migrations, audit)"
