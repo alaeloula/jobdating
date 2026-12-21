@@ -31,6 +31,7 @@ use App\Http\Controllers\MyEventController;
 use App\Http\Controllers\MyLearnerPassageController;
 use App\Http\Controllers\MyPassageController;
 use App\Http\Controllers\MyPassageListController;
+use App\Http\Controllers\PartnershipAgreementController;
 use App\Http\Controllers\ReferentialController;
 use App\Http\Controllers\StaffAccountController;
 use App\Http\Controllers\StatsController;
@@ -298,6 +299,15 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
                 Route::delete('/{passage}/comments/{comment}', [FollowUpController::class, 'deleteComment'])
                     ->where(['passage' => $passageId, 'comment' => $passageId])->name('follow-ups.comments.destroy');
             });
+        });
+
+    // Conventions de partenariat (T-66 ; DECISIONS 21/12) : administrateur, CME, Direction ; jamais l'entreprise ni l'apprenant.
+    Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::ConventionsManage->value])->prefix('conventions')
+        ->group(function () use ($passageId) {
+            Route::get('/', [PartnershipAgreementController::class, 'index'])->name('conventions.index');
+            Route::post('/', [PartnershipAgreementController::class, 'store'])->name('conventions.store');
+            Route::patch('/{convention}', [PartnershipAgreementController::class, 'update'])->where('convention', $passageId)->name('conventions.update');
+            Route::delete('/{convention}', [PartnershipAgreementController::class, 'destroy'])->where('convention', $passageId)->name('conventions.destroy');
         });
 
     // Import de groupe des CV depuis la plateforme CME (CV-02, T-22) : administrateur et CME.

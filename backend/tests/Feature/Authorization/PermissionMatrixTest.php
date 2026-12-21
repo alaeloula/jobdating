@@ -60,6 +60,7 @@ class PermissionMatrixTest extends TestCase
         'audit.view' => [true, false, false, false, false],              // Consulter le journal d'audit
         'follow_up.view' => [true, true, false, false, true],            // Suivi des passages : consulter (T-44, DECISIONS 16/11)
         'follow_up.manage' => [true, true, false, false, false],         // Suivi des passages : statut et commentaires (16/11, 20/11)
+        'conventions.manage' => [true, true, false, false, true],        // Conventions de partenariat (T-66, DECISIONS 21/12)
     ];
 
     protected function setUp(): void

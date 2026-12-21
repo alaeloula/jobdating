@@ -1306,3 +1306,39 @@ Essais (données fictives, installation neuve) : 34 contrôles réussis sur inst
 **Installation de la recette (21/12)** : version `e28a306f1640` (`main`, CI et E2E réussis) installée sur le serveur avec l'accord du responsable (rapporté par l'utilisateur) ; Docker depuis le dépôt officiel, aucun autre paquet modifié ; disque système agrandi de 10 Go. 14 comptes de recette créés pour le 22/12, connexions vérifiées. Services déjà présents sur la machine non touchés. Restent : tunnel et domaine (responsable), isolation du port 8080, compte d'envoi des mails.
 
 **Accès interne temporaire** (`deploy/acces-interne.sh`, demande de l'utilisateur) : recette joignable sur les ports 80 et 443 par l'adresse interne, certificat auto-signé, refusé pour la production. Essais sur le PC puis sur le serveur : écran et connexion en HTTP et HTTPS, autre nom refusé, pas de HSTS, sauvegarde possible pendant l'ouverture (vérifiée en HTTP), retour automatique si l'ouverture échoue, configuration identique après fermeture. **À fermer avant la bascule du 24/12.** Pas de revue Codex de ce script.
+
+## 2026-12-21 — T-66 (JD-53) : conventions de partenariat
+
+Branche `feature/T-66-conventions` (base `develop`, `fcd431e`). Fiche et plan court validés ; écran construit d'après l'aperçu fourni par l'utilisateur. Décision du 21/12 : la **Direction** ajoute, corrige et supprime comme la CME.
+
+- Serveur : table `partnership_agreements` (une convention par entreprise et par événement, index unique), permission `conventions.manage`, `GET/POST/PATCH/DELETE /api/v1/conventions`. Événement courant et non archivé seulement, relu sous verrou ; entreprise participante à l'ajout ; date non future à l'heure du Maroc ; correction ou suppression faite sur un affichage périmé refusée (409). Audit sans le texte de la remarque. Un événement qui a des conventions ne peut plus être supprimé (409, sinon erreur serveur).
+- Écran `/conventions` : liste et formulaire côte à côte sur ordinateur, formulaire par-dessus la liste sous 1 024 px ; avancement, recherche par nom, entreprise déjà signée → « Modifier la convention », conflit → version actuelle montrée et saisie gardée, suppression confirmée avec le nom.
+- `deploy/deploy.sh` : droits des rôles rejoués après les migrations. **Sans cela, l'écran serait resté interdit à tous sur le serveur** (seules les migrations étaient lancées).
+
+Vérifications (données fictives) :
+- Backend : 305 tests des conventions, des droits et des événements réussis (hors groupe « lent »), plus 2 tests d'enregistrements simultanés sur deux connexions MySQL ; PHPStan et Pint sans erreur.
+- Écran : 556 tests réussis (31 fichiers, dont 22 pour les conventions) ; lint, types et compilation sans erreur.
+- Mutations : 25 sur 25 détectées (12 serveur, 13 écran). Deux ne l'étaient pas au premier passage (double envoi, révision relue après un conflit) : tests renforcés.
+- Navigateur (Chromium, faux serveur) à 375, 820 et 1 280 px : aucun débordement, aucune erreur en console, commandes d'au moins 40 px.
+- Mise à jour sur le serveur simulé : version en service `e28a306f1640` → version de travail ; droit absent avant, accordé aux trois rôles après, refusé à l'entreprise et à l'apprenant ; 14 comptes et un libellé corrigé conservés. Panne simulée pendant les droits : site laissé fermé, puis relance réussie.
+
+À savoir : le Maroc est repassé à l'heure GMT le 20/09/2026. Le serveur et les images le savent (données de fuseaux 2026.6) ; un téléphone jamais mis à jour pourrait afficher les heures avec une heure de plus. Aucune règle n'en dépend : le jour est calculé par le serveur.
+
+**Revue Codex du code (21/12), la seule prévue** — `docs/reviews/REVIEW-T-66-conventions.md` : « À reprendre », 4 majeurs, 2 mineurs, 1 suggestion, tous dans l'écran ou les tests ; droits, base, verrous et mise à jour validés. Chaque défaut a d'abord été reproduit par un test, puis corrigé (vérification par l'auteur, sans contre-revue) :
+- 1 : une réponse tardive n'entre plus dans la liste d'un autre événement et ne remplace plus une version plus récente ; le message nomme l'événement concerné ;
+- 2 : quand l'événement affiché change, la saisie est mise de côté, lisible, et revient dans le formulaire si son événement redevient courant ;
+- 3 : la recréation d'une convention supprimée ne remplace plus l'ajout commencé ; « Modifier la convention » montre la convention enregistrée et la saisie, et exige un choix avant l'envoi ;
+- 4 : un ajout déjà enregistré dont la réponse s'est perdue est reconnu ; la remarque n'est plus jamais ajoutée à la suite de l'autre ;
+- 5 : sans relecture possible, le motif du refus et « Actualiser la liste » restent dans le formulaire ;
+- 6 : reporté en **E-22** (accord de l'utilisateur) ;
+- 7 : rôle seul et permission seule refusés sur les quatre routes ; ajout pendant la désignation d'un autre événement et pendant le retrait de l'entreprise.
+- Trouvés en corrigeant : refus « opération en cours » présenté comme une modification par quelqu'un d'autre ; coupure du réseau annoncée dans le formulaire du nouvel événement ; saisie retouchée après un refus.
+
+Vérifications après corrections (données fictives) :
+- Suite backend complète : 1 050 tests réussis (6 950 assertions, 29 min), groupe « lent » compris ; PHPStan et Pint sans erreur.
+- Écran : 569 tests réussis (31 fichiers, dont 35 pour les conventions) ; lint, types et compilation sans erreur.
+- 19 nouvelles mutations, toutes détectées (3 serveur, 16 écran).
+- Navigateur (Chromium, faux serveur) à 375, 820 et 1 280 px : choix entre saisie et convention enregistrée, saisie mise de côté ; aucun débordement.
+- E2E (parcours de l'entreprise à 375 px, environnement isolé) : réussi. Il ne passe pas par l'écran des conventions.
+
+Pas encore fait : installation sur le serveur.

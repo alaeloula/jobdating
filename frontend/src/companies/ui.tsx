@@ -54,6 +54,19 @@ export const PencilGlyph = (p: IconProps) => (
     <path d="m13.5 6.5 4 4" />
   </Svg>
 )
+export const TrashGlyph = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+  </Svg>
+)
+/** Tracé repris de l'icône « handshake » de Lucide (licence ISC). */
+export const HandshakeGlyph = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="m11 17 2 2a1 1 0 1 0 3-3" />
+    <path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4" />
+    <path d="m21 3 1 11h-2M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3M3 4h8" />
+  </Svg>
+)
 export const MailGlyph = (p: IconProps) => (
   <Svg {...p}>
     <rect x="3" y="5" width="18" height="14" rx="2" />

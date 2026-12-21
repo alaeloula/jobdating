@@ -101,4 +101,7 @@ enum Permission: string
 
     /** Mettre à jour le statut de suivi et commenter (T-44 : administrateur, CME ; DECISIONS 16/11, 20/11). */
     case FollowUpManage = 'follow_up.manage';
+
+    /** Conventions de partenariat : consulter, ajouter, corriger, supprimer (T-66 : administrateur, CME, Direction ; DECISIONS 21/12). */
+    case ConventionsManage = 'conventions.manage';
 }
