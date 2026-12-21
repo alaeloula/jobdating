@@ -1251,3 +1251,54 @@ Contrôles : 4 nouveaux tests écran (retour hors connexion avec liste vide et r
 Suite serveur complète (18/12), lancée seule : **1 016 tests réussis** (6 695 assertions) en 1 634 s.
 
 `npm run e2e` (18/12), lancé seul sur la base fictive `jobdating_e2e` : parcours entreprise **réussi** (1 test, 31,9 s).
+
+## 2026-12-21 — T-01 (JD-14) : mise en ligne sur le serveur YouCode / 1337 (phase A : dépôt et qualification)
+
+Branche `feature/T-01-deploiement` (base `develop` `a122403`). Tâche `docs/tasks/CURRENT_TASK.md` (10 points validés le 18/12, précisés). Plan `docs/tasks/PLAN-T-01.md` **v1.2** : revue Codex (« Plan à revoir », 12 constats) puis contre-revue (« Plan à revoir », 4 bloquants, 5 majeurs) ; choix de l'utilisateur : v1.2 puis code, sans nouvelle relecture du plan. Guide : `docs/DEPLOIEMENT.md`. **Rien n'est installé sur le serveur.**
+
+Ajouts :
+- commandes Artisan : `instance:init` (marque la base « recette » ou « prod », table `app_instance`), `health:check` (base, migrations, déclencheurs d'audit, écriture dans le stockage privé), `admin:create` (premier administrateur, sans mot de passe par défaut, lien d'activation affiché à l'opérateur), `recette:seed` (jeu fictif, mots de passe aléatoires, seulement en `staging` sur une base marquée recette), `deploy:allowed` (refus le jour de tout événement) ;
+- images de production (`docker/prod/`) construites depuis une copie propre du commit, `docker-compose.prod.yml` (deux workers, MySQL 8.4 sans journal binaire, ports `127.0.0.1:8080` Cloudflare et `127.0.0.1:8081` SSH) ; Laravel ne fait confiance à aucun proxy, Nginx transmet l'adresse du visiteur et le HTTPS ;
+- scripts `deploy/` : `build.sh`, `load.sh`, `install.sh` (reprise par étapes), `deploy.sh`, `backup.sh`, `restore.sh`, `pull-backup.ps1` ;
+- CI : construction des images et recherche de marqueurs fictifs dans chaque couche, tests serveur et E2E sur **MySQL 8.4** ; développement local inchangé (8.0).
+
+Qualification sur le PC (serveur simulé dans un conteneur Ubuntu, données fictives) :
+- installation sur volumes vides, puis **reprise** après une panne réelle (11 s) ;
+- **24 contrôles HTTP** : hôte inconnu refusé, HSTS et CSP, connexion et CSRF, maintenance persistante, deux visiteurs Cloudflare avec chacun leur limite de connexion, en-têtes falsifiés sans effet ;
+- CV fictif de 4,7 Mo déposé et relu à l'identique (aussi dans le navigateur, sans violation de CSP) ; import d'apprenants par `worker-imports` ; mail reçu ; tâche planifiée exécutée ; aucun lien signé dans le journal ;
+- sauvegarde complète : site fermé **3 s** ; mode sans interruption le jour d'un événement ; archive altérée refusée avant toute action ; **restauration** en 27 s dans une instance séparée, CV relu avec la clé de l'instance sauvegardée ;
+- mise à jour réussie : **19 s** de page de maintenance ; migration en échec : site laissé **fermé**, retour par restauration coordonnée en 21 s ; redémarrage complet : disponible en 3 s environ ;
+- défauts trouvés et corrigés pendant la qualification : caches de démarrage sans dossier de vues, adresse de PHP mémorisée par Nginx (502 après chaque recréation), arrêt lent du planificateur (124 s de fermeture), lecture de l'entrée des scripts par `docker compose exec`, copie des fichiers restaurés bloquée, type `.mjs` du lecteur PDF.
+- Limite connue : une fraction de seconde de connexion refusée quand le conteneur `web` est remplacé pendant une mise à jour.
+
+Contrôles : `tests/Feature/Deployment` **9 réussis** ; PHPStan et Pint sans erreur.
+
+Suite serveur complète (21/12), lancée seule : **1025 passed (6757 assertions)** en 1894.77s.
+
+**Revue du code (21/12)** — `docs/reviews/REVIEW-T-01-deploiement.md` : « À reprendre » (4 bloquants, 8 majeurs, 1 mineur, 1 suggestion). Les 14 constats sont traités (choix de l'utilisateur) :
+- 1 : une sauvegarde ne rouvre jamais un site qu'elle n'a pas fermé, et rouvre le sien seulement si l'application est saine ; `reopen.sh` pour rouvrir après contrôle ;
+- 2 : restauration active dans une **nouvelle paire** base + fichiers (`DATA_SUFFIX`), vérifiée par `restore:verify` (CV relus et déchiffrés), l'ancienne paire restant intacte ; tâches de fond arrêtées, sessions fermées, `--incident` obligatoire un jour d'événement ;
+- 3 : `pull-backup.ps1` copie dans un dossier de travail et ne valide qu'après contrôle des trois fichiers ;
+- 4 et 14 : `recette:seed --date` obligatoire, réelle et non passée ; le test vérifie les mots de passe remis à l'opérateur ;
+- 5 : marqueurs placés dans les dossiers réellement donnés à Docker, recherche éprouvée sur une couche piégée ; `load.sh` lie l'empreinte au fichier chargé. **La vérification annoncée plus haut (« recherche de marqueurs fictifs dans chaque couche ») ne prouvait rien** : les marqueurs n'entraient jamais dans la construction ;
+- 6 : restauration de vérification avec la seule copie et les deux secrets, profil `localhost:8091` ;
+- 7 : `app.env` écrit en une fois, contrôlé à chaque reprise, aucun secret dans les arguments des commandes ;
+- 8 : contrôles à faire avec le responsable avant d'ouvrir le domaine (guide, § 4) ; **reste ouvert** jusqu'à la création du tunnel ;
+- 9 : journal d'erreurs Nginx coupé pour la lecture des CV ;
+- 10 : guide réécrit (une seule archive de scripts, installation toujours nommée, `jd.sh`) ;
+- 11 : compte `jobdating_app` limité aux lignes ; migrations, sauvegarde et restauration avec le compte propriétaire ;
+- 12 : images des sauvegardes gardées et des autres installations protégées ; garde de 3 jours sur les seuls dossiers terminés ;
+- 13 : minuteries systemd en heure `Africa/Casablanca` à la place de `cron`.
+
+Requalification sur le PC (données fictives) : `app.env` tronqué refusé, panne pendant les migrations puis reprise avec les mêmes secrets ; 6 commandes de structure refusées au compte de l'application ; parcours complet avec ce compte (CV, import, mail, entretien) ; migration ratée puis sauvegarde de nuit : site toujours fermé ; restauration active interrompue : données intactes, puis réussie en 27 s ; redémarrage impossible après sauvegarde : site fermé et code d'erreur ; restauration isolée sans le dossier d'origine en 36 s, CV relu dans l'application ; ménage des sauvegardes et des images ; 7 cas de copie hors serveur ; 24 contrôles HTTP et lecteur PDF. Sans la liste d'exclusion Docker, la construction est refusée (marqueur trouvé). `tests/Feature/Deployment` : **10 réussis** ; PHPStan et Pint sans erreur. La suite complète du 21/12 précède ces corrections (seules des commandes de déploiement ont changé depuis) ; la CI la rejouera.
+
+**Contre-revue du code (21/12), la seule prévue** — `docs/reviews/CONTRE-REVUE-T-01-deploiement.md` : « À reprendre » (9 constats corrigés, 5 partiels ; 2 bloquants et 4 majeurs, tous dans les scripts). Corrections vérifiées par les essais ci-dessous, sans nouvelle revue de Codex (choix de l'utilisateur) :
+- 1 : les variables de la session sont ignorées, `compose.env` est la seule source et s'écrit en une fois ; le volume réellement monté par MySQL est contrôlé **avant** la première écriture ;
+- 2 : état durable de la restauration (`state/restauration.en-cours`) ; `reopen.sh`, `deploy.sh` et `backup.sh` refusent d'agir tant qu'elle n'est pas vérifiée ; `restore.sh --annuler` ;
+- 3 : la réouverture n'est annoncée qu'après retrait constaté du marqueur ;
+- 4 : contrôle des déclencheurs d'audit avec le compte propriétaire (`health:check --audit-obligatoire`) avant toute réouverture ;
+- 5 : verrou vérifié par le descripteur hérité, plus aucune variable ; `--sous-operation` exige le site fermé et les services arrêtés ; site fermé avec services actifs : capture étiquetée comme telle ;
+- 6 : **ouvert**, dépend du responsable (isolation du port 8080, contrôle au § 4 du guide). Le domaine reste fermé tant qu'il manque.
+- Trouvé pendant les essais : une fenêtre fermée ou un VPN coupé laissait le site fermé. Les opérations se terminent maintenant seules, leur sortie gardée dans `state/sortie.log`.
+
+Essais (données fictives, installation neuve) : 34 contrôles réussis sur installation neuve — opérations simultanées et `--sous-operation` seule refusées ; marqueur impossible à retirer : code d'erreur, site fermé ; restauration correcte malgré des variables fausses dans la session ; MySQL sur un autre volume : arrêt avant écriture ; Ctrl+C : retour automatique ; arrêt brutal : les trois scripts refusent, puis `--annuler` ; déclencheur d'audit supprimé : aucune réouverture jusqu'à la restauration ; mise à jour ratée puis corrigée. À part : VPN coupé et fenêtre fermée (sauvegarde et restauration terminées seules), restauration isolée sans le dossier d'origine (23 s ; sans CV dans ce jeu, la relecture d'un CV restauré ayant été vérifiée à la série précédente). `tests/Feature/Deployment` : **11 réussis** ; PHPStan et Pint sans erreur.

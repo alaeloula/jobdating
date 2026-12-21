@@ -1,0 +1,139 @@
+# Pile de production (T-01, plan v1.2, § 2.4). Une installation = un projet Compose distinct
+# (jobdating-recette, jobdating-prod, jobdating-restore), avec ses volumes, son réseau et sa configuration.
+#
+# Lancé par les scripts de deploy/ :
+#   docker compose -p <projet> --env-file <instance>/compose.env -f docker-compose.prod.yml …
+#
+# compose.env (par instance, aucun secret) : RELEASE, INSTANCE_DIR, NETWORK_SUBNET, NETWORK_GATEWAY,
+# PORT_CLOUDFLARE, PORT_SSH, PUBLIC_HOST. Les secrets sont dans <instance>/app.env et <instance>/secrets/.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-php: &php
+  image: jobdating-php:${RELEASE:?RELEASE manquant}
+  env_file: ${INSTANCE_DIR:?INSTANCE_DIR manquant}/app.env
+  restart: unless-stopped
+  volumes:
+    - storage-app:/var/www/html/storage/app
+    - storage-logs:/var/www/html/storage/logs
+  depends_on:
+    mysql:
+      condition: service_healthy
+  networks: [jobdating]
+  logging: *logging
+
+services:
+  web:
+    image: jobdating-web:${RELEASE}
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-domaine.invalid}
+      REAL_IP_FROM: ${NETWORK_GATEWAY:?NETWORK_GATEWAY manquant}
+      NGINX_ENVSUBST_FILTER: "^(PUBLIC_HOST|REAL_IP_FROM)$"
+    ports:
+      # Local seulement : 8080 pour le tunnel Cloudflare, 8081 pour le tunnel SSH (tests).
+      - "127.0.0.1:${PORT_CLOUDFLARE:-8080}:80"
+      - "127.0.0.1:${PORT_SSH:-8081}:81"
+    volumes:
+      - ${INSTANCE_DIR}/state:/etc/jobdating-state:ro
+    depends_on: [php]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 128m
+    networks: [jobdating]
+    logging: *logging
+
+  php:
+    <<: *php
+    command: ["php-fpm"]
+    stop_signal: SIGQUIT
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "php", "artisan", "health:check"]
+      interval: 60s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+    mem_limit: 768m
+
+  worker-default:
+    <<: *php
+    command: ["php", "artisan", "queue:work", "database", "--queue=default", "--tries=3", "--max-time=3600"]
+    # SIGTERM : le worker finit la tâche en cours, puis s'arrête (l'image fpm définit SIGQUIT par défaut).
+    stop_signal: SIGTERM
+    stop_grace_period: 2m
+    mem_limit: 384m
+
+  worker-imports:
+    <<: *php
+    # Délai de la tâche 600 s, relivraison après 900 s (config/queue.php, T-13).
+    command: ["php", "artisan", "queue:work", "database-imports", "--queue=imports", "--timeout=660"]
+    stop_signal: SIGTERM
+    stop_grace_period: 11m
+    mem_limit: 384m
+
+  scheduler:
+    <<: *php
+    command: ["php", "artisan", "schedule:work"]
+    # `schedule:work` ne gère pas de signal d'arrêt : un processus init (tini) le lui transmet ; sans cela,
+    # le conteneur n'était tué qu'au bout du délai (2 min de fermeture du site à chaque sauvegarde).
+    init: true
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+    mem_limit: 256m
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: jobdating
+      # Compte PROPRIÉTAIRE : migrations, sauvegarde et restauration seulement. L'application utilise
+      # jobdating_app (lecture et écriture des lignes), créé par les scripts (deploy/lib.sh).
+      MYSQL_USER: jobdating
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      # Pas de réplication : sans journal binaire, les déclencheurs d'audit sont créés par le compte
+      # applicatif sans droit SUPER (erreur 1419 évitée) et le disque est épargné (plan v1.2, § 2.5).
+      - --skip-log-bin
+      - --innodb-buffer-pool-size=512M
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # Seulement les deux mots de passe utiles à MySQL (jamais la phrase de sauvegarde).
+      - ${INSTANCE_DIR}/secrets/mysql_password:/run/secrets/mysql_password:ro
+      - ${INSTANCE_DIR}/secrets/mysql_root_password:/run/secrets/mysql_root_password:ro
+    healthcheck:
+      # Requête AUTHENTIFIÉE : échoue si le compte applicatif est refusé (mysqladmin ping ne suffit pas).
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$(cat /run/secrets/mysql_password)\" mysql -h127.0.0.1 -ujobdating -e 'SELECT 1' jobdating >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    mem_limit: 1536m
+    networks: [jobdating]
+    logging: *logging
+
+networks:
+  jobdating:
+    ipam:
+      config:
+        - subnet: ${NETWORK_SUBNET:?NETWORK_SUBNET manquant}
+          gateway: ${NETWORK_GATEWAY}
+
+# DATA_SUFFIX (compose.env, vide au départ) : une restauration de l'instance active crée une NOUVELLE paire
+# base + fichiers à côté de l'ancienne, qui reste intacte (deploy/restore.sh).
+volumes:
+  mysql-data:
+    name: ${COMPOSE_PROJECT_NAME}_mysql-data${DATA_SUFFIX:-}
+  storage-app:
+    name: ${COMPOSE_PROJECT_NAME}_storage-app${DATA_SUFFIX:-}
+  storage-logs:

@@ -13,6 +13,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Images et scripts de production (T-01) : construction depuis une copie propre du commit, avec le
+  # contrôle des marqueurs fictifs (aucun .env ni CV dans une couche). Aucune publication.
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntaxe des scripts
+        run: for f in deploy/*.sh docker/prod/php/entrypoint.sh; do bash -n "$f"; done
+      - name: Compose de production
+        run: RELEASE=ci INSTANCE_DIR=/tmp/x NETWORK_SUBNET=172.30.10.0/24 NETWORK_GATEWAY=172.30.10.1 docker compose -f docker-compose.prod.yml config --no-env-resolution -q
+      - name: Construction des images
+        run: bash deploy/build.sh --allow-branch
+
   backend:
     runs-on: ubuntu-latest
     defaults:
@@ -20,7 +33,8 @@ jobs:
         working-directory: backend
     services:
       mysql:
-        image: mysql:8.0
+        # Même moteur que la production (T-01, plan v1.2, § 2.9).
+        image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: root
           MYSQL_DATABASE: jobdating_test

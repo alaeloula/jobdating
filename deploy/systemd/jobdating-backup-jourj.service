@@ -1,0 +1,8 @@
+[Unit]
+Description=Sauvegarde JobDating du jour J (prod, sans interruption)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/jobdating/deploy/backup.sh prod --sans-interruption
+TimeoutStartSec=30min
