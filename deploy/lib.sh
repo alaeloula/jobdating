@@ -35,7 +35,10 @@ use_instance() {
 }
 
 dc() {
-    docker compose -p "$PROJECT" --env-file "$DIR/compose.env" -f "$BASE/docker-compose.prod.yml" "$@"
+    local files=(-f "$BASE/docker-compose.prod.yml")
+    # Accès interne temporaire de la recette (deploy/acces-interne.sh) ; ignoré partout ailleurs.
+    if [ "$INSTANCE" = recette ] && [ -e "$DIR/compose.override.yml" ]; then files+=(-f "$DIR/compose.override.yml"); fi
+    docker compose -p "$PROJECT" --env-file "$DIR/compose.env" "${files[@]}" "$@"
 }
 
 compose_value() { { grep -E "^$1=" "$DIR/compose.env" || true; } | tail -1 | cut -d= -f2-; }

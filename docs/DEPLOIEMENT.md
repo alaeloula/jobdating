@@ -76,6 +76,18 @@ Ne jamais envoyer une archive par un tuyau PowerShell (`docker save | ssh …`) 
 ssh -p 4222 -L 8081:127.0.0.1:8081 root@<serveur>
 ```
 
+**Accès interne temporaire**, recette seulement, pour des testeurs sur le réseau interne ou le VPN, sans domaine :
+
+```bash
+bash /opt/jobdating/deploy/acces-interne.sh ouvrir <adresse IP du serveur>
+bash /opt/jobdating/deploy/acces-interne.sh fermer
+```
+
+- `https://<adresse IP>` : chiffré, avec un certificat auto-signé (30 jours). Le navigateur affiche un avertissement : c'est normal pour une adresse privée. L'empreinte affichée par le script permet de vérifier le certificat.
+- `http://<adresse IP>` : les mots de passe circulent en clair. Comptes de test seulement.
+- Prévenir le responsable : Docker ouvre les ports 80 et 443 **sans passer par le pare-feu** du serveur.
+- Le script refuse la production. **À fermer avant la bascule** (§ 7).
+
 **Domaine public.** Le responsable crée un tunnel Cloudflare vers `http://127.0.0.1:8080`. Avant d'ouvrir, à faire **valider par lui** :
 - seul son `cloudflared` peut joindre le port 8080. Sinon, toute personne ayant un compte sur la machine peut annoncer une fausse adresse de visiteur et contourner la limite d'essais de connexion. **Il indique par quel moyen il l'isole**, puis on le vérifie depuis un compte local non autorisé : la commande doit **échouer** (toute réponse, même une erreur, veut dire que le port est ouvert à tous) :
   ```bash
@@ -152,8 +164,9 @@ Tunnel SSH vers `8091`, connexion, ouverture d'un CV, puis `bash /opt/jobdating/
 
 ## 7. Passer en production (répété le 23/12, exécuté le 24/12)
 
-1. Accès des participants fermé (domaine non relié ou Cloudflare Access). Dernière sauvegarde, puis arrêt de la recette :
+1. Accès des participants fermé (domaine non relié ou Cloudflare Access), accès interne fermé. Dernière sauvegarde, puis arrêt de la recette :
    ```bash
+   bash /opt/jobdating/deploy/acces-interne.sh fermer
    bash /opt/jobdating/deploy/backup.sh recette
    bash /opt/jobdating/deploy/jd.sh recette stop
    ```
