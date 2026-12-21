@@ -1,0 +1,15 @@
+# Image de production (T-01, plan v1.2, § 2.1) : LISTE BLANCHE. Seuls ces fichiers entrent dans le
+# contexte ; jamais de .env, de CV, de journaux, de caches ni de tests.
+*
+!app
+!bootstrap/app.php
+!bootstrap/providers.php
+!config
+!database
+!lang
+!public
+!resources
+!routes
+!artisan
+!composer.json
+!composer.lock

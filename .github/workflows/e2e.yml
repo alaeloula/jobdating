@@ -32,6 +32,9 @@ jobs:
       # Prépare l'environnement isolé (MySQL, conteneur e2e, dépendances PHP, base fictive), lance le
       # scénario, puis arrête tout. Aucun cache de dépendances PHP requis (décision 10).
       - name: Parcours entreprise (375 px)
+        env:
+          # Même moteur que la production (T-01, plan v1.2, § 2.9).
+          MYSQL_IMAGE_TAG: '8.4'
         run: npm run e2e
       - name: Captures et traces (échec seulement, données fictives)
         if: failure()

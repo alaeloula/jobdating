@@ -1,0 +1,7 @@
+# T-01 : fichiers exécutés ou lus sous Linux (images et serveur), fins de ligne LF même sous Windows.
+*.sh text eol=lf
+docker/prod/** text eol=lf
+deploy/*.example text eol=lf
+docker-compose.prod.yml text eol=lf
+backend/.dockerignore text eol=lf
+deploy/systemd/** text eol=lf

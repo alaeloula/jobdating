@@ -8,7 +8,8 @@ name: jobdating
 
 services:
   mysql:
-    image: mysql:8.0
+    # 8.0 en local (volume de développement existant) ; la CI E2E force 8.4, moteur de production (T-01).
+    image: mysql:${MYSQL_IMAGE_TAG:-8.0}
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: root

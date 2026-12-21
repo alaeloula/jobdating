@@ -1,0 +1,12 @@
+# Chaque nuit à 02:30, heure du Maroc, quel que soit le fuseau du serveur. Un jour d'événement, backup.sh
+# passe de lui-même en mode sans interruption.
+[Unit]
+Description=Sauvegarde JobDating chaque nuit (%i)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Africa/Casablanca
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target
