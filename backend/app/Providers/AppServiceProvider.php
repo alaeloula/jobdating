@@ -13,10 +13,14 @@ use App\Services\Cv\HttpCmeCvClient;
 use App\Services\Evaluations\EvaluationTagUsage;
 use App\Services\Learners\LearnerClassUsage;
 use App\Services\Passages\PassageEventUsage;
+use App\Support\Cache\RetryingDatabaseStore;
+use Illuminate\Cache\CacheManager;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -36,6 +40,17 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(EventUsage::class, PassageEventUsage::class);
         // API des CV de la plateforme CME (T-22) : simulée dans les tests (Http::fake).
         $this->app->bind(CmeCvClient::class, HttpCmeCvClient::class);
+        // Cache en base : une écriture annulée par un interblocage est rejouée (T-51). Branché dès la création du
+        // cache : les limites (`boot`) l'ouvrent aussitôt, un branchement plus tardif resterait sans effet.
+        $this->app->resolving('cache', fn (CacheManager $cache) => $cache->extend('database', fn (Application $app, array $config) => $cache->repository(
+            (new RetryingDatabaseStore(
+                DB::connection($config['connection'] ?? null),
+                $config['table'],
+                (string) ($config['prefix'] ?? config('cache.prefix')),
+                $config['lock_table'] ?? 'cache_locks',
+            ))->setLockConnection(DB::connection($config['lock_connection'] ?? $config['connection'] ?? null)),
+            $config,
+        )));
     }
 
     /**
