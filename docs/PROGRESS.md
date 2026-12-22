@@ -1370,7 +1370,7 @@ Résultats (95 % des requêtes, réglages actuels) :
 - Réglage PHP : 12 processus fixes au lieu de 8 variables n'apportent pas de gain net ; **aucun changement proposé**.
 - Export Excel : 1,4 à 5,9 s (12 s pendant un gel), loin des 60 s.
 
-**Recommandation pour le matin de l'événement** : étaler les connexions. Demander aux apprenants de se connecter dès leur arrivée, sur 15 à 30 minutes, et aux entreprises à l'installation de leur stand ; vérifier avec le service informatique si le Wi-Fi sort par une seule adresse. Une connexion la veille au soir ne suffit pas : la session expire après 12 h sans activité. La limite du CDC reste inchangée sauf décision.
+**Recommandation pour le matin de l'événement** : étaler les connexions. Demander aux apprenants de se connecter dès leur arrivée, sur 15 à 30 minutes, et aux entreprises à l'installation de leur stand ; vérifier avec le service informatique si le Wi-Fi sort par une seule adresse. Une connexion la veille au soir ne suffit pas : la session s'arrête 12 h après la connexion, même active. La limite du CDC reste inchangée sauf décision.
 
 Vérifications :
 - Cache : 6 tests réussis (jeu rejoué et compté une fois, abandon après 5 essais, 1205 et transaction jamais rejoués, connexion réussie malgré un interblocage, branchement dès le démarrage) ; PHPStan et Pint sans erreur.
@@ -1378,3 +1378,81 @@ Vérifications :
 - Serveur simulé et données fictives supprimés.
 
 Pas encore fait : passage court sur le vrai serveur, avec ses propres données fictives (accord séparé, après la mise à jour du serveur).
+
+## 2026-12-22 — T-41 (JD-33) : notifications internes
+
+Branche `feature/T-41-notifications` (base `develop`, `80b9e23`). Fiche et écrans validés le 22/12 ; plan `PLAN-T-41.md` v1.3. Aucune dépendance nouvelle. **Tous les contrôles sont passés ; PR vers `develop` le 22/12.**
+
+- **Serveur** : tables `notification_messages` (un envoi) et `notifications` (une ligne par destinataire) ; huit routes sous `/api/v1/notifications` ; message, destinataires et trace enregistrés dans la même transaction, directement à l'envoi (voir « Après la revue Codex »).
+- **Droits** : tous reçoivent ; administrateur et CME envoient à un rôle, à tous, aux participants ou aux apprenants inscrits à l'événement courant ; l'entreprise n'écrit qu'à l'équipe CME ; Direction et apprenant n'envoient rien. L'expéditeur affiché n'est jamais le nom d'une personne.
+- **Envoi unique** : un même formulaire envoyé deux fois (double clic, réponse perdue, requêtes simultanées) ne crée qu'un message. Aucune limite d'envoi.
+- **Journal d'audit** : nouvelle catégorie « Notifications » ; type, cible et nombre de destinataires, sans titre ni message.
+- **Écrans** : cloche avec le nombre de non lues pour les cinq rôles, relue toutes les 60 s et mise en attente pendant une saisie ; page « Notifications » ; formulaire avec confirmation et brouillon gardé ; onglet « Envoyées » pour l'administrateur et la CME.
+
+Vérifications avant la revue (première version, envoi en arrière-plan) :
+- Serveur : tests des notifications réussis (21, dont un envoi simultané sur deux connexions MySQL) ; `Authorization` et `Audit` réussis, après mise à jour du nombre de catégories du journal (10 → 11) ; PHPStan et Pint sans erreur. **Suite complète pas encore relancée.**
+- Frontend : 593 tests réussis (24 pour les notifications), lint, types et build. Un test du CV adapté : la cloche programme elle aussi une minuterie de 60 s.
+- Mutations : 17 serveur et 11 écran, toutes détectées.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : message reçu sans recharger la page, lecture, envoi par l'administrateur et par l'entreprise, cible interdite refusée (403), entretien en cours ; aucun débordement. Défaut trouvé et corrigé : « Tout marquer comme lu » restait affiché quand tout était lu.
+- Charge (serveur simulé de T-51, 313 personnes ; journées de 150 s au lieu de 300) : 0 erreur ; cloche en journée, 95 % des lectures sous **0,11 s** ; annonce à 272 comptes remise en 2 à 3 s, une seule fois par compte malgré un double envoi ; 631 passages, aucun perdu ni en double. Enregistrer une évaluation : 0,13 à 0,14 s en journée ; dans la pointe, 0,12 s et **0,54 s** (seuil 0,5 s non tenu de peu dans 1 essai sur 2, comme en T-51).
+- Arrivée en 1 min depuis une seule adresse (un seul essai) : « Ma journée » 4,3 s, statistiques 5,1 s, connexion 4,9 s, un peu plus que le maximum de T-51 pour les deux premières (3,3 et 3,4 s). La cloche ajoute une requête par arrivée ; un essai ne suffit pas à dire si l'écart vient d'elle. La recommandation d'étaler les connexions reste valable.
+- Limite de la mesure : pendant la pointe de 30 s, la cloche n'est relue que par l'équipe.
+
+**Après la revue Codex (22/12)** : 8 constats corrigés ; la contre-revue en a jugé 3 partiels (2, 3 et 8), complétés plus bas.
+
+| Constat | Correction |
+|---|---|
+| 1. Une personne ajoutée après l'envoi pouvait recevoir le message | **Distribution directe** (accord de l'utilisateur, DECISIONS 22/12, écart avec RG-NOT-01) : la liste est celle du moment de l'envoi. `DeliverNotification` supprimé |
+| 2. Un brouillon pouvait partir vers une autre édition | Le brouillon garde son événement, affiché à la confirmation ; s'il a changé, la cible est à choisir de nouveau |
+| 3. Réponse perdue parfois sans issue | Même envoi repris après fermeture de la fenêtre, sans recompter ; `event_id` sans clé étrangère, donc renvoi reconnu après suppression de l'événement |
+| 4. « Message envoyé » affiché avant la remise | Distribution directe : tout ou rien ; le nombre affiché est celui enregistré par le serveur |
+| 5. Une liste lente effaçait un nombre plus récent | La cloche a sa propre lecture, relancée après la liste |
+| 6. Focus clavier perdu | Rendu à la carte, au titre, au premier message ajouté ou au choix des destinataires ; jamais repris à un utilisateur qui est ailleurs |
+| 7. Tests de mise en file insuffisants | Plus de file ; test d'une panne pendant l'envoi (rien n'est enregistré, le même formulaire repart) |
+| 8. Test de charge trop indulgent | Réponses, nombre et cloche de chaque compte vérifiés, tout écart compte comme une erreur ; cloches de tous pendant la pointe |
+
+Vérifications après corrections :
+- Serveur : notifications (22), `Authorization` et `Audit` : **224 tests réussis** ; PHPStan et Pint sans erreur. **Suite complète pas encore relancée.**
+- Frontend : **599 tests réussis** (30 pour les notifications), lint, types et build.
+- Mutations : 9 serveur et 16 écran. Deux survivaient d'abord ; tests complétés, toutes détectées.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : même parcours, plus une réponse perdue reprise après fermeture (un seul message) et le marquage au clavier.
+- Charge (serveur simulé, 313 personnes, journées de 120 s) : 4 essais, 0 erreur ; les deux annonces reçues une seule fois par chacun des 272 comptes, vérifiés un par un ; 510 passages, aucun perdu ni en double. Cloche : 0,08 à 0,12 s en journée, 0,10 à 0,18 s dans la pointe. Enregistrer une évaluation : 0,10 s en journée, 0,10 à 0,16 s dans la pointe (seuil 0,5 s tenu).
+- Arrivée en 1 min depuis une seule adresse (2 essais) : « Ma journée » 2,0 et 2,8 s, connexion 2,9 et 4,3 s : dans les valeurs de T-51. Les 4,3 s du premier essai ne se sont pas reproduites.
+
+**Après la contre-revue Codex n° 1 (22/12)** : 5 constats, tous corrigés.
+
+| Constat | Correction |
+|---|---|
+| N1. Un message pouvait partir vers un événement qui cesse d'être courant pendant l'envoi | L'événement est verrouillé en lecture jusqu'à l'enregistrement des destinataires, comme pour un passage |
+| N2. Après une réponse perdue et un brouillon modifié, la confirmation pouvait nommer la mauvaise édition | L'envoi en attente garde son propre événement ; bouton « Reprendre cet envoi » dans le formulaire ; la version modifiée est gardée |
+| N3. Deux envois simultanés : « Tout marquer comme lu » pouvait toucher un message jamais affiché | Envois l'un après l'autre (table `notification_send_locks`, une ligne) : les numéros deviennent visibles dans l'ordre |
+| N4. Fenêtre de reprise ouverte sans focus | Focus sur le titre |
+| N5. Test de charge : une annonce en double pouvait passer | Titre unique par annonce ; exactement une fois dans la liste de chaque compte, jamais chez l'expéditeur ; réponse invalide comptée comme une erreur ; cloche de tous lue pendant la pointe |
+
+Trouvé en plus, hors revue : deux demandes identiques, puis l'événement retiré entre les deux. La seconde répondait « événement changé » alors que le message était parti. L'envoi déjà enregistré est maintenant cherché après le verrou et avant les contrôles.
+
+Vérifications :
+- Serveur : notifications (26, dont 5 sur deux connexions MySQL), `Authorization`, `Audit` et `Events` : **361 tests réussis** ; PHPStan et Pint sans erreur. **Suite complète pas encore relancée.**
+- Frontend : **600 tests réussis** (31 pour les notifications), lint, types et build.
+- Mutations : 6 serveur et 9 écran, toutes détectées.
+- Navigateur (environnement isolé, données fictives) : même parcours, plus la reprise au clavier et le brouillon modifié à 375 et 1 280 px.
+- Charge (serveur simulé, 313 personnes, 2 journées de 120 s) : 0 erreur ; 9 annonces à tous par essai, dont **8 au même instant** pendant la pointe ; 18 messages et 4 896 lignes, une seule fois chez chacun des 272 destinataires ; 514 passages, aucun perdu ni en double. Un envoi seul : 0,1 s ; huit à la fois : 0,7 et 1,5 s au plus. Enregistrer une évaluation : 0,09 et 0,11 s en journée, 0,17 et 0,36 s dans la pointe avec ces huit annonces (seuil 0,5 s tenu).
+- Limite : l'arrivée en 1 min n'a pas été remesurée après ces dernières corrections, qui ne touchent que l'envoi.
+
+**Après la contre-revue Codex n° 2, la dernière (22/12)** : N1 à N4 confirmés corrigés ; 4 nouveaux constats. C1 à C3 corrigés, C4 reporté (**E-23**).
+
+| Constat | Correction |
+|---|---|
+| C1. Version modifiée refusée pour son texte : « Reprendre cet envoi » disparaissait | L'envoi sans réponse n'est oublié que si le serveur prouve son absence (événement changé, ou aucun destinataire) |
+| C2. Le test de charge ne voyait pas une annonce en trop | Tous les nouveaux messages de chaque compte et de la liste « Envoyées » sont comparés à ceux de l'essai, sur toutes les pages |
+| C3. Reprise refusée : la cible choisie pour le nouvel événement était effacée | Le code qui effaçait la cible est retiré : l'écran repère déjà un événement périmé |
+| C4. Court blocage mutuel avec la désactivation d'un administrateur | Reporté : E-23. Laravel relance, rien n'est perdu |
+
+Vérifications :
+- **Suite backend complète : 1 082 tests réussis**, en trois parties simultanées (550, 306 et 226), chacune avec sa base et son dossier de fichiers ; 24 min au lieu de 34.
+- Frontend : **602 tests réussis** (33 pour les notifications), lint, types et build. PHPStan et Pint sans erreur.
+- Mutations : verrou limité à l'expéditeur, verrou absent, oubli à tort de l'envoi sans réponse : toutes détectées. Une seule survivait ; elle a montré que le code de C3 était inutile.
+- Charge (serveur simulé, 2 journées de 120 s) : journée normale, 0 erreur ; journée avec **un message ajouté exprès**, repéré (1 compte incorrect, 1 erreur). Évaluation enregistrée en 0,14 à 0,21 s en journée, 0,15 à 0,31 s dans la pointe (95 % des cas, seuil 0,5 s tenu).
+- **E2E réussi** (parcours entreprise sur téléphone) ; parcours navigateur des notifications refait après les dernières corrections : réussi. C1 et C3 sont couverts par les tests de l'écran.
+
+Après la fusion : **la migration a changé après un premier passage sur la base locale** : annuler puis relancer cette seule migration (les messages d'essai sont effacés). Temps réel (Reverb) en T-41b ; rappels J+7, J+30 et J+90 en T-42.

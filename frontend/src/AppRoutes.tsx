@@ -20,6 +20,7 @@ import LearnerCompaniesPage from './pages/LearnerCompaniesPage'
 import LearnerPassagesPage from './pages/LearnerPassagesPage'
 import LearnerDayPage from './pages/LearnerDayPage'
 import MyCvPage from './pages/MyCvPage'
+import NotificationsPage from './pages/NotificationsPage'
 import LearnerImportPage from './pages/LearnerImportPage'
 import CvPage from './pages/CvPage'
 import LearnersPage from './pages/LearnersPage'
@@ -65,6 +66,8 @@ export default function AppRoutes() {
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>
             <Route path="/profil" element={<ProfilePage />} />
+            {/* Notifications (T-41) : les cinq rôles reçoivent ; le serveur juge des droits d'envoi. */}
+            <Route path="/notifications" element={<NotificationsPage />} />
             <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>
               {/* Tableau de bord (T-62) : vue globale de l'événement courant, relue toutes les 60 s. */}
               <Route path="/pilotage" element={<DashboardPage />} />
