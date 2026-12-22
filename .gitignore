@@ -10,3 +10,6 @@
 /frontend/playwright-report/
 /Microsoft/
 /deploy/out/
+
+# Résultats bruts des essais de charge (T-51)
+/loadtest/resultats/

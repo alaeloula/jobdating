@@ -1342,3 +1342,39 @@ Vérifications après corrections (données fictives) :
 - E2E (parcours de l'entreprise à 375 px, environnement isolé) : réussi. Il ne passe pas par l'écran des conventions.
 
 Pas encore fait : installation sur le serveur.
+
+## 2026-12-21 — T-51 (JD-37) : test de charge du jour J
+
+Branche `feature/T-51-charge` (base `develop`, `a9ba347`). Fiche validée (40 entreprises simulées, à confirmer). Données **fictives** seulement.
+
+- Outil `loadtest/` sans nouvelle dépendance : `donnees.php` crée les données (refuse hors recette, sur une base non vide ou avec un mot de passe court) ; `charge.mjs` (Node) joue les scénarios ; `serveur.sh` installe, lance et supprime le serveur simulé ; `compteurs.php` force les écritures simultanées dans les compteurs de limites. Les résultats bruts (`loadtest/resultats/`) restent hors dépôt.
+- Serveur simulé sur le PC : images et réglages de production (php-fpm 8 processus, mémoires limitées), bridé à **6 processeurs** comme le vrai serveur ; 224 apprenants avec CV de 1 Mo, 40 entreprises (2 téléphones chacune), 7 CME, 1 administrateur, 1 Direction ; environ 1 500 passages au départ. Processeur, disque et réseau différents du vrai serveur.
+- Scénarios : **A** arrivée de 313 personnes en 3 min, en 1 min depuis une seule adresse IP, en 1 min depuis une adresse par personne ; **B** journée de 5 min, environ 5 fois le rythme réel ; **C** pointe : les 80 téléphones d'entreprise démarrent un entretien en 30 s. 22 essais en tout, chacun au moins deux fois.
+
+**Défaut trouvé et corrigé** : un interblocage MySQL (erreur 1213) dans la table `cache`, entre deux compteurs de limites écrits en même temps, faisait échouer une connexion (erreur 500) environ une fois sur 6 500. `App\Support\Cache\RetryingDatabaseStore` rejoue l'écriture jusqu'à 5 fois, seulement pour l'erreur 1213 et hors transaction ; branché dès la création du cache (une première version, branchée trop tard, restait sans effet). Écritures forcées en parallèle : **73 erreurs sur 8 400 avant, 0 sur 9 700 après**. Après correction : 0 erreur dans les essais de charge et aucune trace d'interblocage dans le journal.
+
+Résultats (95 % des requêtes, réglages actuels) :
+
+| Seuil | Résultat |
+|---|---|
+| Enregistrer un passage ou une évaluation ≤ 500 ms (CDC EXI-PERF-01) | **Tenu** en journée : 0,14 à 0,41 s. **Non tenu de peu** dans la pointe, 2 essais sur 5 : 0,51 et 0,52 s (autres : 0,22 à 0,46 s). |
+| Statistiques ≤ 2 s (CDC EXI-PERF-02, ~5 000 passages) | Tenu en journée sauf un essai (2,6 s pendant un gel). **Non tenu** pendant l'arrivée en 1 min depuis une seule adresse : 1,1 à 3,4 s. |
+| CV ≤ 2 s (proposé) | Tenu : 0,24 à 0,53 s. |
+| Listes et pages ≤ 1 s (proposé) | Tenu en pointe (0,55 s au plus) et en journée (0,93 s au plus), sauf pendant un gel : suivi 2,9 s, conventions 2,3 s, recherche 2,0 s. **Non tenu** pendant l'arrivée en 1 min depuis une seule adresse : « Ma journée » 1,9 à 3,3 s. |
+| Connexion ≤ 3 s (proposé) | Tenu en 3 min (0,55 s) et avec une adresse par personne (0,6 s). **Non tenu** en 1 min depuis une seule adresse : 2,7 à 5,8 s (3 essais sur 5). |
+| Aucune erreur serveur | Tenu après la correction de l'interblocage. |
+| Aucun passage perdu ou en double | Tenu : chaque passage envoyé est en base avec son évaluation (5 053 à la fin) ; environ 350 doubles envois, aucun doublon. |
+
+- **Une seule adresse IP pour toute l'école** (limite CDC de 100 connexions par minute) : arrivée en 3 min, environ 25 personnes sur 313 attendent, au plus 10 s ; arrivée en 1 min, environ 210 attendent, entrée médiane entre 26 et 33 s, dernière entrée vers 2 min 40. Avec une adresse par personne, personne n'attend (0,8 s au plus).
+- **Gels de 2 à 3 s** : 4 fois en 22 essais, avec chacun des réglages essayés ; pendant un gel, chaque requête consomme 4 à 10 fois plus de processeur pour le même travail. Cause probable : concurrence sur le PC (non prouvée). À revoir lors du passage sur le vrai serveur.
+- Réglage PHP : 12 processus fixes au lieu de 8 variables n'apportent pas de gain net ; **aucun changement proposé**.
+- Export Excel : 1,4 à 5,9 s (12 s pendant un gel), loin des 60 s.
+
+**Recommandation pour le matin de l'événement** : étaler les connexions. Demander aux apprenants de se connecter dès leur arrivée, sur 15 à 30 minutes, et aux entreprises à l'installation de leur stand ; vérifier avec le service informatique si le Wi-Fi sort par une seule adresse. Une connexion la veille au soir ne suffit pas : la session expire après 12 h sans activité. La limite du CDC reste inchangée sauf décision.
+
+Vérifications :
+- Cache : 6 tests réussis (jeu rejoué et compté une fois, abandon après 5 essais, 1205 et transaction jamais rejoués, connexion réussie malgré un interblocage, branchement dès le démarrage) ; PHPStan et Pint sans erreur.
+- Suite backend complète : 1 056 tests réussis (6 977 assertions, 34 min), groupe « lent » compris.
+- Serveur simulé et données fictives supprimés.
+
+Pas encore fait : passage court sur le vrai serveur, avec ses propres données fictives (accord séparé, après la mise à jour du serveur).
