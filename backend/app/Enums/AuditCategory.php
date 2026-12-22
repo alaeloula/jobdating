@@ -18,6 +18,7 @@ enum AuditCategory: string
     case Entreprises = 'entreprises';
     case Apprenants = 'apprenants';
     case Evenements = 'evenements';
+    case Notifications = 'notifications';
 
     public function label(): string
     {
@@ -25,6 +26,7 @@ enum AuditCategory: string
             self::Entreprises => 'Entreprises',
             self::Apprenants => 'Apprenants',
             self::Evenements => 'Événements et participants',
+            self::Notifications => 'Notifications',
             self::Connexions => 'Connexions',
             self::Comptes => 'Comptes et mots de passe',
             self::Passages => 'Passages et évaluations',

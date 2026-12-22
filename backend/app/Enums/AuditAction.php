@@ -98,6 +98,8 @@ enum AuditAction: string
     case AgreementCreated = 'agreement.created';
     case AgreementUpdated = 'agreement.updated';
     case AgreementDeleted = 'agreement.deleted';
+    // Notifications internes (T-41) : jamais le titre ni le message.
+    case NotificationSent = 'notification.sent';
     // Recruteurs de l'entreprise (RG-EVA-12, T-31).
     case CompanyRecruiterAdded = 'company.recruiter_added';
 
@@ -133,6 +135,7 @@ enum AuditAction: string
             self::EventLearnerReinstated, self::ProgramItemCreated, self::ProgramItemUpdated,
             self::ProgramItemDeleted => AuditCategory::Evenements,
             self::AgreementCreated, self::AgreementUpdated, self::AgreementDeleted => AuditCategory::Entreprises,
+            self::NotificationSent => AuditCategory::Notifications,
             self::PassageStarted, self::PassageFinished, self::PassageCancelled, self::EvaluationUpdated,
             self::FollowUpStatusChanged, self::FollowUpCommentAdded, self::FollowUpCommentUpdated,
             self::FollowUpCommentDeleted => AuditCategory::Passages,
@@ -217,6 +220,7 @@ enum AuditAction: string
             self::AgreementCreated => 'Convention ajoutée',
             self::AgreementUpdated => 'Convention corrigée',
             self::AgreementDeleted => 'Convention supprimée',
+            self::NotificationSent => 'Notification envoyée',
             self::CompanyRecruiterAdded => 'Recruteur ajouté par l’entreprise',
             self::ReferentialCreated => 'Référentiel : valeur ajoutée',
             self::ReferentialUpdated => 'Référentiel : valeur modifiée',

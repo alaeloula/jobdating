@@ -140,9 +140,18 @@ const people = [
 const ipOf = (n) => `198.18.${Math.floor(n / 250)}.${(n % 250) + 1}` // plage réservée aux essais de performance
 
 async function home(p) {
-  if (p.kind === 'learner') await p.client.get('ma journée', '/me/learner-event')
-  else if (p.kind === 'company') await Promise.all([p.client.get('accueil entreprise', '/me/company-event'), p.client.get('résumé passages', '/me/passages/summary')])
-  else await Promise.all([p.client.get('statistiques', '/stats/overview'), p.client.get('filtres statistiques', '/stats/options')])
+  const bell = p.client.get('cloche', '/notifications/unread-count')
+  if (p.kind === 'learner') await Promise.all([bell, p.client.get('ma journée', '/me/learner-event')])
+  else if (p.kind === 'company') await Promise.all([bell, p.client.get('accueil entreprise', '/me/company-event'), p.client.get('résumé passages', '/me/passages/summary')])
+  else await Promise.all([bell, p.client.get('statistiques', '/stats/overview'), p.client.get('filtres statistiques', '/stats/options')])
+}
+
+/** Cloche (T-41) : chaque écran ouvert relit son nombre de non lues toutes les 60 s ; première lecture avant `first`. */
+async function bellLoop(p, until, first = 60_000) {
+  for (let wait = between(0, first); Date.now() + wait < until; wait = 60_000) {
+    await sleep(wait)
+    await p.client.get('cloche', '/notifications/unread-count')
+  }
 }
 
 async function learnerLoop(p, until, pause) {
@@ -206,6 +215,15 @@ async function companyLoop(p, until, learnerIds) {
   }
 }
 
+/** Annonces à tous envoyées pendant l'essai, titre unique : expéditeur et réponses reçues. */
+const announcements = []
+
+async function announce(p, times = 1) {
+  const message = { attempt_id: randomUUID(), type: 'annonce', title: `Annonce fictive ${randomUUID()}`, body: 'Message fictif', target: 'all' }
+  const answers = await Promise.all(Array.from({ length: times }, () => p.client.post('envoyer une annonce', '/notifications', message)))
+  announcements.push({ sender: p, title: message.title, answers })
+}
+
 async function staffLoop(p, until, index) {
   await sleep(between(0, 30_000))
   let round = 0
@@ -217,10 +235,62 @@ async function staffLoop(p, until, index) {
     if (screen === 2) await Promise.all([p.client.get('statistiques par entreprise', '/stats/companies'), p.client.get('statistiques par apprenant', '/stats/learners')])
     if (p.role !== 'direction') await p.client.post('recherche apprenants (CME)', '/learners/search', {})
     await p.client.get('conventions', '/conventions')
+    // Une annonce à tous, envoyée deux fois en même temps : un seul message doit partir (T-41).
+    if (round === 1 && p.role === 'admin') await announce(p, 2)
     if (round === 1 && index % 3 === 0) await p.client.get('export Excel', `/stats/export?format=xlsx&current_event_id=${p.eventId}`, { raw: true })
     round += 1
     await sleep(Math.max(1000, 60_000 - (Date.now() - started)))
   }
+}
+
+/** Lignes d'une liste paginée plus récentes que `top` ; une réponse invalide est une ERREUR. */
+async function newer(p, label, path, top) {
+  const found = []
+  for (let before = null; ;) {
+    const r = await p.client.get(label, before === null ? path : `${path}?before=${before}`)
+    if (r.status !== 200 || !Array.isArray(r.data?.data)) {
+      failures.push(`annonce : réponse invalide pour ${p.id} (${r.status})`)
+      return found
+    }
+    const fresh = r.data.data.filter((row) => row.id > top)
+    found.push(...fresh)
+    before = r.data.next_before ?? null
+    if (before === null || fresh.length < r.data.data.length) return found
+  }
+}
+
+/** Avant les envois : dernier numéro et nombre de non lues de chaque compte. */
+async function markInbox(p) {
+  const [list, bell] = await Promise.all([p.client.get('liste des notifications', '/notifications'), p.client.get('cloche', '/notifications/unread-count')])
+  p.inbox = { top: list.data?.data?.[0]?.id ?? 0, unread: bell.data?.unread }
+  if (p.role === 'admin') p.sentTop = (await p.client.get('messages envoyés', '/notifications/sent')).data?.data?.[0]?.id ?? 0
+}
+
+/** Chaque annonce : un seul message, UNE fois chez chaque compte, jamais chez l'expéditeur, et RIEN d'autre. Tout écart est une ERREUR. */
+async function verifyMessages() {
+  const accounts = people.filter((p) => !(p.phone > 0))
+  const check = (ok, text) => { if (!ok) failures.push(`annonce : ${text}`) }
+  const doubled = announcements.filter((a) => a.answers.length === 2).length
+  check(doubled === 1 && announcements.length === 9, `${announcements.length} annonces dont ${doubled} doublée(s) au lieu de 9 dont 1`)
+  const admin = people.find((p) => p.role === 'admin')
+  const sent = await newer(admin, 'messages envoyés', '/notifications/sent', admin.sentTop)
+  check(sent.length === announcements.length, `${sent.length} messages enregistrés au lieu de ${announcements.length}`)
+  for (const { title, answers } of announcements) {
+    const statuses = answers.map((a) => a.status).sort().join()
+    check(statuses === (answers.length === 2 ? '200,201' : '201'), `réponses ${statuses}`)
+    const ids = new Set(answers.map((a) => a.data?.data?.id))
+    const mine = sent.filter((m) => m.title === title)
+    check(mine.length === 1 && ids.size === 1 && ids.has(mine[0]?.id), `${mine.length} message(s) enregistré(s), numéros reçus ${[...ids].join(', ')}`)
+    check(mine[0]?.recipients_count === accounts.length - 1, `${mine[0]?.recipients_count} destinataires au lieu de ${accounts.length - 1}`)
+  }
+  let wrong = 0
+  await Promise.all(accounts.map(async (p) => {
+    const [inbox, bell] = await Promise.all([newer(p, 'liste des notifications', '/notifications', p.inbox.top), p.client.get('cloche', '/notifications/unread-count')])
+    const titles = announcements.filter((a) => a.sender !== p).map((a) => a.title).sort()
+    if (inbox.map((n) => n.title).sort().join() !== titles.join() || bell.data?.unread !== p.inbox.unread + titles.length) wrong += 1
+  }))
+  check(wrong === 0, `${wrong} compte(s) avec une annonce absente, en double ou en trop`)
+  return { annonces: announcements.length, comptes_verifies: accounts.length, comptes_incorrects: wrong }
 }
 
 /** Relit chaque passage créé : contenu égal au dernier enregistrement CONFIRMÉ. */
@@ -278,6 +348,8 @@ if (ARRIVALS[scenario]) {
   people.forEach((p, i) => { p.client = new Client(ipOf(i)) })
   const queue = [...people]
   await Promise.all(Array.from({ length: 6 }, async () => { for (let p = queue.shift(); p; p = queue.shift()) await p.client.login(p.id) }))
+  const accounts = people.filter((p) => !(p.phone > 0))
+  await Promise.all(Array.from({ length: 6 }, async () => { for (let p = accounts.shift(); p; p = accounts.shift()) await markInbox(p) }))
   const companies = people.filter((p) => p.kind === 'company')
   const learners = people.filter((p) => p.kind === 'learner')
   const staff = people.filter((p) => p.kind === 'staff')
@@ -290,7 +362,7 @@ if (ARRIVALS[scenario]) {
 
   phase = 'journée'
   let until = Date.now() + DAY_SECONDS * 1000
-  await Promise.all([...learners.map((p) => learnerLoop(p, until, 40)), ...companies.map((p) => companyLoop(p, until, learnerIds)), ...staff.map((p, i) => staffLoop(p, until, i))])
+  await Promise.all([...learners.map((p) => learnerLoop(p, until, 40)), ...companies.map((p) => companyLoop(p, until, learnerIds)), ...staff.map((p, i) => staffLoop(p, until, i)), ...people.map((p) => bellLoop(p, until))])
 
   phase = 'pointe'
   until = Date.now() + 30_000
@@ -302,8 +374,11 @@ if (ARRIVALS[scenario]) {
     }),
     ...learners.map((p) => learnerLoop(p, until, 10)),
     ...staff.map((p) => home(p)),
+    // Huit annonces à tous au même instant : les envois passent l'un après l'autre.
+    ...staff.filter((p) => p.role !== 'direction').map((p) => announce(p)),
+    ...people.map((p) => bellLoop(p, until, 29_000)),
   ])
-  report({ passages: await verify() })
+  report({ passages: await verify(), annonces: await verifyMessages() })
 } else {
   throw new Error('scénario inconnu : arrivee-3min, arrivee-1min, arrivee-1min-ips, journee')
 }
