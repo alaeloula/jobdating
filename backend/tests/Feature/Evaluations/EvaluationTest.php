@@ -543,7 +543,7 @@ class EvaluationTest extends TestCase
         $this->assertSame($traces + 1, $this->traces());
         $log = AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->latest('id')->firstOrFail();
         $this->assertSame(['À l’étude', 'Avant'], [$log->old_values['outcome'] ?? null, $log->old_values['comment'] ?? null]);
-        $this->assertSame(['Retenu', 'Après'], [$log->new_values['outcome'] ?? null, $log->new_values['comment'] ?? null]);
+        $this->assertSame(['Adéquat', 'Après'], [$log->new_values['outcome'] ?? null, $log->new_values['comment'] ?? null]);
 
         $this->as()->getJson("/api/v1/me/passages/{$this->passage->id}")->assertOk()
             ->assertJsonPath('data.status', Passage::EVALUATED)->assertJsonPath('data.evaluation.outcome', 'retenu');
@@ -569,7 +569,7 @@ class EvaluationTest extends TestCase
         $this->save(['outcome' => 'retenu', 'level_communication' => 3, 'strength_ids' => [$this->tag['curieux']->id, $this->tag['bases']->id]]);
         $log = AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->sole();
         $this->assertSame('passages', $log->category->value);
-        $this->assertSame('Retenu', $log->new_values['outcome']);
+        $this->assertSame('Adéquat', $log->new_values['outcome']);
         $this->assertSame('3 – Claire et structurée', $log->new_values['level_communication']);
         $this->assertSame(['Étiquette bases', 'Étiquette curieux'], $log->new_values['strength_ids']);
         $this->assertNull($log->old_values['outcome']);
@@ -611,10 +611,56 @@ class EvaluationTest extends TestCase
         $other = $this->company('Autre');
         $this->as($other)->postJson('/api/v1/me/recruiters', ['name' => 'Sara', 'email' => 'sara.fictive@example.test', 'phone' => '0633333333'])->assertCreated();
 
-        foreach ([['email' => 'pas-un-email'], ['name' => ''], ['phone' => '']] as $bad) {
+        foreach ([['email' => 'pas-un-email'], ['name' => str_repeat('n', 151)], ['phone' => str_repeat('0', 31)]] as $bad) {
             $this->as()->postJson('/api/v1/me/recruiters', $bad + ['name' => 'X', 'email' => 'x@example.test', 'phone' => '06'])->assertUnprocessable();
         }
         $this->assertSame(2, CompanyRecruiter::query()->count());
+    }
+
+    /** T-67 : chaque information suffit, seule ; aucune ne donne aucun recruteur. */
+    public function test_recruteur_avec_une_seule_information(): void
+    {
+        $alone = ['name' => 'Sara Fictive', 'email' => 'seul@example.test', 'phone' => '0611111111', 'job_title' => 'Responsable RH'];
+        foreach ($alone as $field => $value) {
+            $this->as()->postJson('/api/v1/me/recruiters', [$field => $value])->assertCreated()
+                ->assertJsonPath('data', array_merge(['id' => CompanyRecruiter::query()->max('id'), 'name' => null, 'email' => null, 'phone' => null, 'job_title' => null], [$field => $value]));
+        }
+        foreach ([[], ['name' => '', 'email' => null], ['name' => '   ', 'phone' => ' ', 'job_title' => '']] as $empty) {
+            $this->as()->postJson('/api/v1/me/recruiters', $empty)->assertUnprocessable()
+                ->assertJsonPath('errors', ['recruiter' => ['Remplissez au moins une information.']]);
+        }
+        $this->assertSame(4, CompanyRecruiter::query()->count());
+        // Journal des ajouts : jamais un recruteur sans texte (revue du code T-67, constat 7).
+        $this->assertSame(array_values($alone), AuditLog::query()->where('action', AuditAction::CompanyRecruiterAdded->value)->orderBy('id')->get()->map(fn (AuditLog $log) => $log->new_values['recruteur'] ?? null)->all());
+
+        // Liste triée sur le nom AFFICHÉ (nom, sinon e-mail, téléphone, fonction).
+        $names = array_map(fn (array $r) => $r['name'] ?? $r['email'] ?? $r['phone'] ?? $r['job_title'], $this->as()->getJson('/api/v1/me/evaluation-options')->json('data.recruiters'));
+        $this->assertSame(['0611111111', 'Responsable RH', 'Sara Fictive', 'seul@example.test'], $names);
+
+        // Journal de l'évaluation : jamais un recruteur sans texte.
+        $phoneOnly = CompanyRecruiter::query()->where('phone', '0611111111')->sole();
+        $this->save(['followup_requested' => true, 'recruiter_id' => $phoneOnly->id])->assertOk()->assertJsonPath('data.recruiter.phone', '0611111111');
+        $this->assertSame('0611111111', AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->latest('id')->firstOrFail()->new_values['recruiter_id'] ?? null);
+    }
+
+    /** T-67 : sans e-mail, seul un recruteur aux quatre informations IDENTIQUES est repris (double clic). */
+    public function test_doublon_de_recruteur_sans_email(): void
+    {
+        $this->as()->postJson('/api/v1/me/recruiters', ['name' => 'Sara Fictive', 'phone' => '0611111111'])->assertCreated();
+        $first = CompanyRecruiter::query()->sole();
+        $this->as()->postJson('/api/v1/me/recruiters', ['name' => ' Sara Fictive ', 'phone' => '0611111111', 'email' => ''])
+            ->assertUnprocessable()->assertJsonPath('code', 'recruiter_exists')->assertJsonPath('recruiter.id', $first->id);
+
+        foreach ([['name' => 'Sara Fictive'], ['name' => 'Sara Fictive', 'phone' => '0622222222'], ['name' => 'sara fictive', 'phone' => '0611111111'],
+            ['name' => 'Sara Fictive', 'phone' => '0611111111', 'job_title' => 'RH'], ['name' => 'Sara Fictive', 'phone' => '0611111111', 'email' => 'sara@example.test']] as $different) {
+            $this->as()->postJson('/api/v1/me/recruiters', $different)->assertCreated();
+        }
+        // Un recruteur AVEC e-mail n'est pas repris pour un ajout sans e-mail.
+        $this->as()->postJson('/api/v1/me/recruiters', ['name' => 'Karim Fictif', 'email' => 'karim@example.test'])->assertCreated();
+        $this->as()->postJson('/api/v1/me/recruiters', ['name' => 'Karim Fictif'])->assertCreated();
+        // Celui d'une autre entreprise n'est jamais repris.
+        $this->as($this->company('Autre'))->postJson('/api/v1/me/recruiters', ['name' => 'Sara Fictive', 'phone' => '0611111111'])->assertCreated();
+        $this->assertSame(9, CompanyRecruiter::query()->count());
     }
 
     public function test_ajout_de_recruteur_ferme_hors_jour_j_ou_hors_evenement(): void
@@ -649,7 +695,7 @@ class EvaluationTest extends TestCase
 
     public function test_libelles_fixes_conformes_au_cdc(): void
     {
-        $this->assertSame(['retenu' => 'Retenu', 'a_l_etude' => 'À l’étude', 'non_retenu' => 'Non retenu'], Evaluation::OUTCOMES);
+        $this->assertSame(['retenu' => 'Adéquat', 'a_l_etude' => 'À l’étude', 'non_retenu' => 'Non adéquat'], Evaluation::OUTCOMES);
         // Tous les textes (miroir du test côté écran, `evaluation.test.tsx`, « Libellés fixes »).
         $this->assertSame([
             'level_technical' => ['Compétences techniques', [1 => 'Insuffisantes pour nos besoins', 2 => 'Bases à consolider', 3 => 'Opérationnel avec accompagnement', 4 => 'Autonome']],

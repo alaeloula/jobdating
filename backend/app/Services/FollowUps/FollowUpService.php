@@ -276,13 +276,14 @@ final class FollowUpService
                 'company' => ['id' => $passage->company_id, 'name' => $passage->company->name],
                 'day_choice' => ['value' => (string) $b->day_choice, 'label' => FollowUpFilters::dayChoiceLabel((string) $b->day_choice)],
                 // Entretien complémentaire (décisions 13 et 15) : le recruteur est FACULTATIF ; sans lui, contact de
-                // l'entreprise s'il existe ; aucun nom de personne déduit.
+                // l'entreprise s'il existe ; aucun nom de personne déduit. Même contact si le recruteur n'a ni e-mail ni
+                // téléphone (T-67).
                 'followup' => [
                     'requested' => $requested,
                     'recruiter' => $requested && $recruiter !== null ? [
                         'name' => $recruiter->name, 'job_title' => $recruiter->job_title, 'email' => $recruiter->email, 'phone' => $recruiter->phone,
                     ] : null,
-                    'company_contact' => $requested && $recruiter === null && ($passage->company->contact_name !== null || $passage->company->contact_email !== null)
+                    'company_contact' => $requested && $recruiter?->email === null && $recruiter?->phone === null && ($passage->company->contact_name !== null || $passage->company->contact_email !== null)
                         ? ['name' => $passage->company->contact_name, 'email' => $passage->company->contact_email] : null,
                 ],
                 'status' => ['value' => (string) $b->effective_status, 'label' => PassageFollowUp::STATUSES[(string) $b->effective_status] ?? (string) $b->effective_status],

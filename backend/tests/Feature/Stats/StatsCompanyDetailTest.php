@@ -26,7 +26,7 @@ class StatsCompanyDetailTest extends StatsTestCase
 
         $a = $json['learners'][0];
         self::assertSame(['Fictif-A', 'JAV', 'Campus Nord', 'actif', true], [$a['last_name'], $a['filiere'], $a['campus'], $a['account'], $a['retained']]);
-        self::assertSame(['JobDating 2025/2026', 'evalue', 'retenu', 'Retenu'], [$a['passages'][0]['event'], $a['passages'][0]['status'], $a['passages'][0]['outcome'], $a['passages'][0]['outcome_label']]);
+        self::assertSame(['JobDating 2025/2026', 'evalue', 'retenu', 'Adéquat'], [$a['passages'][0]['event'], $a['passages'][0]['status'], $a['passages'][0]['outcome'], $a['passages'][0]['outcome_label']]);
         self::assertSame('a_evaluer', $a['passages'][2]['status']);
         self::assertSame([false, 'À l’étude'], [$json['learners'][1]['retained'], $json['learners'][1]['passages'][0]['outcome_label']]);
     }

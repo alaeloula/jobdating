@@ -1302,3 +1302,311 @@ Requalification sur le PC (données fictives) : `app.env` tronqué refusé, pann
 - Trouvé pendant les essais : une fenêtre fermée ou un VPN coupé laissait le site fermé. Les opérations se terminent maintenant seules, leur sortie gardée dans `state/sortie.log`.
 
 Essais (données fictives, installation neuve) : 34 contrôles réussis sur installation neuve — opérations simultanées et `--sous-operation` seule refusées ; marqueur impossible à retirer : code d'erreur, site fermé ; restauration correcte malgré des variables fausses dans la session ; MySQL sur un autre volume : arrêt avant écriture ; Ctrl+C : retour automatique ; arrêt brutal : les trois scripts refusent, puis `--annuler` ; déclencheur d'audit supprimé : aucune réouverture jusqu'à la restauration ; mise à jour ratée puis corrigée. À part : VPN coupé et fenêtre fermée (sauvegarde et restauration terminées seules), restauration isolée sans le dossier d'origine (23 s ; sans CV dans ce jeu, la relecture d'un CV restauré ayant été vérifiée à la série précédente). `tests/Feature/Deployment` : **11 réussis** ; PHPStan et Pint sans erreur.
+
+**Installation de la recette (21/12)** : version `e28a306f1640` (`main`, CI et E2E réussis) installée sur le serveur avec l'accord du responsable (rapporté par l'utilisateur) ; Docker depuis le dépôt officiel, aucun autre paquet modifié ; disque système agrandi de 10 Go. 14 comptes de recette créés pour le 22/12, connexions vérifiées. Services déjà présents sur la machine non touchés. Restent : tunnel et domaine (responsable), isolation du port 8080, compte d'envoi des mails.
+
+**Accès interne temporaire** (`deploy/acces-interne.sh`, demande de l'utilisateur) : recette joignable sur les ports 80 et 443 par l'adresse interne, certificat auto-signé, refusé pour la production. Essais sur le PC puis sur le serveur : écran et connexion en HTTP et HTTPS, autre nom refusé, pas de HSTS, sauvegarde possible pendant l'ouverture (vérifiée en HTTP), retour automatique si l'ouverture échoue, configuration identique après fermeture. **À fermer avant la bascule du 24/12.** Pas de revue Codex de ce script.
+
+## 2026-12-21 — T-66 (JD-53) : conventions de partenariat
+
+Branche `feature/T-66-conventions` (base `develop`, `fcd431e`). Fiche et plan court validés ; écran construit d'après l'aperçu fourni par l'utilisateur. Décision du 21/12 : la **Direction** ajoute, corrige et supprime comme la CME.
+
+- Serveur : table `partnership_agreements` (une convention par entreprise et par événement, index unique), permission `conventions.manage`, `GET/POST/PATCH/DELETE /api/v1/conventions`. Événement courant et non archivé seulement, relu sous verrou ; entreprise participante à l'ajout ; date non future à l'heure du Maroc ; correction ou suppression faite sur un affichage périmé refusée (409). Audit sans le texte de la remarque. Un événement qui a des conventions ne peut plus être supprimé (409, sinon erreur serveur).
+- Écran `/conventions` : liste et formulaire côte à côte sur ordinateur, formulaire par-dessus la liste sous 1 024 px ; avancement, recherche par nom, entreprise déjà signée → « Modifier la convention », conflit → version actuelle montrée et saisie gardée, suppression confirmée avec le nom.
+- `deploy/deploy.sh` : droits des rôles rejoués après les migrations. **Sans cela, l'écran serait resté interdit à tous sur le serveur** (seules les migrations étaient lancées).
+
+Vérifications (données fictives) :
+- Backend : 305 tests des conventions, des droits et des événements réussis (hors groupe « lent »), plus 2 tests d'enregistrements simultanés sur deux connexions MySQL ; PHPStan et Pint sans erreur.
+- Écran : 556 tests réussis (31 fichiers, dont 22 pour les conventions) ; lint, types et compilation sans erreur.
+- Mutations : 25 sur 25 détectées (12 serveur, 13 écran). Deux ne l'étaient pas au premier passage (double envoi, révision relue après un conflit) : tests renforcés.
+- Navigateur (Chromium, faux serveur) à 375, 820 et 1 280 px : aucun débordement, aucune erreur en console, commandes d'au moins 40 px.
+- Mise à jour sur le serveur simulé : version en service `e28a306f1640` → version de travail ; droit absent avant, accordé aux trois rôles après, refusé à l'entreprise et à l'apprenant ; 14 comptes et un libellé corrigé conservés. Panne simulée pendant les droits : site laissé fermé, puis relance réussie.
+
+À savoir : le Maroc est repassé à l'heure GMT le 20/09/2026. Le serveur et les images le savent (données de fuseaux 2026.6) ; un téléphone jamais mis à jour pourrait afficher les heures avec une heure de plus. Aucune règle n'en dépend : le jour est calculé par le serveur.
+
+**Revue Codex du code (21/12), la seule prévue** — `docs/reviews/REVIEW-T-66-conventions.md` : « À reprendre », 4 majeurs, 2 mineurs, 1 suggestion, tous dans l'écran ou les tests ; droits, base, verrous et mise à jour validés. Chaque défaut a d'abord été reproduit par un test, puis corrigé (vérification par l'auteur, sans contre-revue) :
+- 1 : une réponse tardive n'entre plus dans la liste d'un autre événement et ne remplace plus une version plus récente ; le message nomme l'événement concerné ;
+- 2 : quand l'événement affiché change, la saisie est mise de côté, lisible, et revient dans le formulaire si son événement redevient courant ;
+- 3 : la recréation d'une convention supprimée ne remplace plus l'ajout commencé ; « Modifier la convention » montre la convention enregistrée et la saisie, et exige un choix avant l'envoi ;
+- 4 : un ajout déjà enregistré dont la réponse s'est perdue est reconnu ; la remarque n'est plus jamais ajoutée à la suite de l'autre ;
+- 5 : sans relecture possible, le motif du refus et « Actualiser la liste » restent dans le formulaire ;
+- 6 : reporté en **E-22** (accord de l'utilisateur) ;
+- 7 : rôle seul et permission seule refusés sur les quatre routes ; ajout pendant la désignation d'un autre événement et pendant le retrait de l'entreprise.
+- Trouvés en corrigeant : refus « opération en cours » présenté comme une modification par quelqu'un d'autre ; coupure du réseau annoncée dans le formulaire du nouvel événement ; saisie retouchée après un refus.
+
+Vérifications après corrections (données fictives) :
+- Suite backend complète : 1 050 tests réussis (6 950 assertions, 29 min), groupe « lent » compris ; PHPStan et Pint sans erreur.
+- Écran : 569 tests réussis (31 fichiers, dont 35 pour les conventions) ; lint, types et compilation sans erreur.
+- 19 nouvelles mutations, toutes détectées (3 serveur, 16 écran).
+- Navigateur (Chromium, faux serveur) à 375, 820 et 1 280 px : choix entre saisie et convention enregistrée, saisie mise de côté ; aucun débordement.
+- E2E (parcours de l'entreprise à 375 px, environnement isolé) : réussi. Il ne passe pas par l'écran des conventions.
+
+Pas encore fait : installation sur le serveur.
+
+## 2026-12-21 — T-51 (JD-37) : test de charge du jour J
+
+Branche `feature/T-51-charge` (base `develop`, `a9ba347`). Fiche validée (40 entreprises simulées, à confirmer). Données **fictives** seulement.
+
+- Outil `loadtest/` sans nouvelle dépendance : `donnees.php` crée les données (refuse hors recette, sur une base non vide ou avec un mot de passe court) ; `charge.mjs` (Node) joue les scénarios ; `serveur.sh` installe, lance et supprime le serveur simulé ; `compteurs.php` force les écritures simultanées dans les compteurs de limites. Les résultats bruts (`loadtest/resultats/`) restent hors dépôt.
+- Serveur simulé sur le PC : images et réglages de production (php-fpm 8 processus, mémoires limitées), bridé à **6 processeurs** comme le vrai serveur ; 224 apprenants avec CV de 1 Mo, 40 entreprises (2 téléphones chacune), 7 CME, 1 administrateur, 1 Direction ; environ 1 500 passages au départ. Processeur, disque et réseau différents du vrai serveur.
+- Scénarios : **A** arrivée de 313 personnes en 3 min, en 1 min depuis une seule adresse IP, en 1 min depuis une adresse par personne ; **B** journée de 5 min, environ 5 fois le rythme réel ; **C** pointe : les 80 téléphones d'entreprise démarrent un entretien en 30 s. 22 essais en tout, chacun au moins deux fois.
+
+**Défaut trouvé et corrigé** : un interblocage MySQL (erreur 1213) dans la table `cache`, entre deux compteurs de limites écrits en même temps, faisait échouer une connexion (erreur 500) environ une fois sur 6 500. `App\Support\Cache\RetryingDatabaseStore` rejoue l'écriture jusqu'à 5 fois, seulement pour l'erreur 1213 et hors transaction ; branché dès la création du cache (une première version, branchée trop tard, restait sans effet). Écritures forcées en parallèle : **73 erreurs sur 8 400 avant, 0 sur 9 700 après**. Après correction : 0 erreur dans les essais de charge et aucune trace d'interblocage dans le journal.
+
+Résultats (95 % des requêtes, réglages actuels) :
+
+| Seuil | Résultat |
+|---|---|
+| Enregistrer un passage ou une évaluation ≤ 500 ms (CDC EXI-PERF-01) | **Tenu** en journée : 0,14 à 0,41 s. **Non tenu de peu** dans la pointe, 2 essais sur 5 : 0,51 et 0,52 s (autres : 0,22 à 0,46 s). |
+| Statistiques ≤ 2 s (CDC EXI-PERF-02, ~5 000 passages) | Tenu en journée sauf un essai (2,6 s pendant un gel). **Non tenu** pendant l'arrivée en 1 min depuis une seule adresse : 1,1 à 3,4 s. |
+| CV ≤ 2 s (proposé) | Tenu : 0,24 à 0,53 s. |
+| Listes et pages ≤ 1 s (proposé) | Tenu en pointe (0,55 s au plus) et en journée (0,93 s au plus), sauf pendant un gel : suivi 2,9 s, conventions 2,3 s, recherche 2,0 s. **Non tenu** pendant l'arrivée en 1 min depuis une seule adresse : « Ma journée » 1,9 à 3,3 s. |
+| Connexion ≤ 3 s (proposé) | Tenu en 3 min (0,55 s) et avec une adresse par personne (0,6 s). **Non tenu** en 1 min depuis une seule adresse : 2,7 à 5,8 s (3 essais sur 5). |
+| Aucune erreur serveur | Tenu après la correction de l'interblocage. |
+| Aucun passage perdu ou en double | Tenu : chaque passage envoyé est en base avec son évaluation (5 053 à la fin) ; environ 350 doubles envois, aucun doublon. |
+
+- **Une seule adresse IP pour toute l'école** (limite CDC de 100 connexions par minute) : arrivée en 3 min, environ 25 personnes sur 313 attendent, au plus 10 s ; arrivée en 1 min, environ 210 attendent, entrée médiane entre 26 et 33 s, dernière entrée vers 2 min 40. Avec une adresse par personne, personne n'attend (0,8 s au plus).
+- **Gels de 2 à 3 s** : 4 fois en 22 essais, avec chacun des réglages essayés ; pendant un gel, chaque requête consomme 4 à 10 fois plus de processeur pour le même travail. Cause probable : concurrence sur le PC (non prouvée). À revoir lors du passage sur le vrai serveur.
+- Réglage PHP : 12 processus fixes au lieu de 8 variables n'apportent pas de gain net ; **aucun changement proposé**.
+- Export Excel : 1,4 à 5,9 s (12 s pendant un gel), loin des 60 s.
+
+**Recommandation pour le matin de l'événement** : étaler les connexions. Demander aux apprenants de se connecter dès leur arrivée, sur 15 à 30 minutes, et aux entreprises à l'installation de leur stand ; vérifier avec le service informatique si le Wi-Fi sort par une seule adresse. Une connexion la veille au soir ne suffit pas : la session s'arrête 12 h après la connexion, même active. La limite du CDC reste inchangée sauf décision.
+
+Vérifications :
+- Cache : 6 tests réussis (jeu rejoué et compté une fois, abandon après 5 essais, 1205 et transaction jamais rejoués, connexion réussie malgré un interblocage, branchement dès le démarrage) ; PHPStan et Pint sans erreur.
+- Suite backend complète : 1 056 tests réussis (6 977 assertions, 34 min), groupe « lent » compris.
+- Serveur simulé et données fictives supprimés.
+
+Pas encore fait : passage court sur le vrai serveur, avec ses propres données fictives (accord séparé, après la mise à jour du serveur).
+
+## 2026-12-22 — T-41 (JD-33) : notifications internes
+
+Branche `feature/T-41-notifications` (base `develop`, `80b9e23`). Fiche et écrans validés le 22/12 ; plan `PLAN-T-41.md` v1.3. Aucune dépendance nouvelle. **Tous les contrôles sont passés ; PR vers `develop` le 22/12.**
+
+- **Serveur** : tables `notification_messages` (un envoi) et `notifications` (une ligne par destinataire) ; huit routes sous `/api/v1/notifications` ; message, destinataires et trace enregistrés dans la même transaction, directement à l'envoi (voir « Après la revue Codex »).
+- **Droits** : tous reçoivent ; administrateur et CME envoient à un rôle, à tous, aux participants ou aux apprenants inscrits à l'événement courant ; l'entreprise n'écrit qu'à l'équipe CME ; Direction et apprenant n'envoient rien. L'expéditeur affiché n'est jamais le nom d'une personne.
+- **Envoi unique** : un même formulaire envoyé deux fois (double clic, réponse perdue, requêtes simultanées) ne crée qu'un message. Aucune limite d'envoi.
+- **Journal d'audit** : nouvelle catégorie « Notifications » ; type, cible et nombre de destinataires, sans titre ni message.
+- **Écrans** : cloche avec le nombre de non lues pour les cinq rôles, relue toutes les 60 s et mise en attente pendant une saisie ; page « Notifications » ; formulaire avec confirmation et brouillon gardé ; onglet « Envoyées » pour l'administrateur et la CME.
+
+Vérifications avant la revue (première version, envoi en arrière-plan) :
+- Serveur : tests des notifications réussis (21, dont un envoi simultané sur deux connexions MySQL) ; `Authorization` et `Audit` réussis, après mise à jour du nombre de catégories du journal (10 → 11) ; PHPStan et Pint sans erreur. **Suite complète pas encore relancée.**
+- Frontend : 593 tests réussis (24 pour les notifications), lint, types et build. Un test du CV adapté : la cloche programme elle aussi une minuterie de 60 s.
+- Mutations : 17 serveur et 11 écran, toutes détectées.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : message reçu sans recharger la page, lecture, envoi par l'administrateur et par l'entreprise, cible interdite refusée (403), entretien en cours ; aucun débordement. Défaut trouvé et corrigé : « Tout marquer comme lu » restait affiché quand tout était lu.
+- Charge (serveur simulé de T-51, 313 personnes ; journées de 150 s au lieu de 300) : 0 erreur ; cloche en journée, 95 % des lectures sous **0,11 s** ; annonce à 272 comptes remise en 2 à 3 s, une seule fois par compte malgré un double envoi ; 631 passages, aucun perdu ni en double. Enregistrer une évaluation : 0,13 à 0,14 s en journée ; dans la pointe, 0,12 s et **0,54 s** (seuil 0,5 s non tenu de peu dans 1 essai sur 2, comme en T-51).
+- Arrivée en 1 min depuis une seule adresse (un seul essai) : « Ma journée » 4,3 s, statistiques 5,1 s, connexion 4,9 s, un peu plus que le maximum de T-51 pour les deux premières (3,3 et 3,4 s). La cloche ajoute une requête par arrivée ; un essai ne suffit pas à dire si l'écart vient d'elle. La recommandation d'étaler les connexions reste valable.
+- Limite de la mesure : pendant la pointe de 30 s, la cloche n'est relue que par l'équipe.
+
+**Après la revue Codex (22/12)** : 8 constats corrigés ; la contre-revue en a jugé 3 partiels (2, 3 et 8), complétés plus bas.
+
+| Constat | Correction |
+|---|---|
+| 1. Une personne ajoutée après l'envoi pouvait recevoir le message | **Distribution directe** (accord de l'utilisateur, DECISIONS 22/12, écart avec RG-NOT-01) : la liste est celle du moment de l'envoi. `DeliverNotification` supprimé |
+| 2. Un brouillon pouvait partir vers une autre édition | Le brouillon garde son événement, affiché à la confirmation ; s'il a changé, la cible est à choisir de nouveau |
+| 3. Réponse perdue parfois sans issue | Même envoi repris après fermeture de la fenêtre, sans recompter ; `event_id` sans clé étrangère, donc renvoi reconnu après suppression de l'événement |
+| 4. « Message envoyé » affiché avant la remise | Distribution directe : tout ou rien ; le nombre affiché est celui enregistré par le serveur |
+| 5. Une liste lente effaçait un nombre plus récent | La cloche a sa propre lecture, relancée après la liste |
+| 6. Focus clavier perdu | Rendu à la carte, au titre, au premier message ajouté ou au choix des destinataires ; jamais repris à un utilisateur qui est ailleurs |
+| 7. Tests de mise en file insuffisants | Plus de file ; test d'une panne pendant l'envoi (rien n'est enregistré, le même formulaire repart) |
+| 8. Test de charge trop indulgent | Réponses, nombre et cloche de chaque compte vérifiés, tout écart compte comme une erreur ; cloches de tous pendant la pointe |
+
+Vérifications après corrections :
+- Serveur : notifications (22), `Authorization` et `Audit` : **224 tests réussis** ; PHPStan et Pint sans erreur. **Suite complète pas encore relancée.**
+- Frontend : **599 tests réussis** (30 pour les notifications), lint, types et build.
+- Mutations : 9 serveur et 16 écran. Deux survivaient d'abord ; tests complétés, toutes détectées.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : même parcours, plus une réponse perdue reprise après fermeture (un seul message) et le marquage au clavier.
+- Charge (serveur simulé, 313 personnes, journées de 120 s) : 4 essais, 0 erreur ; les deux annonces reçues une seule fois par chacun des 272 comptes, vérifiés un par un ; 510 passages, aucun perdu ni en double. Cloche : 0,08 à 0,12 s en journée, 0,10 à 0,18 s dans la pointe. Enregistrer une évaluation : 0,10 s en journée, 0,10 à 0,16 s dans la pointe (seuil 0,5 s tenu).
+- Arrivée en 1 min depuis une seule adresse (2 essais) : « Ma journée » 2,0 et 2,8 s, connexion 2,9 et 4,3 s : dans les valeurs de T-51. Les 4,3 s du premier essai ne se sont pas reproduites.
+
+**Après la contre-revue Codex n° 1 (22/12)** : 5 constats, tous corrigés.
+
+| Constat | Correction |
+|---|---|
+| N1. Un message pouvait partir vers un événement qui cesse d'être courant pendant l'envoi | L'événement est verrouillé en lecture jusqu'à l'enregistrement des destinataires, comme pour un passage |
+| N2. Après une réponse perdue et un brouillon modifié, la confirmation pouvait nommer la mauvaise édition | L'envoi en attente garde son propre événement ; bouton « Reprendre cet envoi » dans le formulaire ; la version modifiée est gardée |
+| N3. Deux envois simultanés : « Tout marquer comme lu » pouvait toucher un message jamais affiché | Envois l'un après l'autre (table `notification_send_locks`, une ligne) : les numéros deviennent visibles dans l'ordre |
+| N4. Fenêtre de reprise ouverte sans focus | Focus sur le titre |
+| N5. Test de charge : une annonce en double pouvait passer | Titre unique par annonce ; exactement une fois dans la liste de chaque compte, jamais chez l'expéditeur ; réponse invalide comptée comme une erreur ; cloche de tous lue pendant la pointe |
+
+Trouvé en plus, hors revue : deux demandes identiques, puis l'événement retiré entre les deux. La seconde répondait « événement changé » alors que le message était parti. L'envoi déjà enregistré est maintenant cherché après le verrou et avant les contrôles.
+
+Vérifications :
+- Serveur : notifications (26, dont 5 sur deux connexions MySQL), `Authorization`, `Audit` et `Events` : **361 tests réussis** ; PHPStan et Pint sans erreur. **Suite complète pas encore relancée.**
+- Frontend : **600 tests réussis** (31 pour les notifications), lint, types et build.
+- Mutations : 6 serveur et 9 écran, toutes détectées.
+- Navigateur (environnement isolé, données fictives) : même parcours, plus la reprise au clavier et le brouillon modifié à 375 et 1 280 px.
+- Charge (serveur simulé, 313 personnes, 2 journées de 120 s) : 0 erreur ; 9 annonces à tous par essai, dont **8 au même instant** pendant la pointe ; 18 messages et 4 896 lignes, une seule fois chez chacun des 272 destinataires ; 514 passages, aucun perdu ni en double. Un envoi seul : 0,1 s ; huit à la fois : 0,7 et 1,5 s au plus. Enregistrer une évaluation : 0,09 et 0,11 s en journée, 0,17 et 0,36 s dans la pointe avec ces huit annonces (seuil 0,5 s tenu).
+- Limite : l'arrivée en 1 min n'a pas été remesurée après ces dernières corrections, qui ne touchent que l'envoi.
+
+**Après la contre-revue Codex n° 2, la dernière (22/12)** : N1 à N4 confirmés corrigés ; 4 nouveaux constats. C1 à C3 corrigés, C4 reporté (**E-23**).
+
+| Constat | Correction |
+|---|---|
+| C1. Version modifiée refusée pour son texte : « Reprendre cet envoi » disparaissait | L'envoi sans réponse n'est oublié que si le serveur prouve son absence (événement changé, ou aucun destinataire) |
+| C2. Le test de charge ne voyait pas une annonce en trop | Tous les nouveaux messages de chaque compte et de la liste « Envoyées » sont comparés à ceux de l'essai, sur toutes les pages |
+| C3. Reprise refusée : la cible choisie pour le nouvel événement était effacée | Le code qui effaçait la cible est retiré : l'écran repère déjà un événement périmé |
+| C4. Court blocage mutuel avec la désactivation d'un administrateur | Reporté : E-23. Laravel relance, rien n'est perdu |
+
+Vérifications :
+- **Suite backend complète : 1 082 tests réussis**, en trois parties simultanées (550, 306 et 226), chacune avec sa base et son dossier de fichiers ; 24 min au lieu de 34.
+- Frontend : **602 tests réussis** (33 pour les notifications), lint, types et build. PHPStan et Pint sans erreur.
+- Mutations : verrou limité à l'expéditeur, verrou absent, oubli à tort de l'envoi sans réponse : toutes détectées. Une seule survivait ; elle a montré que le code de C3 était inutile.
+- Charge (serveur simulé, 2 journées de 120 s) : journée normale, 0 erreur ; journée avec **un message ajouté exprès**, repéré (1 compte incorrect, 1 erreur). Évaluation enregistrée en 0,14 à 0,21 s en journée, 0,15 à 0,31 s dans la pointe (95 % des cas, seuil 0,5 s tenu).
+- **E2E réussi** (parcours entreprise sur téléphone) ; parcours navigateur des notifications refait après les dernières corrections : réussi. C1 et C3 sont couverts par les tests de l'écran.
+
+Après la fusion : **la migration a changé après un premier passage sur la base locale** : annuler puis relancer cette seule migration (les messages d'essai sont effacés). Temps réel (Reverb) en T-41b ; rappels J+7, J+30 et J+90 en T-42.
+
+## 2026-12-22 — T-67 (JD-54) : écran d'évaluation allégé
+
+Branche `feature/T-67-evaluation` (base `develop`, `96544d4`). Fiche, texte de DECISIONS et aperçu validés le 22/12. Aucune dépendance nouvelle. **Les deux contre-revues Codex sont faites. Suite backend et E2E complets réussis. Reste à faire : essai du clavier sur un vrai téléphone.**
+
+- **Écran d'entretien** : décision, opportunité, commentaire et « Je souhaite revoir cet apprenant » visibles ; appréciation et points cités repliés dans « Plus de détails » (nombre de choix faits, ouverture automatique si le serveur refuse un choix, consultable après le jour J). La décision reste visible pendant le défilement. « Annuler ce passage » est dans le menu « … », toujours avec confirmation.
+- **Libellés** : « Adéquat / Non adéquat » partout (écrans, statistiques, exports, messages). Valeurs de la base, de l'API et des adresses inchangées (`retenu`, `non_retenu`, `retenus`) ; aucun calcul changé. Les autres écrans gardent le titre « Suite envisagée » ou « Choix du jour J ».
+- **Recruteur** : nom, fonction, e-mail et téléphone facultatifs, au moins un exigé (écran et serveur). Sans nom : e-mail, puis téléphone, puis fonction. Doublon : même e-mail ; sans e-mail, quatre informations identiques. Sans e-mail ni téléphone, le suivi montre aussi le contact de l'entreprise.
+- **Migration** `2026_12_22_200000_make_recruiter_details_optional`, à lancer sur la base locale.
+
+Vérifications :
+
+- Backend, tests ciblés : dossiers Evaluations et Companies (165 tests) ; exports, suivi, « Mes passages » et une partie des statistiques passés plus tôt dans la journée. **Suite complète non relancée.** PHPStan : 0 erreur ; Pint : conforme.
+- Migration essayée sur une base temporaire : aller, retour avec un recruteur sans nom ni e-mail, aller.
+- Frontend : lint, types, build et 618 tests.
+- Mutations : 15 sur 15 détectées, après l'ajout d'un test (recruteur avec e-mail repris à tort pour un ajout sans e-mail).
+- Navigateur (environnement isolé, données fictives), à 375, 820, 1 024 et 1 280 px : décision visible en bas de page, menu jamais coupé, aucun débordement ; au clavier (820 px et plus), champ actif jamais caché. Corrigé pendant ce contrôle : champ actif sous les parties fixes ; barre « Terminer » qui recouvrait le menu de gauche sur tablette ; « Confirmer l'annulation » qui débordait sur téléphone ; « Ajouter un recruteur » affiché en lecture seule.
+- `e2e/parcours-entreprise.spec.ts` adapté (détails, menu), **pas encore lancé**.
+
+### 2026-12-23 — T-67 : corrections après la revue du code
+
+`docs/reviews/REVIEW-T-67-evaluation.md` : 10 constats, tous confirmés. **1 à 8 corrigés** ; 9 et 10, rares et sans impact, notés **E-24** et **E-25**.
+
+1. **Annulation incertaine et relecture en échec** : la grille est masquée, plus jamais démontée. La saisie en attente reste, repart au retour du serveur, et « Réessayer » reprend l'état relu. Une sauvegarde acceptée ramène aussi l'écran.
+2. **Refus du serveur** : chaque nouveau refus rouvre « Plus de détails », même si un autre est déjà affiché. Rappel « Non enregistré : … » dans le bloc « Décision », avec « Voir » qui mène au champ. L'indicateur dit « Choix refusé » au lieu de « Enregistré automatiquement ». Le focus d'une saisie en cours ne bouge pas.
+3. **Migration** : au nouvel aller, les textes vides laissés par le retour en arrière redeviennent absents.
+4. **Libellé long d'un recruteur** : coupé à la ligne.
+5. **Clavier du téléphone** : le champ actif est ramené sous la décision ; sur un écran très bas, la barre d'actions reprend sa place dans la page. **À confirmer sur un vrai téléphone.**
+6. **Choix proposés non chargés** : message et « Recharger les choix », plus jamais « Aucune valeur proposée ». Trouvé en plus : un choix déjà fait n'est plus dit « désactivée » tant que la liste n'est pas lue.
+7. **Export du suivi et journal des ajouts** : même nom de remplacement qu'à l'écran.
+8. **Textes** : « Le passage sera annulé définitivement et ne comptera plus dans les statistiques. » ; « l'événement » au lieu de « la session ».
+
+Tests renforcés comme demandé par la revue : deux refus successifs, présence du groupe d'opportunités, niveau relu après rechargement (E2E), ajouts simultanés sans e-mail.
+
+Vérifications :
+
+- Frontend : lint, types et 625 tests passés ; build réussi.
+- Backend, tests ciblés : 15 passés (recruteurs, migration, concurrence, export du suivi). PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Mutations : 12 détectées sur 13 (3 serveur, 9 écran). La treizième survit car le retour de l'écran après une sauvegarde acceptée est protégé deux fois.
+- Navigateur (environnement isolé, données fictives) : refus, « Voir », clavier simulé (hauteur 382 px), annulation incertaine et retour du commentaire à 375 px ; choix non chargés et e-mail très long à 375, 820 et 1 280 px. Aucun débordement, aucun champ caché. **E2E complet non lancé.**
+
+### 2026-12-23 — T-67 : corrections après la contre-revue n° 1
+
+`docs/reviews/CONTRE-REVUE-T-67-evaluation.md` : constats 3, 4, 7 et 8 de la revue confirmés corrigés ; 5 nouveaux constats, tous confirmés. **1 à 4 corrigés**, 5 noté **E-26**. Écran seulement, aucun changement côté serveur.
+
+1. **Annulation incertaine** (défaut venu de la correction du même jour) : seule une lecture réussie du passage rend l'écran. Une sauvegarde acceptée, tardive ou rejouée, relance cette lecture.
+2. **Clavier du téléphone** : sur un écran de moins de 500 px de haut pendant une frappe, la barre de navigation du bas est masquée et les onglets « CV / Évaluation » ne sont plus fixes. La décision reste visible. Le champ est aussi replacé quand un message s'ajoute sous la décision.
+3. **Recruteur refusé, demande coupée ailleurs** : la raison du refus reste affichée et « Voir » mène à l'interrupteur. Toucher l'interrupteur lève ce refus.
+4. **Relecture des choix en échec** : « Les choix proposés ne sont peut-être plus à jour. » avec « Recharger les choix ». Les choix déjà chargés restent utilisables.
+
+Vérifications :
+
+- Frontend : lint, types, build et 629 tests passés.
+- Mutations sur ces corrections : 8 sur 8 détectées, après avoir renforcé un test (refus levé par l'interrupteur, sans dernier recruteur).
+- Navigateur (environnement isolé, données fictives, 375 px, hauteur 382 px) : bandeau de resynchronisation et rappel d'un refus affichés ensemble, avant et pendant la frappe ; commentaire et décision entièrement visibles.
+- **Non faits : clavier d'un vrai téléphone, suite backend complète, E2E complet.**
+
+### 2026-12-23 — T-67 : corrections après la contre-revue n° 2 (la dernière)
+
+`docs/reviews/CONTRE-REVUE-2-T-67-evaluation.md` : 5 constats, tous confirmés. **1, 2 et 5 corrigés** ; 3 et 4, rares et sans impact, notés **E-27** et **E-28**. Écran seulement.
+
+1. **Décision confirmée perdue à la réouverture** : si une sauvegarde est confirmée pendant une lecture du passage, les rubriques qu'elle a changées sont gardées ; le reste (statut, changements d'une autre session) vient de la lecture (`keepConfirmed`).
+2. **Champ caché par le clavier** : le clavier d'un téléphone réduit seulement la surface visible, pas la fenêtre ; la règle précédente, fondée sur la hauteur de la fenêtre, ne se déclenchait donc pas. `useKeyboardArea` mesure la surface visible, y garde la décision, et replace le champ au focus, avec Tab et quand un message s'ajoute. Champs de texte à 16 px sur écran tactile, pour éviter le zoom automatique de l'iPhone.
+3. **Navigation d'une petite fenêtre d'ordinateur** (constat 5) : elle ne se masque que si la place manque vraiment pour le champ.
+
+Vérifications :
+
+- Frontend : lint, types, build et 630 tests passés.
+- Mutations sur le constat 1 : 2 sur 2 détectées.
+- Navigateur (environnement isolé, données fictives) : surface visible réduite sans toucher à la fenêtre, à 375 px (quatre décalages, deux messages affichés, Tab, trois champs du formulaire recruteur) et sur tablette ; fenêtres d'ordinateur de 720 × 382, 375 × 382 et 1 280 × 720. Aucun champ caché, aucun saut sur grand écran. Contrôles généraux de T-67 relancés, sans défaut. `useKeyboardArea` n'est couvert que par ces contrôles, pas par un test automatique du dépôt.
+- Suite backend complète : **1 087 tests réussis sur 1 087** (7 283 assertions), en trois parties parallèles.
+- E2E complet (`npm run e2e`) : réussi, avec le niveau relu après rechargement.
+- **Non fait : clavier d'un vrai téléphone.**
+
+### 2026-12-23 — Sécurité : OpenSpout 5.16.1
+
+Contrôle `composer audit` de la PR de T-67 en échec : faille publiée le jour même (GHSA-84qc-g7hh-cwgg, gravité haute, mémoire épuisée par un fichier XLSX ou ODS piégé). Correction disponible seulement en 5.16 : contrainte `~5.15.3` → `~5.16.1`, version installée 5.16.1. Chez nous, seule la lecture du fichier des apprenants, réservée au personnel autorisé, passe par ce lecteur. **À livrer avec la prochaine mise à jour du serveur.**
+
+## 2026-12-23 — T-42 (JD-34) : alertes et rappels de suivi
+
+Branche `feature/T-42-alertes`, base `develop` (`bbb5a51`). Code écrit, **revue Codex à faire**, rien de commité.
+
+**Serveur**
+- Migration `2026_12_23_100000` : `alert_settings`, `alert_checks` (un créneau par événement, clé unique) ; `notification_messages` gagne la page à ouvrir et la liste visée.
+- Six listes calculées sur les mêmes bases que « Statistiques » ; le nombre et les lignes partent de la même condition. Filtres campus et filière à plusieurs valeurs, comme « Statistiques ».
+- `alerts:check`, toutes les cinq minutes : créneau réservé dans la transaction de l'envoi, à l'heure du Maroc. Un changement d'horaire ne rattrape pas un créneau déjà commencé.
+- `follow-ups:reminders` notifie maintenant l'équipe CME. Aucun compte CME actif : rien n'est classé, nouvel essai le lendemain.
+- Droits `alerts.notify` (administrateur, CME) et `alerts.settings` (administrateur). Réglages inscrits au journal d'audit.
+
+**Écrans**
+- Bloc « À surveiller » du tableau de bord, page « Alertes » (liste et filtres dans l'adresse), réglages, « Vérifier et prévenir l'équipe », « Écrire à ces apprenants », bouton dans les notifications.
+- Bloc et page relus seuls toutes les 60 s, sans recharger ; pas de relecture pendant une saisie.
+
+**Vérifications**
+- Backend, tests ciblés (alertes, notifications, rappels, droits) : 256 passés. PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 660 tests passés.
+- Défauts volontaires : 22 détectés sur 24 côté serveur ; les deux autres (liste d'évaluation, cible « équipe ») sont refusés deux fois, par la validation et par le service. Côté écran, 19 sur 19, après avoir renforcé deux tests.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : envoi automatique unique, réponse perdue puis même envoi repris, refus des réglages, Direction en lecture seule, nombre mis à jour sans recharger, écran de la veille. Aucun débordement. **E2E complet non lancé.**
+
+**À faire sur une base existante** : `php artisan migrate`, puis `php artisan db:seed --class=RolesAndPermissionsSeeder`. Seuils à montrer à la CME. Les filtres « Campus » et « Filière », repris de « Statistiques », font 36 px de haut (sous les 44 px visés), comme sur les autres pages.
+
+### 2026-12-23 — T-42 : corrections après la revue de code
+
+`docs/reviews/REVIEW-T-42-alertes.md` : 7 constats, tous confirmés et **corrigés**.
+
+1. **Réponse perdue puis page rechargée** : l'envoi est gardé dans l'onglet (`sessionStorage`, par compte) avant la demande. La page propose « Reprendre cet envoi », sans nouvel aperçu et même hors du jour J. Aucun nouvel envoi n'est proposé entre-temps. Pour une reprise, seul un refus `409` efface l'envoi gardé.
+2. **Retour de migration** : refusé, sans rien modifier, dès qu'un message T-42 existe. Avant tout envoi, il reste possible.
+3. **Accès aux alertes retiré** : le comptage et l'envoi vers une liste d'alerte exigent aussi `dashboard.global`. Les autres cibles ne changent pas.
+4. **Seuil ou événement changé après l'aperçu** : l'aperçu rend les deux, l'envoi les renvoie ; un écart est refusé (`alert_changed`) et les nouveaux nombres s'affichent. Un envoi déjà fait est toujours reconnu avant ces contrôles.
+5. **Dernier créneau** : rattrapé 30 minutes au plus après l'heure de fin ; heure relue après l'attente du verrou.
+6. **Bouton avant le premier passage** : aperçu et envoi refusés (`alert_not_started`), avec la raison.
+7. **Alerte d'un autre événement** : l'événement est dans le lien ; la page signale l'écart au lieu de montrer les apprenants de l'événement courant.
+
+Tests renforcés comme demandé : `NotificationSender` testé sans le contrôleur, ligne d'un rappel à une autre date encore présente à l'envoi, aller et retour de la migration.
+
+Vérifications :
+
+- Backend, tests ciblés : 270 passés (alertes, notifications, rappels, droits, concurrence, migration). PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 666 tests passés.
+- Défauts volontaires sur ces corrections : 11 sur 11 côté serveur ; 12 sur 13 côté écran. Le dernier (clé de stockage commune à tous les comptes) a été suivi d'un test ajouté, sans relancer ce défaut.
+- Navigateur (environnement isolé, données fictives, 375 et 1 280 px) : réponse perdue, rechargement, reprise (un seul message en base), seuil changé, autre événement, aucun passage commencé. **E2E complet non lancé.**
+
+### 2026-12-23 — T-42 : corrections après la contre-revue n° 1
+
+`docs/reviews/CONTRE-REVUE-T-42-alertes.md` : constats 2, 3, 4 et 6 de la revue confirmés corrigés ; 5 nouveaux constats, tous confirmés et **corrigés**.
+
+1. **Stockage du navigateur refusé** : l'envoi est écrit puis relu avant la demande ; en cas d'échec, rien n'est envoyé et la raison s'affiche.
+2. **Reprise pendant une panne de la page** : la fenêtre s'ouvre sans attendre la lecture des alertes.
+3. **Attente du verrou de l'événement** : heure et réglages lus après les deux verrous (envois, puis événement).
+4. **Ancienne alerte** : aucun nouvel envoi tant que l'événement courant n'est pas affiché, ni par le bouton, ni après une reprise refusée.
+5. **Envoi gardé abîmé** : ignoré (UUID et numéros contrôlés). Corrigé tout de suite au lieu d'être reporté.
+
+Vérifications :
+
+- Backend, tests ciblés : 265 passés (alertes, notifications, rappels, droits, concurrence, migration). PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 673 tests passés.
+- Défauts volontaires : 12 sur 12 détectés (3 serveur, 9 écran), dont la clé de stockage commune à tous les comptes, non détectée la fois précédente.
+- Navigateur (environnement isolé, données fictives, 375 et 1 280 px) : stockage refusé, reprise pendant une panne (un seul message en base), ancienne alerte. **E2E complet non lancé.**
+
+### 2026-12-23 — T-42 : corrections après la contre-revue n° 2 (la dernière)
+
+`docs/reviews/CONTRE-REVUE-2-T-42-alertes.md` : 4 corrections sur 5 confirmées, 4 nouveaux constats, tous confirmés. Trois **corrigés** (écrans seulement), un **reporté** avec l'accord de l'utilisateur.
+
+1. **Réponse de succès incomplète** : l'envoi gardé n'est effacé que si la réponse donne le nombre de personnes prévenues ; sinon la page propose de le reprendre.
+2. **Page restée sur l'événement précédent** : un nouvel envoi est bloqué si l'aperçu concerne un autre événement que celui affiché ; « Actualiser » relit la page.
+3. **Envoi gardé mais illisible** : effacé tout de suite, puisque rien n'est parti.
+4. **Effacement refusé par le navigateur** : reporté en E-29 (aucun second message).
+
+Vérifications :
+
+- Frontend : lint, types, build et 678 tests passés ; 8 défauts volontaires sur 8 détectés.
+- Backend : **suite complète, 1 148 tests passés sur 1 148** (3 parties en parallèle, environ 29 minutes).
+- Navigateur (environnement isolé, données fictives, 375 et 1 280 px) : envoi illisible, réponse incomplète puis reprise (un seul message en base), aperçu d'un autre événement.
+- **E2E : 1 parcours sur 1 passé** (entreprise le jour J, téléphone 375 px), avec la migration T-42. Il ne passe pas par l'écran « Alertes », vérifié à part au navigateur.

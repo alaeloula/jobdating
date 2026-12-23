@@ -4,6 +4,7 @@
 // Authentification : session par cookie Sanctum + CSRF, sans jeton (CDC 9.5).
 
 use App\Enums\Permission;
+use App\Http\Controllers\AlertController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\Auth\ActivationController;
 use App\Http\Controllers\Auth\LoginController;
@@ -31,6 +32,8 @@ use App\Http\Controllers\MyEventController;
 use App\Http\Controllers\MyLearnerPassageController;
 use App\Http\Controllers\MyPassageController;
 use App\Http\Controllers\MyPassageListController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\PartnershipAgreementController;
 use App\Http\Controllers\ReferentialController;
 use App\Http\Controllers\StaffAccountController;
 use App\Http\Controllers\StatsController;
@@ -299,6 +302,42 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
                     ->where(['passage' => $passageId, 'comment' => $passageId])->name('follow-ups.comments.destroy');
             });
         });
+
+    // Alertes (NOTIF-02, STAT-06 ; T-42, DECISIONS 23/12) : lecture pour les trois rôles de pilotage.
+    Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::DashboardGlobal->value])->prefix('alerts')->group(function () {
+        Route::get('/', [AlertController::class, 'index'])->name('alerts.index');
+        Route::middleware(['role:administrateur|cme', 'permission:'.Permission::AlertsNotify->value])->group(function () {
+            Route::get('/notify-preview', [AlertController::class, 'preview'])->name('alerts.preview');
+            Route::post('/notify', [AlertController::class, 'notify'])->name('alerts.notify');
+        });
+        Route::put('/settings', [AlertController::class, 'updateSettings'])
+            ->middleware(['role:administrateur', 'permission:'.Permission::AlertsSettings->value])->name('alerts.settings');
+    });
+
+    // Conventions de partenariat (T-66 ; DECISIONS 21/12) : administrateur, CME, Direction ; jamais l'entreprise ni l'apprenant.
+    Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::ConventionsManage->value])->prefix('conventions')
+        ->group(function () use ($passageId) {
+            Route::get('/', [PartnershipAgreementController::class, 'index'])->name('conventions.index');
+            Route::post('/', [PartnershipAgreementController::class, 'store'])->name('conventions.store');
+            Route::patch('/{convention}', [PartnershipAgreementController::class, 'update'])->where('convention', $passageId)->name('conventions.update');
+            Route::delete('/{convention}', [PartnershipAgreementController::class, 'destroy'])->where('convention', $passageId)->name('conventions.destroy');
+        });
+
+    // Notifications internes (NOTIF-01, T-41) : chacun lit les siennes ; administrateur, CME et entreprise envoient.
+    Route::prefix('notifications')->group(function () use ($passageId) {
+        Route::get('/', [NotificationController::class, 'index'])->name('notifications.index');
+        Route::get('/unread-count', [NotificationController::class, 'unreadCount'])->name('notifications.unread-count');
+        Route::post('/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
+        Route::patch('/{notification}/read', [NotificationController::class, 'read'])->where('notification', $passageId)->name('notifications.read');
+        Route::middleware(['role:administrateur|cme|entreprise', 'permission:'.Permission::NotificationsSend->value])->group(function () {
+            Route::get('/recipients-count', [NotificationController::class, 'recipientsCount'])->name('notifications.recipients-count');
+            Route::post('/', [NotificationController::class, 'store'])->name('notifications.store');
+        });
+        Route::middleware(['role:administrateur|cme', 'permission:'.Permission::NotificationsSend->value])->group(function () {
+            Route::get('/sent', [NotificationController::class, 'sent'])->name('notifications.sent');
+            Route::get('/options', [NotificationController::class, 'options'])->name('notifications.options');
+        });
+    });
 
     // Import de groupe des CV depuis la plateforme CME (CV-02, T-22) : administrateur et CME.
     Route::middleware(['role:administrateur|cme', 'permission:'.Permission::CvUpload->value])->group(function () {

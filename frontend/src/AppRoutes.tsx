@@ -3,12 +3,14 @@ import { ApiEventsListener, GuestOnly, RequireAuth, RootRedirect } from './auth/
 import AppLayout from './layout/AppLayout'
 import AccountsPage from './pages/AccountsPage'
 import ActivationPage from './pages/ActivationPage'
+import AlertsPage from './pages/AlertsPage'
 import AuditLogPage from './pages/AuditLogPage'
 import CompaniesPage from './pages/CompaniesPage'
 import CompanyImportPage from './pages/CompanyImportPage'
 import CompanyHomePage from './pages/CompanyHomePage'
 import CompanyLearnerPage from './pages/CompanyLearnerPage'
 import CompanyInterviewPage from './pages/CompanyInterviewPage'
+import AgreementsPage from './pages/AgreementsPage'
 import CompanyPassagesPage from './pages/CompanyPassagesPage'
 import CompanyLearnersPage from './pages/CompanyLearnersPage'
 import EventsPage from './pages/EventsPage'
@@ -19,6 +21,7 @@ import LearnerCompaniesPage from './pages/LearnerCompaniesPage'
 import LearnerPassagesPage from './pages/LearnerPassagesPage'
 import LearnerDayPage from './pages/LearnerDayPage'
 import MyCvPage from './pages/MyCvPage'
+import NotificationsPage from './pages/NotificationsPage'
 import LearnerImportPage from './pages/LearnerImportPage'
 import CvPage from './pages/CvPage'
 import LearnersPage from './pages/LearnersPage'
@@ -64,9 +67,13 @@ export default function AppRoutes() {
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>
             <Route path="/profil" element={<ProfilePage />} />
+            {/* Notifications (T-41) : les cinq rôles reçoivent ; le serveur juge des droits d'envoi. */}
+            <Route path="/notifications" element={<NotificationsPage />} />
             <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>
               {/* Tableau de bord (T-62) : vue globale de l'événement courant, relue toutes les 60 s. */}
               <Route path="/pilotage" element={<DashboardPage />} />
+              {/* Alertes (T-42) : Direction en lecture seule. */}
+              <Route path="/alertes" element={<AlertsPage />} />
               <Route path="/apprenants" element={<LearnersPage />} />
             </Route>
             <Route element={<RequireAuth roles={['administrateur']} />}>
@@ -89,6 +96,8 @@ export default function AppRoutes() {
             {/* Suivi des passages (T-44) : administrateur et CME (gestion), Direction (lecture). */}
             <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>
               <Route path="/suivi-passages" element={<FollowUpsPage />} />
+              {/* Conventions de partenariat (T-66) : les trois rôles ajoutent, corrigent et suppriment (DECISIONS 21/12). */}
+              <Route path="/conventions" element={<AgreementsPage />} />
             </Route>
             {/* Programme du courant (T-15) : CME (gestion) et Direction (lecture). */}
             <Route element={<RequireAuth roles={['cme', 'direction']} />}>

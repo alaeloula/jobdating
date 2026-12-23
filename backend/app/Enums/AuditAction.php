@@ -94,6 +94,14 @@ enum AuditAction: string
     case FollowUpCommentAdded = 'follow_up.comment_added';
     case FollowUpCommentUpdated = 'follow_up.comment_updated';
     case FollowUpCommentDeleted = 'follow_up.comment_deleted';
+    // Conventions de partenariat (T-66) : jamais le texte de la remarque.
+    case AgreementCreated = 'agreement.created';
+    case AgreementUpdated = 'agreement.updated';
+    case AgreementDeleted = 'agreement.deleted';
+    // Notifications internes (T-41) : jamais le titre ni le message.
+    case NotificationSent = 'notification.sent';
+    // Réglages des alertes (T-42).
+    case AlertSettingsUpdated = 'alert.settings_updated';
     // Recruteurs de l'entreprise (RG-EVA-12, T-31).
     case CompanyRecruiterAdded = 'company.recruiter_added';
 
@@ -128,6 +136,8 @@ enum AuditAction: string
             self::EventCompanyRemoved, self::EventCompanyLocationUpdated, self::EventLearnerRemoved,
             self::EventLearnerReinstated, self::ProgramItemCreated, self::ProgramItemUpdated,
             self::ProgramItemDeleted => AuditCategory::Evenements,
+            self::AgreementCreated, self::AgreementUpdated, self::AgreementDeleted => AuditCategory::Entreprises,
+            self::NotificationSent, self::AlertSettingsUpdated => AuditCategory::Notifications,
             self::PassageStarted, self::PassageFinished, self::PassageCancelled, self::EvaluationUpdated,
             self::FollowUpStatusChanged, self::FollowUpCommentAdded, self::FollowUpCommentUpdated,
             self::FollowUpCommentDeleted => AuditCategory::Passages,
@@ -209,6 +219,11 @@ enum AuditAction: string
             self::FollowUpCommentAdded => 'Commentaire de suivi ajouté',
             self::FollowUpCommentUpdated => 'Commentaire de suivi corrigé',
             self::FollowUpCommentDeleted => 'Commentaire de suivi supprimé',
+            self::AgreementCreated => 'Convention ajoutée',
+            self::AgreementUpdated => 'Convention corrigée',
+            self::AgreementDeleted => 'Convention supprimée',
+            self::NotificationSent => 'Notification envoyée',
+            self::AlertSettingsUpdated => 'Réglages des alertes modifiés',
             self::CompanyRecruiterAdded => 'Recruteur ajouté par l’entreprise',
             self::ReferentialCreated => 'Référentiel : valeur ajoutée',
             self::ReferentialUpdated => 'Référentiel : valeur modifiée',

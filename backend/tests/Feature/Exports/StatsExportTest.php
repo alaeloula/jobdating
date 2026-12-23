@@ -95,7 +95,7 @@ class StatsExportTest extends StatsTestCase
                 'Entreprises participantes|entreprises distinctes' => $c['participating_companies'], 'Passages évalués|passages (statut)' => $c['evaluated'],
                 'Passages à évaluer|passages (statut)' => $c['to_evaluate'], 'Taux d’évaluation|%' => $c['evaluation_rate'],
                 'Apprenants intéressants|apprenants distincts' => $c['interested_learners'], 'Passages intéressants|passages' => $c['interested_passages'],
-                'Apprenants retenus|apprenants distincts' => $c['retained_learners'], 'Passages retenus|passages' => $c['retained_passages'],
+                'Apprenants adéquats|apprenants distincts' => $c['retained_learners'], 'Passages adéquats|passages' => $c['retained_passages'],
             ];
             foreach ($screen['outcomes'] as $o) {
                 $expected['Suite envisagée : '.$o['label'].'|passages'] = $o['passages'];
@@ -221,11 +221,11 @@ class StatsExportTest extends StatsTestCase
 
         $e1 = 'JobDating 2026/2027';
         $expected = [
-            ['JobDating 2025/2026', '10/12/2025 11:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Retenu', null, 3, null, null, null, null, null, null, 'Non'],
-            [$e1, '15/12/2026 09:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Retenu', 'Stage fictif', 4, 3, null, null, 'Curiosité fictive, Rigueur fictive', 'Oral fictif', 'Commentaire fictif', 'Oui'],
-            [$e1, '15/12/2026 09:30', 'Entreprise Y fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Retenu', null, 2, null, null, null, 'Rigueur fictive', null, null, 'Non'],
-            [$e1, '15/12/2026 10:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'À évaluer', 'Retenu', 'Stage fictif', null, null, null, null, null, null, null, 'Non'],
-            [$e1, '15/12/2026 13:00', 'Entreprise Y fictive', 'Fictif-D', 'Prénom D', 'Désactivé', 'PHP – PHP fictif', 'Campus Nord', 'CLASSE-PHP', 'Évalué', 'Non retenu', null, null, null, null, 2, null, null, null, 'Non'],
+            ['JobDating 2025/2026', '10/12/2025 11:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Adéquat', null, 3, null, null, null, null, null, null, 'Non'],
+            [$e1, '15/12/2026 09:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Adéquat', 'Stage fictif', 4, 3, null, null, 'Curiosité fictive, Rigueur fictive', 'Oral fictif', 'Commentaire fictif', 'Oui'],
+            [$e1, '15/12/2026 09:30', 'Entreprise Y fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Adéquat', null, 2, null, null, null, 'Rigueur fictive', null, null, 'Non'],
+            [$e1, '15/12/2026 10:00', 'Entreprise X fictive', 'Fictif-A', 'Prénom A', 'Actif', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'À évaluer', 'Adéquat', 'Stage fictif', null, null, null, null, null, null, null, 'Non'],
+            [$e1, '15/12/2026 13:00', 'Entreprise Y fictive', 'Fictif-D', 'Prénom D', 'Désactivé', 'PHP – PHP fictif', 'Campus Nord', 'CLASSE-PHP', 'Évalué', 'Non adéquat', null, null, null, null, 2, null, null, null, 'Non'],
             [$e1, '15/12/2026 13:30', 'Entreprise Z fictive', 'Fictif-F', 'Prénom F', 'Supprimé', 'JAV – Java fictif', 'Campus Nord', 'CLASSE-JAV', 'Évalué', 'Non renseignée', null, null, null, null, null, null, null, null, 'Non'],
             [$e1, '15/12/2026 14:00', 'Entreprise X fictive', 'Fictif-B', 'Prénom B', 'Actif', 'PHP – PHP fictif', 'Campus Sud', 'CLASSE-PHP', 'Évalué', 'À l’étude', 'Emploi fictif', null, 2, null, null, null, 'Oral fictif', null, 'Non'],
         ];

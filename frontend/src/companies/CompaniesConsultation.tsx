@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ApiError } from '../lib/api'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
+import { recruiterContacts, recruiterJob, recruiterName } from '../lib/recruiter'
 import { CompanyAvatar, ProfileBadges } from './CompanyBadges'
 import { useCompanies, useCompanySheet, type CompanyFilters, type CompanyRead } from './api'
 import { AlertGlyph, MailGlyph, XGlyph } from './ui'
@@ -207,15 +208,15 @@ function CompanySheet({ id, onClose }: { id: number; onClose: () => void }) {
                     {c.recruiters.map((r) => (
                       <li key={r.id} className="px-3 py-2 text-sm">
                         <p className="break-words font-semibold text-slate-900">
-                          {r.name}
-                          {r.job_title && <span className="font-normal text-slate-500"> · {r.job_title}</span>}
+                          {recruiterName(r)}
+                          {recruiterJob(r) && <span className="font-normal text-slate-500"> · {recruiterJob(r)}</span>}
                         </p>
-                        <p className="flex flex-wrap items-center gap-x-2 break-all text-slate-600">
-                          <MailGlyph className="h-3.5 w-3.5 shrink-0" />
-                          {r.email}
-                          <span aria-hidden="true">·</span>
-                          {r.phone}
-                        </p>
+                        {recruiterContacts(r).length > 0 && (
+                          <p className="flex flex-wrap items-center gap-x-2 break-all text-slate-600">
+                            <MailGlyph className="h-3.5 w-3.5 shrink-0" />
+                            {recruiterContacts(r).join(' · ')}
+                          </p>
+                        )}
                       </li>
                     ))}
                   </ul>

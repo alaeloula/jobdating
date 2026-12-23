@@ -45,6 +45,12 @@ const TEXT_FIELDS: TextField[] = ['comment', 'opportunity_other']
  */
 export type Resync = 'reading' | 'failed' | 'restored' | null
 
+/** Dernier refus 422 : `id` change à chaque refus, même si un autre message est encore affiché (T-67). */
+export interface Refusal {
+  id: number
+  fields: GridField[]
+}
+
 /** Étend un ensemble de rubriques protégées à leur couple. */
 function withGroups(protectedFields: Set<GridField>): Set<GridField> {
   for (const group of GROUPS) if (group.some((f) => protectedFields.has(f))) group.forEach((f) => protectedFields.add(f))
@@ -102,6 +108,7 @@ export function useEvaluationAutosave({
     setErrorsState(errorsRef.current)
   }, [])
   const [busy, setBusy] = useState(false)
+  const [refusal, setRefusal] = useState<Refusal | null>(null)
 
   const valuesRef = useRef(values)
   const server = useRef<GridValues>(valuesOf(initial))
@@ -278,7 +285,7 @@ export function useEvaluationAutosave({
             // Rubrique valide de la requête refusée : renvoyée (nouvel identifiant), sauf saisie plus récente —
             // un effacement automatique compte comme une saisie (contre-revue 5 du plan T-65, scénario 2 septies).
             // Exception (contre-revue 2 du code T-65, constat 1) : l'effacement d'une dépendance refusé avec son
-            // lot repart tant que l'écran l'affiche toujours vide ; un retour à « Retenu » ou une réactivation ne
+            // lot repart tant que l'écran l'affiche toujours vide ; un retour à « Adéquat » ou une réactivation ne
             // le perd plus. Un nouveau choix explicite (valeur non vide, ou en file) garde la priorité.
             ;(pending.current as Record<GridField, unknown>)[field] = current.changes[field]
           }
@@ -287,6 +294,8 @@ export function useEvaluationAutosave({
         if (rejected.has('save_id')) Object.assign(pending.current, { ...current.changes, ...pending.current })
         if (groupRefused) startResync()
         setErrors((prev) => ({ ...prev, ...messages }))
+        const refused = Object.keys(messages) as GridField[]
+        if (refused.length > 0) setRefusal({ id: rejections.current, fields: refused })
         setStatus('saved')
         callbacks.current.onRejected(snapshot())
         pump()
@@ -348,6 +357,8 @@ export function useEvaluationAutosave({
       setErrors((prev) => {
         const copy = { ...prev }
         delete copy[field]
+        // Interrupteur touché : le refus d'un recruteur choisi avant n'a plus d'objet (contre-revue 1 de T-67, constat 3).
+        if (field === 'followup_requested') delete copy.recruiter_id
         return copy
       })
       apply(next)
@@ -503,5 +514,5 @@ export function useEvaluationAutosave({
     }
   }, [])
 
-  return { values, status, errors, busy, resync, set, setComment, setOther, flushComment, flush, reconcile, snapshot, failResync, retryResync }
+  return { values, status, errors, refusal, busy, resync, set, setComment, setOther, flushComment, flush, reconcile, snapshot, failResync, retryResync }
 }

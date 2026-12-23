@@ -43,6 +43,7 @@ import { outcomeOf, useAutoRefresh } from '../lib/autoRefresh'
 import { useEditingFlag } from '../lib/editing'
 import UpdatedAt from '../lib/UpdatedAt'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
+import { recruiterContacts, recruiterJob, recruiterName } from '../lib/recruiter'
 import MultiSelect, { type Choice } from '../stats/MultiSelect'
 
 const MANAGE = 'follow_up.manage'
@@ -336,7 +337,7 @@ function FollowupCell({ row }: { row: FollowUpRow }) {
   return (
     <span>
       Oui
-      <span className="block text-xs text-slate-500">{row.followup.recruiter ? row.followup.recruiter.name : 'Recruteur non précisé'}</span>
+      <span className="block text-xs text-slate-500">{row.followup.recruiter ? recruiterName(row.followup.recruiter) : 'Recruteur non précisé'}</span>
     </span>
   )
 }
@@ -432,7 +433,7 @@ function Results({ data, state, go }: { data: FollowUpList; state: FollowUpState
                     <StatusPill status={row.status} />
                   </span>
                   <span className="block text-xs text-slate-600">
-                    Jour J : {row.day_choice.label} · Entretien : {row.followup.requested ? (row.followup.recruiter ? row.followup.recruiter.name : 'oui, recruteur non précisé') : 'non'}
+                    Jour J : {row.day_choice.label} · Entretien : {row.followup.requested ? (row.followup.recruiter ? recruiterName(row.followup.recruiter) : 'oui, recruteur non précisé') : 'non'}
                     {row.opportunity_type ? ` · ${row.opportunity_type.label}` : ''}
                   </span>
                   <span className="block text-xs">
@@ -855,10 +856,12 @@ function FollowupDetail({ d }: { d: FollowUpDetailResponse }) {
     return (
       <div className="text-sm text-slate-700">
         <p>
-          Demandé · Recruteur : <span className="font-semibold text-slate-900">{r.name}</span>
-          {r.job_title ? ` (${r.job_title})` : ''}
+          Demandé · Recruteur : <span className="font-semibold text-slate-900">{recruiterName(r)}</span>
+          {recruiterJob(r) ? ` (${recruiterJob(r)})` : ''}
         </p>
-        <p className="text-xs text-slate-500">{[r.email, r.phone].filter(Boolean).join(' · ') || 'Aucune coordonnée.'}</p>
+        {recruiterContacts(r).length > 0 && <p className="text-xs text-slate-500">{recruiterContacts(r).join(' · ')}</p>}
+        {/* Ni e-mail ni téléphone (T-67) : contact de l'entreprise, pour savoir qui appeler. */}
+        {!r.email && !r.phone && <CompanyContact contact={f.company_contact} />}
       </div>
     )
   }
@@ -866,12 +869,16 @@ function FollowupDetail({ d }: { d: FollowUpDetailResponse }) {
   return (
     <div className="text-sm text-slate-700">
       <p>Demandé · Recruteur non précisé</p>
-      {f.company_contact ? (
-        <p className="text-xs text-slate-500">Contact de l’entreprise : {[f.company_contact.name, f.company_contact.email].filter(Boolean).join(' · ')}</p>
-      ) : (
-        <p className="text-xs text-slate-500">Aucun contact enregistré pour l’entreprise.</p>
-      )}
+      <CompanyContact contact={f.company_contact} />
     </div>
+  )
+}
+
+function CompanyContact({ contact }: { contact: FollowUpDetailResponse['followup']['company_contact'] }) {
+  return (
+    <p className="text-xs text-slate-500">
+      {contact ? `Contact de l’entreprise : ${[contact.name, contact.email].filter(Boolean).join(' · ')}` : 'Aucun contact enregistré pour l’entreprise.'}
+    </p>
   )
 }
 

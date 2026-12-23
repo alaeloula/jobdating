@@ -143,7 +143,7 @@ export function OverviewContent({ d, charts }: { d: Overview; charts: boolean })
         <Metric label="Entreprises actives" value={c.companies} hint={`sur ${plural(c.participating_companies, 'participante')}`} />
         <Metric label="Taux d’évaluation" value={percent(c.evaluation_rate)} hint={`${plural(c.evaluated, 'évalué')} · ${c.to_evaluate} à évaluer`} tone={c.to_evaluate > 0 ? 'warning' : 'neutral'} />
         <Metric label="Apprenants intéressants" value={c.interested_learners} hint={`${plural(c.interested_passages, 'passage correspondant', 'passages correspondants')}`} />
-        <Metric label="Apprenants retenus" value={c.retained_learners} hint={`${plural(c.retained_passages, 'passage correspondant', 'passages correspondants')}`} tone="success" />
+        <Metric label="Apprenants adéquats" value={c.retained_learners} hint={`${plural(c.retained_passages, 'passage correspondant', 'passages correspondants')}`} tone="success" />
       </div>
       {c.passages === 0 && (
         <p className="rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">Aucun passage ne correspond à ces filtres : les répartitions sont vides.</p>

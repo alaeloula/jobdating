@@ -68,10 +68,12 @@ enum Role: string
                 Permission::StatsLearners,
                 Permission::ExportsCreate,
                 Permission::NotificationsSend,
+                Permission::AlertsNotify,
                 Permission::CvUpload,
                 Permission::CvHistory,
                 Permission::FollowUpView,
                 Permission::FollowUpManage,
+                Permission::ConventionsManage,
             ],
             self::Direction => [
                 Permission::ProgramView,
@@ -85,6 +87,8 @@ enum Role: string
                 Permission::StatsLearners,
                 Permission::ExportsCreate,
                 Permission::FollowUpView,
+                // Seul droit d'écriture de la Direction (DECISIONS 21/12).
+                Permission::ConventionsManage,
             ],
             // Périmètre limité (🔸) : ses événements, ses passages, ses données.
             self::Entreprise => [

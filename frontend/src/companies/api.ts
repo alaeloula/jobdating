@@ -10,9 +10,9 @@ export interface RefValue {
 
 export interface Recruiter {
   id: number
-  name: string
-  email: string
-  phone: string
+  name: string | null
+  email: string | null
+  phone: string | null
   job_title: string | null
 }
 

@@ -2,6 +2,9 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { useLogout, useMe } from '../auth/queries'
 import type { CurrentUser, FlashLocationState, RoleName } from '../auth/types'
+import { outcomeOf, useAutoRefresh } from '../lib/autoRefresh'
+import { useUnreadCount } from '../notifications/api'
+import Bell from '../notifications/Bell'
 import { usePassagesSummary } from '../companies/myPassagesApi'
 import { CompanyEventCard } from '../pages/CompanyHomePage'
 import { CloseIcon, FileIcon, HomeIcon, ListIcon, LogoutIcon, MeetingsIcon, MenuIcon, SearchIcon, UserIcon } from './icons'
@@ -19,6 +22,7 @@ const EVENTS_MANAGE = 'events.manage'
 const LOCATIONS_MANAGE = 'locations.manage'
 const DASHBOARD_GLOBAL = 'dashboard.global'
 const FOLLOW_UP_VIEW = 'follow_up.view'
+const CONVENTIONS_MANAGE = 'conventions.manage'
 
 export const LOGOUT_FAILED_MESSAGE =
   "La déconnexion a échoué : votre session est peut-être encore ouverte. Vérifiez votre connexion et réessayez."
@@ -69,7 +73,9 @@ function navItems(user: CurrentUser): NavItem[] {
   if (can(LEARNERS_VIEW)) items.push({ to: '/apprenants', label: 'Apprenants', end: true })
   // Selon le RÔLE et la permission : administrateur, CME et Direction (lecture, T-62).
   if ((user.role === 'administrateur' || user.role === 'cme' || user.role === 'direction') && can(DASHBOARD_GLOBAL)) items.push({ to: '/statistiques', label: 'Statistiques' })
+  if ((user.role === 'administrateur' || user.role === 'cme' || user.role === 'direction') && can(DASHBOARD_GLOBAL)) items.push({ to: '/alertes', label: 'Alertes' })
   if (can(FOLLOW_UP_VIEW)) items.push({ to: '/suivi-passages', label: 'Suivi des passages' })
+  if (can(CONVENTIONS_MANAGE)) items.push({ to: '/conventions', label: 'Conventions' })
   if (can(CV_UPLOAD)) items.push({ to: '/cv', label: 'CV des apprenants' })
   if (can(LEARNERS_IMPORT)) items.push({ to: '/apprenants/import', label: 'Import des apprenants' })
   if (can(USERS_MANAGE)) items.push({ to: '/comptes', label: 'Comptes CME et Direction' })
@@ -125,6 +131,10 @@ export default function AppLayout() {
   const summary = usePassagesSummary(user?.role === 'entreprise')
   // Relecture en échec : l'ancien nombre n'est plus affiché (revue du code T-33, constat 2).
   const toEvaluate = summary.data?.state === 'open' && !summary.isError ? summary.data.counts.to_evaluate : null
+  // Cloche (T-41) : un seul compteur relu toutes les 60 s pour tout l'écran ; en échec, aucun nombre.
+  const notifications = useUnreadCount(user !== undefined && user !== null)
+  useAutoRefresh({ refresh: async () => outcomeOf([await notifications.refetch()]), enabled: user !== undefined && user !== null })
+  const unread = notifications.data && !notifications.isError ? notifications.data.unread : null
   const logout = useLogout()
   const location = useLocation()
   const flash = (location.state as FlashLocationState | null)?.flash
@@ -203,36 +213,39 @@ export default function AppLayout() {
         <header className="border-b border-slate-200 bg-white">
           <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
             <Brand user={user} />
-            <div className="relative">
-              <button
-                type="button"
-                ref={accountButton}
-                aria-label="Menu du compte"
-                aria-expanded={accountMenuOpen}
-                aria-controls="menu-compte"
-                onClick={() => setAccountMenuOpen(!accountMenuOpen)}
-                className="rounded-full focus-visible:outline-2 focus-visible:outline-indigo-600"
-              >
-                <Avatar user={user} />
-              </button>
-              {accountMenuOpen && (
-                <div id="menu-compte" className="absolute right-0 z-20 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
-                  <p className="px-3 py-2 text-sm font-semibold">{displayName(user)}</p>
-                  <Link to="/profil" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-slate-100">
-                    <UserIcon className="h-4 w-4" />
-                    Mon profil
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    disabled={logout.isPending}
-                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100 disabled:opacity-60"
-                  >
-                    <LogoutIcon className="h-4 w-4" />
-                    {logoutLabel}
-                  </button>
-                </div>
-              )}
+            <div className="flex items-center gap-3">
+              <Bell unread={unread} />
+              <div className="relative">
+                <button
+                  type="button"
+                  ref={accountButton}
+                  aria-label="Menu du compte"
+                  aria-expanded={accountMenuOpen}
+                  aria-controls="menu-compte"
+                  onClick={() => setAccountMenuOpen(!accountMenuOpen)}
+                  className="rounded-full focus-visible:outline-2 focus-visible:outline-indigo-600"
+                >
+                  <Avatar user={user} />
+                </button>
+                {accountMenuOpen && (
+                  <div id="menu-compte" className="absolute right-0 z-20 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+                    <p className="px-3 py-2 text-sm font-semibold">{displayName(user)}</p>
+                    <Link to="/profil" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-slate-100">
+                      <UserIcon className="h-4 w-4" />
+                      Mon profil
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      disabled={logout.isPending}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      <LogoutIcon className="h-4 w-4" />
+                      {logoutLabel}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </header>
@@ -261,6 +274,7 @@ export default function AppLayout() {
         <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 md:hidden">
           <Brand user={user} />
           <div className="flex items-center gap-2">
+            <Bell unread={unread} />
             <Link to="/profil" aria-label="Mon compte" title="Mon compte" className="rounded-xl bg-slate-100 p-3 text-slate-700 hover:bg-slate-200">
               <UserIcon />
             </Link>
@@ -292,13 +306,18 @@ export default function AppLayout() {
               <MenuIcon className="h-5 w-5" />
             </button>
           )}
+          {compact && <Bell unread={unread} className="mt-3 hidden md:flex" />}
           <div className={compact ? 'hidden' : 'hidden md:block'}>
-            <Brand user={user} />
+            <div className="flex items-start justify-between gap-3">
+              <Brand user={user} />
+              <Bell unread={unread} />
+            </div>
             <CompanyEventCard />
           </div>
+          {/* Clavier du téléphone ouvert pendant un entretien (`useKeyboardArea`) : la barre du bas laisse la place au champ. */}
           <nav
             aria-label="Navigation principale"
-            className={`fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white md:static md:border-0 md:bg-transparent ${compact ? 'md:mt-4' : 'md:mt-8'}`}
+            className={`fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white max-md:in-data-clavier:hidden md:static md:border-0 md:bg-transparent ${compact ? 'md:mt-4' : 'md:mt-8'}`}
           >
             <ul className="flex justify-around md:flex-col md:gap-1">
               {items.map((item) => (
@@ -335,17 +354,20 @@ export default function AppLayout() {
     <div className="min-h-screen bg-slate-100 text-slate-900 md:flex" onKeyDown={closeOnEscape}>
       <header className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 md:hidden">
         <Brand user={user} />
-        <button
-          type="button"
-          ref={drawerButton}
-          aria-label="Ouvrir le menu"
-          aria-expanded={drawerOpen}
-          aria-controls="barre-laterale"
-          onClick={() => setDrawerOpen(true)}
-          className="rounded-xl bg-slate-100 p-3 text-slate-700 hover:bg-slate-200"
-        >
-          <MenuIcon />
-        </button>
+        <div className="flex items-center gap-2">
+          <Bell unread={unread} />
+          <button
+            type="button"
+            ref={drawerButton}
+            aria-label="Ouvrir le menu"
+            aria-expanded={drawerOpen}
+            aria-controls="barre-laterale"
+            onClick={() => setDrawerOpen(true)}
+            className="rounded-xl bg-slate-100 p-3 text-slate-700 hover:bg-slate-200"
+          >
+            <MenuIcon />
+          </button>
+        </div>
       </header>
       {drawerOpen && <div aria-hidden="true" className="fixed inset-0 z-20 bg-slate-900/40 md:hidden" onClick={closeDrawer} />}
       <aside
@@ -356,6 +378,7 @@ export default function AppLayout() {
       >
         <div className="flex items-start justify-between gap-3">
           <Brand user={user} onClick={closeDrawer} />
+          <Bell unread={unread} className="hidden md:flex" />
           <button type="button" aria-label="Fermer le menu" onClick={closeDrawer} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 md:hidden">
             <CloseIcon />
           </button>

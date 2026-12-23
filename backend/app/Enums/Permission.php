@@ -75,6 +75,12 @@ enum Permission: string
     /** Tableau de bord global et alertes. */
     case DashboardGlobal = 'dashboard.global';
 
+    /** Prévenir l'équipe et écrire aux apprenants depuis les alertes (T-42 : administrateur, CME ; DECISIONS 23/12). */
+    case AlertsNotify = 'alerts.notify';
+
+    /** Régler les alertes (T-42 : administrateur ; NOTIF-02). */
+    case AlertsSettings = 'alerts.settings';
+
     /** Statistiques par entreprise. */
     case StatsCompanies = 'stats.companies';
 
@@ -101,4 +107,7 @@ enum Permission: string
 
     /** Mettre à jour le statut de suivi et commenter (T-44 : administrateur, CME ; DECISIONS 16/11, 20/11). */
     case FollowUpManage = 'follow_up.manage';
+
+    /** Conventions de partenariat : consulter, ajouter, corriger, supprimer (T-66 : administrateur, CME, Direction ; DECISIONS 21/12). */
+    case ConventionsManage = 'conventions.manage';
 }

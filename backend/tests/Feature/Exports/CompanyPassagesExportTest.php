@@ -133,8 +133,8 @@ class CompanyPassagesExportTest extends StatsTestCase
         // Ordre de l'écran : du plus récent au plus ancien ; c1 (annulé) et p5 (autre événement) absents.
         self::assertSame([
             [$b->last_name, $b->first_name, '15/12/2026 14:00', 1, 'Évalué', 'À l’étude', 'Emploi fictif'],
-            [$a->last_name, $a->first_name, '15/12/2026 10:00', 2, 'À évaluer', 'Retenu', 'Stage fictif'],
-            [$a->last_name, $a->first_name, '15/12/2026 09:00', 1, 'Évalué', 'Retenu', 'Stage fictif'],
+            [$a->last_name, $a->first_name, '15/12/2026 10:00', 2, 'À évaluer', 'Adéquat', 'Stage fictif'],
+            [$a->last_name, $a->first_name, '15/12/2026 09:00', 1, 'Évalué', 'Adéquat', 'Stage fictif'],
         ], array_map(fn (array $r) => [$r[0], $r[1], $r[4], $r[5], $r[6], $r[7], $r[8]], $rows));
     }
 
@@ -184,7 +184,7 @@ class CompanyPassagesExportTest extends StatsTestCase
             $sheet = $format === 'xlsx' ? $file['sheets']['Passages'] : $file['sheets']['csv'];
             $rows = ExportFile::table($sheet, $format === 'csv')['rows'];
             // Y : p4 seulement (A–Y 09:30), jamais les passages de X.
-            self::assertSame([['15/12/2026 09:30', 'Retenu']], array_map(fn (array $r) => [$r[4], $r[7]], $rows));
+            self::assertSame([['15/12/2026 09:30', 'Adéquat']], array_map(fn (array $r) => [$r[4], $r[7]], $rows));
         }
     }
 

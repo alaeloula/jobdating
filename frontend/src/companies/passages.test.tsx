@@ -33,9 +33,9 @@ function list(data: PassageRow[] | LearnerRow[], extra: Partial<PassageList> = {
   return { ...context(), tabs: { all: 2, a_evaluer: 1, evalue: 1 }, view: 'passages', data, ...extra } as PassageList
 }
 function summary(extra: Partial<PassageSummary> = {}): PassageSummary {
-  return { ...context(), recent: [row(5), row(6, { status: 'evalue', started_at: T2, outcome: { value: 'retenu', label: 'Retenu' } })], ...extra }
+  return { ...context(), recent: [row(5), row(6, { status: 'evalue', started_at: T2, outcome: { value: 'retenu', label: 'Adéquat' } })], ...extra }
 }
-const ROWS = [row(5), row(6, { status: 'evalue', started_at: T2, number: 2, outcome: { value: 'retenu', label: 'Retenu' }, opportunities: ['Stage fictif'] })]
+const ROWS = [row(5), row(6, { status: 'evalue', started_at: T2, number: 2, outcome: { value: 'retenu', label: 'Adéquat' }, opportunities: ['Stage fictif'] })]
 
 function json(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -378,7 +378,7 @@ describe('Menu et écran « Apprenants »', () => {
     })
     renderAt({ pathname: '/entreprise/entretien/5', state: { listUrl: '/entreprise/passages' } })
     await waitFor(() => expect(api.count('/me/passages/summary')).toBe(1))
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Adéquat/ }))
     await waitFor(() => expect(api.count('/me/passages/summary')).toBeGreaterThanOrEqual(2))
   })
 
@@ -404,7 +404,8 @@ describe('Menu et écran « Apprenants »', () => {
     fireEvent.click(await screen.findByRole('link', { name: 'Compléter : Prénom5 Nom5' }))
     if (action === 'Terminer') fireEvent.click(await screen.findByRole('button', { name: 'Terminer l’entretien' }))
     else {
-      fireEvent.click(await screen.findByRole('button', { name: 'Annuler ce passage' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Autres actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Annuler ce passage' }))
       fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
     }
     // Retour sur « Mes passages » : la liste est relue et l'ancienne ligne a disparu.

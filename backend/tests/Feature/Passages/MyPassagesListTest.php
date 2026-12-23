@@ -230,7 +230,7 @@ class MyPassagesListTest extends TestCase
         $this->list(['filiere_id' => $this->class['PHP']->filiere_id])->assertJsonPath('counts', ['passages' => 2, 'learners' => 1, 'to_evaluate' => 1]);
         $this->list(['campus_id' => $this->campus['Nord']->id])->assertJsonPath('counts.passages', 2)->assertJsonPath('data.0.learner.id', $java->id);
         $this->list(['outcome' => Evaluation::RETAINED])->assertJsonPath('counts.passages', 1)
-            ->assertJsonPath('data.0.outcome', ['value' => 'retenu', 'label' => 'Retenu'])
+            ->assertJsonPath('data.0.outcome', ['value' => 'retenu', 'label' => 'Adéquat'])
             ->assertJsonPath('data.0.opportunities', ['Stage fictif']);
         $this->list(['outcome' => Evaluation::CONSIDERING])->assertJsonPath('counts.passages', 1);
         $this->list(['outcome' => Evaluation::REJECTED])->assertJsonPath('counts.passages', 1);

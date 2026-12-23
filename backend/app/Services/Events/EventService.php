@@ -6,6 +6,7 @@ use App\Contracts\EventUsage;
 use App\Enums\AuditAction;
 use App\Models\Event;
 use App\Models\FollowUpReminder;
+use App\Models\PartnershipAgreement;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Database\QueryException;
@@ -206,6 +207,10 @@ class EventService
             }
             if ($this->usage->forEvent($locked) > 0) {
                 throw new EventRuleException('event_has_passages', 'Cet événement contient des passages : il ne peut pas être supprimé, vous pouvez l’archiver.');
+            }
+
+            if (PartnershipAgreement::query()->where('event_id', $locked->id)->exists()) {
+                throw new EventRuleException('event_has_agreements', 'Cet événement contient des conventions signées : il ne peut pas être supprimé, vous pouvez l’archiver.');
             }
 
             $this->audit->record(AuditAction::EventDeleted, $locked, old: $this->snapshot($locked), actor: $admin);

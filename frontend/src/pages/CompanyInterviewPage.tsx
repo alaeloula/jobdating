@@ -1,9 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useBlocker, useLocation, useNavigate, useParams } from 'react-router'
 import { CvCard } from '../companies/CompanyLearnerSheet'
-import EvaluationGrid, { EvaluationRecap, RubricPills } from '../companies/EvaluationGrid'
+import EvaluationGrid from '../companies/EvaluationGrid'
 import { EMPTY_LABELS, evaluationOptionsKey, labelsOf, mergeLabels, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
 import { useEvaluationAutosave, type FlushResult, type Versions } from '../companies/useEvaluationAutosave'
 import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, invalidatePassageLists, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
@@ -24,7 +24,8 @@ function titleOf(p: Passage): string {
  * après le jour J (ENT-06, maquette entreprise-06 ; plan T-32 v1.2). Le passage existe déjà côté serveur : cet écran ne fait que le LIRE (jamais
  * de nouveau démarrage au rechargement ou au retour arrière), l'évaluer, le terminer ou l'annuler.
  * Ordinateur : CV TOUJOURS visible à gauche (largeur réglable), grille à droite ; téléphone : bascule
- * « CV | Évaluation » (validé le 04/12 : le premier contact se fait CV en main).
+ * « CV | Évaluation » (validé le 04/12 : le premier contact se fait CV en main). Écran allégé le 22/12 (T-67) :
+ * décision toujours visible, détails repliés, annulation dans le menu « … ».
  */
 export default function CompanyInterviewPage() {
   const { id } = useParams()
@@ -32,6 +33,8 @@ export default function CompanyInterviewPage() {
   const valid = Number.isInteger(passageId) && passageId > 0
   return valid ? <Interview key={passageId} passageId={passageId} /> : <Missing />
 }
+
+const errorText = (error: unknown) => (error instanceof ApiError ? error.message : 'Une erreur est survenue.')
 
 function Interview({ passageId }: { passageId: number }) {
   const location = useLocation()
@@ -47,8 +50,27 @@ function Interview({ passageId }: { passageId: number }) {
   /**
    * État non vérifié après un Terminer / Annuler incertain dont la relecture a échoué (revue T-30) : seul
    * ce cas remplace l'écran par « non chargé ». Une autre relecture en échec garde la grille et ses choix.
+   * La grille est alors MASQUÉE, jamais démontée : sa file de sauvegarde et la saisie en attente restent
+   * (revue du code T-67, constat 1). Message de l'échec, ou `null` : seule une LECTURE réussie du passage lève cet
+   * état, jamais une sauvegarde acceptée (réponse tardive ou rejouée d'un passage annulé ; contre-revue 1, constat 1).
    */
-  const [unverified, setUnverified] = useState(false)
+  const [unverified, setUnverified] = useState<string | null>(null)
+  /** Reprise par la grille de la prochaine lecture réussie, après une relecture de récupération en échec. */
+  const recover = useRef<(() => (evaluation: Passage['evaluation']) => void) | undefined>(undefined)
+  const refetch = async () => {
+    const result = await passage.refetch()
+    if (mounted.current) setUnverified((current) => (current === null || result.isSuccess ? null : errorText(result.error)))
+    return result
+  }
+  const reading = useRef(false)
+  const retryRead = async () => {
+    if (reading.current) return
+    reading.current = true
+    const reconcile = recover.current?.()
+    const result = await refetch()
+    reading.current = false
+    if (result.isSuccess && result.data && mounted.current) reconcile?.(result.data.evaluation)
+  }
   const busy = useRef(false)
   // Départ voulu (après Terminer ou Annuler réussi) : jamais bloqué par la confirmation de départ.
   const leaving = useRef(false)
@@ -99,7 +121,8 @@ function Interview({ passageId }: { passageId: number }) {
       setChecking(false)
       if (reread.isSuccess && reread.data) reconcile?.(reread.data.evaluation)
       if (reread.isError) {
-        setUnverified(true)
+        recover.current = prepareReread
+        setUnverified(errorText(reread.error))
         setMessage(null)
       }
       else if (e?.status === 409 && e.code === 'passage_closed') setMessage('Les entretiens de cet événement sont fermés : ce passage est désormais en lecture seule.')
@@ -156,47 +179,53 @@ function Interview({ passageId }: { passageId: number }) {
       </section>
     )
   }
-  if (passage.isError && (!passage.data || unverified)) {
-    return (
-      <section className="space-y-4">
-        {header('Entretien')}
-        <EmptyState icon={<AlertGlyph className="h-6 w-6" />} title="L’entretien n’a pas pu être chargé." tone="error">
-          <p role="alert" className="text-sm text-red-800">
-            {passage.error instanceof ApiError ? passage.error.message : 'Une erreur est survenue.'}
-          </p>
-          <button
-            type="button"
-            onClick={() =>
-              void passage.refetch().then((r) => {
-                if (r.isSuccess) setUnverified(false)
-              })
-            }
-            className="min-h-10 cursor-pointer rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700"
-          >
-            Réessayer
-          </button>
-        </EmptyState>
-      </section>
-    )
-  }
+  const hidden = unverified !== null || !passage.data
 
   return (
-    <Body
-      passage={passage.data as Passage}
-      header={header}
-      write={write}
-      leave={leave}
-      action={action}
-      confirming={confirming}
-      setConfirming={setConfirming}
-      checking={checking}
-      message={message}
-      setMessage={setMessage}
-      isLeaving={() => leaving.current}
-      refetch={() => passage.refetch()}
-      fetching={passage.isFetching}
-      updatedAt={passage.dataUpdatedAt}
-    />
+    <>
+      {hidden && (
+        <section className="space-y-4">
+          {header('Entretien')}
+          <EmptyState icon={<AlertGlyph className="h-6 w-6" />} title="L’entretien n’a pas pu être chargé." tone="error">
+            <p role="alert" className="text-sm text-red-800">
+              {unverified ?? errorText(passage.error)}
+              {passage.data && ' Votre saisie est gardée tant que vous restez sur cet écran.'}
+            </p>
+            <button
+              type="button"
+              disabled={passage.isFetching}
+              onClick={() => void retryRead()}
+              className="min-h-10 cursor-pointer rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {passage.isFetching ? 'Vérification…' : 'Réessayer'}
+            </button>
+          </EmptyState>
+        </section>
+      )}
+      {passage.data && (
+        <div hidden={hidden}>
+          <Body
+            passage={passage.data}
+            header={header}
+            write={write}
+            leave={leave}
+            action={action}
+            confirming={confirming}
+            setConfirming={setConfirming}
+            checking={checking}
+            message={message}
+            setMessage={setMessage}
+            isLeaving={() => leaving.current}
+            refetch={refetch}
+            onSaveAccepted={() => {
+              if (unverified !== null) void retryRead()
+            }}
+            fetching={passage.isFetching}
+            updatedAt={passage.dataUpdatedAt}
+          />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -238,6 +267,7 @@ function Body({
   setMessage,
   isLeaving,
   refetch,
+  onSaveAccepted,
   fetching,
   updatedAt,
 }: {
@@ -253,6 +283,8 @@ function Body({
   setMessage: (m: string | null) => void
   isLeaving: () => boolean
   refetch: () => Promise<{ data?: Passage; isSuccess: boolean }>
+  /** Sauvegarde acceptée : le serveur répond de nouveau, l'état incertain du passage peut être relu. */
+  onSaveAccepted: () => void
   /** Lecture du passage en cours, et heure des dernières données (ouverture depuis une copie en cache). */
   fetching: boolean
   updatedAt: number
@@ -334,6 +366,7 @@ function Body({
       const chosen = sent.recruiter_id ?? null
       if (chosen !== null && evaluation?.recruiter?.id === chosen) void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })
       queryClient.setQueryData<Passage>(passageKey(p.id), (old) => (old ? { ...old, evaluation } : old))
+      onSaveAccepted()
       // « Mes passages » et résumé (T-33) : suite envisagée affichée dans la liste. La grille n'en dépend pas.
       invalidatePassageLists(queryClient)
     },
@@ -473,6 +506,12 @@ function Body({
   }
 
   const pending = action !== null || finalizing
+  /** « Garder le passage » : le focus revient sur le menu « … ». */
+  const [kept, setKept] = useState(false)
+  const keep = () => {
+    setKept(true)
+    setConfirming(false)
+  }
   const values = editable ? autosave.values : valuesOf(p.evaluation)
 
   const identity = (
@@ -499,7 +538,7 @@ function Body({
   )
 
   return (
-    <section className={`space-y-3 ${writable ? 'pb-44 lg:pb-0' : ''}`}>
+    <section className={`space-y-3 ${writable ? 'pb-44 md:pb-0' : ''}`}>
       {header(titleOf(p))}
       <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-sm ring-1 ring-slate-200">{identity}</div>
       {checking && (
@@ -533,9 +572,9 @@ function Body({
 
       {p.status !== 'annule' && (
         <>
-          <div className="sticky top-0 z-10 space-y-2 bg-slate-100 pb-2 pt-1 lg:static lg:bg-transparent lg:p-0">
-            <EvaluationRecap values={values} options={options.data} saved={labels} status={editable ? autosave.status : 'saved'} startedAt={p.started_at} hhmm={hhmm} />
-            <div role="group" aria-label="Affichage" className="grid grid-cols-2 rounded-full bg-white p-1 shadow-sm ring-1 ring-slate-200 lg:hidden">
+          {/* Clavier du téléphone ouvert (`useKeyboardArea`) : seule la décision reste fixe. */}
+          <div className="sticky top-[var(--haut-visible,0px)] z-20 bg-slate-100 pb-1 pt-1 in-data-clavier:static lg:hidden">
+            <div role="group" aria-label="Affichage" className="grid grid-cols-2 rounded-full bg-white p-1 shadow-sm ring-1 ring-slate-200">
               {(['cv', 'grille'] as const).map((v) => (
                 <button
                   key={v}
@@ -550,7 +589,7 @@ function Body({
             </div>
           </div>
 
-          <div ref={container} className="lg:flex lg:h-[calc(100vh-15rem)] lg:min-h-[32rem] lg:gap-0" style={{ ['--cv' as string]: `${cvWidth}%` }}>
+          <div ref={container} className="lg:flex lg:h-[calc(100vh-11.5rem)] lg:min-h-[32rem] lg:gap-0" style={{ ['--cv' as string]: `${cvWidth}%` }}>
             <div className={`relative min-w-0 lg:block lg:h-full lg:w-[var(--cv)] lg:shrink-0 lg:overflow-y-auto lg:pr-2 ${mobileView === 'cv' ? 'block' : 'hidden'}`}>
               <CvCard learner={l} onOutdated={() => void queryClient.invalidateQueries({ queryKey: passageKey(p.id) })} />
             </div>
@@ -572,11 +611,13 @@ function Body({
               <span className="h-12 w-1 rounded-full bg-slate-300 transition group-hover:bg-indigo-400 group-focus-visible:bg-indigo-600" />
             </div>
             <div className={`relative min-w-0 flex-1 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:pl-2 ${mobileView === 'grille' ? 'block' : 'hidden'}`}>
-              <RubricPills values={values} />
               <EvaluationGrid
                 values={values}
                 errors={editable ? autosave.errors : {}}
                 options={options.data}
+                optionsState={options.data ? (options.isError ? 'stale' : 'ready') : options.isError ? 'error' : 'loading'}
+                onRetryOptions={() => void options.refetch()}
+                refusal={autosave.refusal}
                 saved={labels}
                 savedRecruiter={p.evaluation?.recruiter ?? null}
                 status={autosave.status}
@@ -587,18 +628,27 @@ function Body({
                 resync={editable ? autosave.resync : null}
                 onRetryResync={autosave.retryResync}
                 flushComment={autosave.flushComment}
-                startedAt={p.started_at}
+                readOnly={!editable}
               />
               {writable && (
-                <div className="fixed inset-x-0 bottom-16 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:sticky lg:bottom-0 lg:rounded-2xl lg:border lg:shadow-sm">
+                // Au-dessus de la navigation du téléphone ; dès que le menu est à gauche (tablette), dans la colonne.
+                // Écran très bas (clavier du téléphone ouvert, téléphone couché) : à sa place dans la page, pour laisser voir le champ.
+                <div className="fixed inset-x-0 bottom-16 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur max-md:in-data-clavier:static max-md:[@media(max-height:500px)]:static md:sticky md:bottom-0 md:rounded-2xl md:border md:shadow-sm">
                   {confirming ? (
-                    <div role="alertdialog" aria-labelledby="annuler-passage-titre" className="space-y-3 rounded-xl bg-red-50 p-4 text-red-900 ring-1 ring-red-200">
+                    <div
+                      role="alertdialog"
+                      aria-labelledby="annuler-passage-titre"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && !pending) keep()
+                      }}
+                      className="space-y-3 rounded-xl bg-red-50 p-4 text-red-900 ring-1 ring-red-200"
+                    >
                       <p id="annuler-passage-titre" className="font-semibold">
                         Annuler ce passage ?
                       </p>
-                      <p className="text-sm">Le passage et l’évaluation saisie seront supprimés et ne compteront plus.</p>
-                      <div className="grid grid-cols-2 gap-2">
-                        <ActionButton tone="neutral" disabled={pending} onClick={() => setConfirming(false)}>
+                      <p className="text-sm">Le passage sera annulé définitivement et ne comptera plus dans les statistiques.</p>
+                      <div className="flex flex-wrap gap-2 *:grow">
+                        <ActionButton tone="neutral" disabled={pending} onClick={keep} autoFocus>
                           Garder le passage
                         </ActionButton>
                         <ActionButton
@@ -614,13 +664,8 @@ function Body({
                       </div>
                     </div>
                   ) : (
-                    // Une ligne, même sur téléphone (place laissée à la grille) : « Annuler » court sur petit écran.
+                    // Une ligne, même sur téléphone ; l'annulation est dans le menu « … » (T-67).
                     <div className="flex gap-2">
-                      <ActionButton tone="outlineDanger" disabled={pending} onClick={() => setConfirming(true)} grow={p.status !== 'a_evaluer'} label="Annuler ce passage">
-                        <XGlyph className="h-4 w-4" />
-                        <span className="sm:hidden">Annuler</span>
-                        <span className="hidden sm:inline">Annuler ce passage</span>
-                      </ActionButton>
                       {p.status === 'a_evaluer' && (
                         <ActionButton tone="primary" disabled={pending || autosave.status === 'closed'} onClick={() => void finish()} grow>
                           {pending && action !== 'cancel' ? <Spinner className="h-4 w-4" /> : <CheckGlyph className="h-4 w-4" />}
@@ -635,6 +680,14 @@ function Body({
                           <span className="hidden xl:inline">{finalizing ? 'Sauvegarde des choix…' : 'Enregistrer les modifications'}</span>
                         </ActionButton>
                       )}
+                      <MoreActions
+                        disabled={pending}
+                        autoFocus={kept}
+                        onCancel={() => {
+                          setKept(false)
+                          setConfirming(true)
+                        }}
+                      />
                     </div>
                   )}
                   {p.status === 'a_evaluer' && !confirming && (
@@ -735,7 +788,7 @@ function EditBanner({ passage: p }: { passage: Passage }) {
       </span>
       <div>
         <p className="font-bold text-indigo-900">Passage du {hhmm(p.started_at)} · évalué</p>
-        <p className="text-sm text-indigo-800">Vous modifiez l’évaluation de ce passage. L’apprenant, l’heure et la session ne changent pas. Chaque modification est tracée.</p>
+        <p className="text-sm text-indigo-800">Vous modifiez l’évaluation de ce passage. L’apprenant, l’heure et l’événement ne changent pas. Chaque modification est tracée.</p>
       </div>
     </div>
   )
@@ -780,17 +833,89 @@ const TONES = {
   neutral: 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 focus-visible:ring-indigo-200',
 } as const
 
-function ActionButton({ tone, disabled, onClick, children, grow = true, label }: { tone: keyof typeof TONES; disabled: boolean; onClick: () => void; children: ReactNode; grow?: boolean; label?: string }) {
+function ActionButton({ tone, disabled, onClick, children, grow = true, label, autoFocus }: { tone: keyof typeof TONES; disabled: boolean; onClick: () => void; children: ReactNode; grow?: boolean; label?: string; autoFocus?: boolean }) {
   return (
     <button
       type="button"
       disabled={disabled}
       onClick={onClick}
+      autoFocus={autoFocus}
       aria-label={label}
       className={`inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 font-bold ${grow ? 'flex-1' : 'w-auto shrink-0'} transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100 ${TONES[tone]}`}
     >
       {children}
     </button>
+  )
+}
+
+/** Menu « … » de la barre du bas (T-67) : la seule action rare de l'écran, toujours suivie d'une confirmation. */
+function MoreActions({ disabled, autoFocus, onCancel }: { disabled: boolean; autoFocus: boolean; onCancel: () => void }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
+  // Une finalisation en cours ferme le menu : aucune annulation pendant l'envoi.
+  if (open && disabled) setOpen(false)
+
+  useEffect(() => {
+    if (!open) return
+    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
+    const outside = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [open])
+
+  const onMenuKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      trigger.current?.focus()
+    } else if (event.key === 'Tab') {
+      setOpen(false)
+    }
+  }
+
+  return (
+    <div ref={root} className="relative shrink-0">
+      <button
+        ref={trigger}
+        type="button"
+        disabled={disabled}
+        autoFocus={autoFocus}
+        aria-label="Autres actions"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className="flex min-h-12 w-12 cursor-pointer items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
+          <path d="M5.5 10a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm6 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm4.5 1.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label="Autres actions"
+          onKeyDown={onMenuKey}
+          className="absolute bottom-full right-0 z-30 mb-2 w-56 origin-bottom-right rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg ring-1 ring-black/5 motion-safe:animate-pop-in"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={onCancel}
+            className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-red-700 outline-none hover:bg-red-50 focus-visible:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-400"
+          >
+            <XGlyph className="h-4 w-4" />
+            Annuler ce passage
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 

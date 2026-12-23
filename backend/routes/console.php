@@ -1,7 +1,9 @@
 <?php
 
 use App\Models\ExportLog;
+use App\Services\Alerts\AlertChecker;
 use App\Services\AuditLogger;
+use App\Services\FollowUps\FollowUpReminderNotifier;
 use App\Services\FollowUps\FollowUpReminderService;
 use App\Services\Passwords\PasswordTokenService;
 use Illuminate\Foundation\Inspiring;
@@ -39,13 +41,26 @@ Artisan::command('export-logs:purge', function () {
 Schedule::command('export-logs:purge')->dailyAt('03:30')->withoutOverlapping();
 
 // Rappels J+7, J+30, J+90 du suivi des passages (T-44 ; plan v1.2, décisions 7 et 17) : mémorise les jalons
-// atteints, avec rattrapage sans doublon. Aucune notification ici (T-41).
-Artisan::command('follow-ups:reminders', function (FollowUpReminderService $reminders) {
+// atteints, avec rattrapage sans doublon, puis notifie le plus récent à l'équipe CME (T-42).
+Artisan::command('follow-ups:reminders', function (FollowUpReminderService $reminders, FollowUpReminderNotifier $notifier) {
     $count = $reminders->record();
     $this->info("Suivi des passages : {$count} jalon(s) de rappel mémorisé(s).");
-})->purpose('Mémorise les jalons J+7, J+30 et J+90 atteints du suivi des passages');
+    $result = $notifier->notify();
+    $this->info("Suivi des passages : {$result['sent']} rappel(s) envoyé(s) à l'équipe CME.");
+
+    return $result['failed'] === 0 ? 0 : 1;
+})->purpose('Mémorise les jalons J+7, J+30 et J+90 atteints du suivi des passages et prévient l’équipe CME');
 
 Schedule::command('follow-ups:reminders')->dailyAt('08:00')->timezone('Africa/Casablanca')->withoutOverlapping();
+
+// Alertes du jour J (NOTIF-02, T-42) : la commande passe souvent, mais n'envoie qu'une fois par créneau réglé par
+// l'administrateur. Après un arrêt du serveur, le créneau en cours part au premier passage.
+Artisan::command('alerts:check', function (AlertChecker $checker) {
+    $check = $checker->runDue();
+    $this->info($check === null ? 'Alertes : aucune vérification à faire maintenant.' : "Alertes : vérification faite ({$check->outcome}, {$check->learners_count} apprenant(s)).");
+})->purpose('Vérifie les apprenants sous le seuil de passages et prévient l’administrateur et la CME');
+
+Schedule::command('alerts:check')->everyFiveMinutes()->withoutOverlapping(10);
 
 // Imports d'apprenants abandonnés et dossiers temporaires privés (T-13, plan v2.1).
 Schedule::command('imports:cleanup')->everyFiveMinutes()->withoutOverlapping();

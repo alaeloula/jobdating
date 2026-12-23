@@ -362,7 +362,8 @@ describe('Visionneuse du CV', () => {
     await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalledTimes(1))
     expect(downloads).toBe(2)
     expect(URL.revokeObjectURL).not.toHaveBeenCalled()
-    const release = timers.mock.calls.find(([, delay]) => delay === 60_000)
+    // La dernière : la relecture de la cloche (T-41) programme aussi 60 s, à l'ouverture de la page.
+    const release = timers.mock.calls.filter(([, delay]) => delay === 60_000).at(-1)
     if (!release) throw new Error('Libération du fichier non programmée.')
     ;(release[0] as () => void)()
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:fictif')

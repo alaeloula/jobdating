@@ -44,7 +44,7 @@ async function startInterview(page: Page): Promise<void> {
 
 /** La sauvegarde automatique a confirmé tous les choix (avant de quitter ou de finaliser). */
 async function saved(page: Page): Promise<void> {
-  await expect(page.getByText(/modifications sauvegardées/).first()).toBeVisible()
+  await expect(page.getByText(/Enregistré automatiquement/).first()).toBeVisible()
 }
 
 test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
@@ -77,8 +77,10 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
 
   await test.step('3. Démarrer → grille (sauvegarde automatique) → Terminer', async () => {
     await startInterview(page)
-    await page.getByRole('button', { name: /^Retenu/ }).click()
+    await page.getByRole('button', { name: /^Adéquat/ }).click()
     await page.getByRole('radio', { name: 'Stage de pré-embauche' }).click()
+    // T-67 : appréciation et points cités repliés dans « Plus de détails ».
+    await page.getByRole('button', { name: /^Plus de détails/ }).click()
     await page.getByRole('button', { name: /^3 sur 4 : Claire et structurée/ }).click()
     await page.getByRole('textbox', { name: 'Commentaire' }).fill('Échange fictif de bout en bout.')
     await page.getByRole('textbox', { name: 'Commentaire' }).blur()
@@ -91,9 +93,14 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
     await bottomNav(page).getByRole('link', { name: /^Mes passages/ }).click()
     const rows = page.getByRole('list', { name: 'Passages' })
     await expect(rows.getByRole('listitem')).toHaveCount(1)
-    await expect(rows.getByText(/Retenu · Stage de pré-embauche/)).toBeVisible()
+    await expect(rows.getByText(/Adéquat · Stage de pré-embauche/)).toBeVisible()
     await rows.getByRole('link', { name: 'Modifier : Prénom E2E Un' }).click()
     await expect(page.getByRole('heading', { name: 'Modifier l’évaluation' })).toBeVisible()
+    // T-67 : après rechargement, le niveau relu sur le serveur est dans « Plus de détails », replié à l'ouverture.
+    await page.reload()
+    await expect(page.getByRole('button', { name: /^Plus de détails 1 renseigné/ })).toHaveAttribute('aria-expanded', 'false')
+    await page.getByRole('button', { name: /^Plus de détails/ }).click()
+    await expect(page.getByRole('button', { name: /^3 sur 4 : Claire et structurée/ })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: /^À l’étude/ }).click()
     // T-65 : un seul choix ; « Autre » et son texte, puis enregistrement AVANT la fin du délai de frappe.
     await page.getByRole('radio', { name: 'Autre' }).click()
@@ -107,12 +114,12 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
   await test.step('5. Interruption puis « Compléter »', async () => {
     await openLearner(page, 'Prénom E2E Deux')
     await startInterview(page)
-    await page.getByRole('button', { name: /^Non retenu/ }).click()
+    await page.getByRole('button', { name: /^Non adéquat/ }).click()
     await saved(page)
     await bottomNav(page).getByRole('link', { name: /^Mes passages/ }).click()
     await expect(bottomNav(page).getByRole('link', { name: /Mes passages\s*, 1 à évaluer/ })).toBeVisible()
     await page.getByRole('link', { name: 'Compléter : Prénom E2E Deux' }).click()
-    await expect(page.getByRole('button', { name: /^Non retenu/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: /^Non adéquat/ })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: 'Terminer l’entretien' }).click()
     await expect(page.getByText('Entretien avec Prénom E2E Deux terminé.')).toBeVisible()
   })
@@ -120,7 +127,8 @@ test('parcours entreprise du jour J sur téléphone', async ({ page }) => {
   await test.step('6. Annulation d’un passage', async () => {
     await openLearner(page, 'Prénom E2E Trois')
     await startInterview(page)
-    await page.getByRole('button', { name: 'Annuler ce passage' }).click()
+    await page.getByRole('button', { name: 'Autres actions' }).click()
+    await page.getByRole('menuitem', { name: 'Annuler ce passage' }).click()
     await page.getByRole('button', { name: 'Confirmer l’annulation' }).click()
     await expect(page.getByText('Passage avec Prénom E2E Trois annulé : il ne compte plus.')).toBeVisible()
     await bottomNav(page).getByRole('link', { name: /^Mes passages/ }).click()

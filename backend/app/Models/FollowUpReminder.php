@@ -8,8 +8,8 @@ use Illuminate\Support\Carbon;
 /**
  * Jalon de rappel J+7, J+30 ou J+90 atteint pour un événement (T-44 ; plan v1.2, décisions 7 et 17).
  * `reached_on` : date THÉORIQUE du jalon ; `created_at` : mémorisation réelle ; `open_count` : suivis « En cours »
- * au moment de la mémorisation. `notified_at` et `notification_outcome` (`sent`, `skipped`) : réservés à T-41,
- * qui ne notifiera que le jalon le plus récent non traité d'un événement, et jamais une ligne à 0.
+ * au moment de la mémorisation. `notified_at` et `notification_outcome` (`sent`, `skipped`) : écrits par
+ * `FollowUpReminderNotifier` (T-42), qui ne notifie que le jalon le plus récent, et jamais une ligne à 0.
  *
  * @property int $id
  * @property int $event_id

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\DB;
  * jalon ATTEINT (date de l'événement + n jours, heure du Maroc) et pas encore mémorisé est enregistré une fois,
  * avec le nombre de suivis « En cours » à ce moment (même expression du statut effectif que la liste). Après un
  * arrêt, tous les jalons manqués sont rattrapés ; l'unicité `(event_id, milestone)` empêche tout doublon.
- * Aucune notification ici : T-41 lira ces lignes (`notified_at`, `notification_outcome`).
+ * Aucune notification ici : `FollowUpReminderNotifier` (T-42) lit ces lignes ensuite.
  */
 final class FollowUpReminderService
 {

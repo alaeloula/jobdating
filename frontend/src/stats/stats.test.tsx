@@ -46,8 +46,8 @@ function overview(extra: Partial<Overview> = {}): Overview {
   return {
     filters: [EVENT_PART], event_ids: [1], counters: counters(),
     outcomes: [
-      { key: 'retenu', label: 'Retenu', passages: 4 }, { key: 'a_l_etude', label: 'À l’étude', passages: 1 },
-      { key: 'non_retenu', label: 'Non retenu', passages: 0 }, { key: 'none', label: 'Non renseignée', passages: 0 },
+      { key: 'retenu', label: 'Adéquat', passages: 4 }, { key: 'a_l_etude', label: 'À l’étude', passages: 1 },
+      { key: 'non_retenu', label: 'Non adéquat', passages: 0 }, { key: 'none', label: 'Non renseignée', passages: 0 },
     ],
     opportunities: [{ id: 1, label: 'Stage fictif', passages: 2 }],
     levels: [level('level_technical', 'Compétences techniques', 3, 3), level('level_motivation', 'Motivation pour l’entreprise', null, 0)],
@@ -84,7 +84,7 @@ function detail(id: number, company: string): LearnerDetail {
     companies: [{ id: 10, name: company, passages: 1 }],
     passages: [{
       id: 100 + id, company: { id: 10, name: company }, event: { id: 1, name: 'JobDating 2026/2027' }, started_at: '2026-12-15T09:00:00+00:00',
-      status: 'evalue', outcome: 'retenu', outcome_label: 'Retenu', opportunities: ['Stage fictif'],
+      status: 'evalue', outcome: 'retenu', outcome_label: 'Adéquat', opportunities: ['Stage fictif'],
       levels: [{ key: 'level_technical', label: 'Compétences techniques', value: 4, value_label: 'Autonome' }],
       strengths: ['Rigueur fictive'], improvements: [], comment: 'Commentaire fictif', followup_requested: true,
     }],
@@ -97,7 +97,7 @@ const COMPANY_DETAIL: CompanyDetail = {
   passages: 3,
   learners: [
     { id: 5, first_name: 'Prénom A', last_name: 'Fictif-A', campus: 'Campus Nord', filiere: 'JAV', account: 'actif', retained: true, passages: [
-      { id: 101, event: 'JobDating 2026/2027', started_at: '2026-12-15T09:00:00+00:00', status: 'evalue', outcome: 'retenu', outcome_label: 'Retenu' },
+      { id: 101, event: 'JobDating 2026/2027', started_at: '2026-12-15T09:00:00+00:00', status: 'evalue', outcome: 'retenu', outcome_label: 'Adéquat' },
       { id: 102, event: 'JobDating 2026/2027', started_at: '2026-12-15T10:00:00+00:00', status: 'a_evaluer', outcome: null, outcome_label: 'Non renseignée' },
     ] },
     { id: 6, first_name: 'Prénom B', last_name: 'Fictif-B', campus: 'Campus Sud', filiere: 'PHP', account: 'desactive', retained: false, passages: [
@@ -128,7 +128,7 @@ function mockApi(routes: Record<string, Handler>, me: CurrentUser = user('admini
     if (url === '/api/v1/me') return json(200, { data: me })
     const path = url.replace(/^\/api\/v1/, '').split('?')[0]
     const n = urls.filter((u) => u.replace(/^\/api\/v1/, '').split('?')[0] === path).length
-    const handler = routes[`GET ${path}`] ?? (path === '/stats/options' ? () => json(200, OPTIONS) : undefined)
+    const handler = routes[`GET ${path}`] ?? (path === '/stats/options' ? () => json(200, OPTIONS) : path === '/alerts' ? () => json(200, { phase: 'none', event: null, counts: null }) : undefined)
     if (!handler) throw new Error(`Appel inattendu : ${path}`)
     return handler(url, n)
   }))
@@ -249,7 +249,7 @@ describe('écran « Statistiques »', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Graphiques' }))
     await waitFor(() => expect(address(router)).toBe('/statistiques?affichage=graphiques'))
     expect(screen.getByRole('button', { name: 'Graphiques' })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByRole('img', { name: /Suite envisagée : Retenu 4, À l’étude 1, Non retenu 0, Non renseignée 0, sur 5 passages/ })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: /Suite envisagée : Adéquat 4, À l’étude 1, Non adéquat 0, Non renseignée 0, sur 5 passages/ })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Taux d’évaluation 80 %/ })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Compétences techniques : niveau 1 0, niveau 2 0, niveau 3 3, niveau 4 0 ; moyenne 3,0/ })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Motivation pour l’entreprise : .* moyenne —/ })).toBeInTheDocument()

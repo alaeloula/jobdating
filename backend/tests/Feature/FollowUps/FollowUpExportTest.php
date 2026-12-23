@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\FollowUps;
 
+use App\Models\CompanyRecruiter;
 use App\Models\Evaluation;
 use App\Models\Passage;
 use App\Models\PassageFollowUpComment;
@@ -49,7 +50,7 @@ class FollowUpExportTest extends FollowUpTestCase
         self::assertSame(FollowUpExport::HEADER, $table['header']);
         $rows = array_map(fn (array $row) => self::named(FollowUpExport::HEADER, $row), $table['rows']);
         self::assertSame([$r->p['c1']->id, $r->p['p3']->id, $r->p['p2']->id, $r->p['p4']->id, $r->p['p1']->id], array_column($rows, 'N° du passage'));
-        self::assertSame(['Abandonné (annulé)', 'À l’étude', 'Retenu', 'Retenu', 'Retenu'], array_column($rows, 'Choix du jour J'));
+        self::assertSame(['Abandonné (annulé)', 'À l’étude', 'Adéquat', 'Adéquat', 'Adéquat'], array_column($rows, 'Choix du jour J'));
         self::assertSame(['Non', 'Non', 'Non', 'Non', 'Oui'], array_column($rows, 'Entretien complémentaire'));
         self::assertSame(['Abandonné', 'En cours', 'En cours', 'En cours', 'En cours'], array_column($rows, 'Statut de suivi'));
         self::assertSame('15/12/2026 15:00', $rows[0]['Date et heure']);
@@ -82,6 +83,32 @@ class FollowUpExportTest extends FollowUpTestCase
         $r->x->forceFill(['contact_name' => 'Contact Fictif', 'contact_email' => 'contact@example.test'])->save();
         $row = collect(ExportFile::table($this->export()['sheets']['Suivi'])['rows'])->map(fn ($x) => self::named(FollowUpExport::HEADER, $x))->firstWhere('N° du passage', $p1);
         self::assertSame(['Contact Fictif', 'contact@example.test', null], [$row['Contact de l’entreprise'], $row['E-mail du contact de l’entreprise'], $row['Recruteur à contacter']]);
+    }
+
+    /** T-67 : recruteur sans nom, même texte qu'à l'écran dans « Recruteur à contacter » ; les autres colonnes ne changent pas. */
+    public function test_recruteur_sans_nom_dans_les_deux_formats(): void
+    {
+        $r = $this->ref;
+        $p1 = $r->p['p1']->id;
+        $empty = ['name' => null, 'email' => null, 'phone' => null, 'job_title' => null];
+        $recruiter = CompanyRecruiter::query()->forceCreate(['company_id' => $r->p['p1']->company_id, 'job_title' => 'Responsable RH']);
+        Evaluation::query()->where('passage_id', $p1)->update(['recruiter_id' => $recruiter->id]);
+
+        foreach ([
+            [['job_title' => 'Responsable RH'], ['Responsable RH', 'Responsable RH', null, null]],
+            [['email' => 'seul@example.test'], ['seul@example.test', null, 'seul@example.test', null]],
+            [['phone' => '0611111111', 'job_title' => 'RH'], ['0611111111', 'RH', null, '0611111111']],
+        ] as [$details, $expected]) {
+            $recruiter->forceFill($details + $empty)->save();
+            foreach (['xlsx', 'csv'] as $format) {
+                $sheet = $this->export([], $format)['sheets'][$format === 'xlsx' ? 'Suivi' : 'csv'];
+                $header = $format === 'xlsx' ? FollowUpExport::HEADER : [...FollowUpExport::HEADER, 'Commentaires'];
+                $row = collect(ExportFile::table($sheet, $format === 'csv')['rows'])->map(fn ($x) => self::named($header, $x))
+                    ->firstWhere('N° du passage', $format === 'csv' ? (string) $p1 : $p1);
+                self::assertNotNull($row, $format);
+                self::assertSame($expected, [$row['Recruteur à contacter'], $row['Fonction du recruteur'], $row['E-mail du recruteur'], $row['Téléphone du recruteur']], $format);
+            }
+        }
     }
 
     /** T-65 : « Opportunité » (choix de l'entreprise le jour J, « Autre : texte » compris), distincte du « Type final ». */
