@@ -128,7 +128,7 @@ function mockApi(routes: Record<string, Handler>, me: CurrentUser = user('admini
     if (url === '/api/v1/me') return json(200, { data: me })
     const path = url.replace(/^\/api\/v1/, '').split('?')[0]
     const n = urls.filter((u) => u.replace(/^\/api\/v1/, '').split('?')[0] === path).length
-    const handler = routes[`GET ${path}`] ?? (path === '/stats/options' ? () => json(200, OPTIONS) : undefined)
+    const handler = routes[`GET ${path}`] ?? (path === '/stats/options' ? () => json(200, OPTIONS) : path === '/alerts' ? () => json(200, { phase: 'none', event: null, counts: null }) : undefined)
     if (!handler) throw new Error(`Appel inattendu : ${path}`)
     return handler(url, n)
   }))

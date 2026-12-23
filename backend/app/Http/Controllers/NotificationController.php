@@ -2,11 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\AlertList;
 use App\Enums\NotificationTarget;
 use App\Enums\NotificationType;
 use App\Enums\Role;
 use App\Models\NotificationMessage;
 use App\Models\User;
+use App\Services\Alerts\AlertAudience;
 use App\Services\Notifications\NotificationInbox;
 use App\Services\Notifications\NotificationSender;
 use Illuminate\Http\JsonResponse;
@@ -88,15 +90,18 @@ class NotificationController extends Controller
     private function targetRules(): array
     {
         return [
-            'target' => ['required', Rule::enum(NotificationTarget::class)],
+            'target' => ['required', Rule::enum(NotificationTarget::class)->except([NotificationTarget::Staff])],
             'target_role' => ['nullable', 'required_if:target,'.NotificationTarget::Role->value, Rule::enum(Role::class)],
-            'event_id' => ['nullable', 'required_if:target,'.NotificationTarget::EventParticipants->value.','.NotificationTarget::EventLearners->value, 'integer', 'min:1'],
+            'event_id' => ['nullable', 'required_if:target,'.NotificationTarget::EventParticipants->value.','.NotificationTarget::EventLearners->value.','.NotificationTarget::AlertLearners->value, 'integer', 'min:1'],
+            // Liste d'alerte (T-42), réduite par les filtres affichés à l'écran.
+            'list' => ['nullable', 'required_if:target,'.NotificationTarget::AlertLearners->value, Rule::in([AlertList::NoPassage->value, AlertList::FewPassages->value])],
+            ...AlertAudience::rules(),
         ];
     }
 
     /**
      * @param  array<string, mixed>  $data
-     * @return array{target: NotificationTarget, targetRole: Role|null, eventId: int|null}
+     * @return array{target: NotificationTarget, targetRole: Role|null, eventId: int|null, audience: AlertAudience|null}
      */
     private function target(array $data): array
     {
@@ -106,6 +111,7 @@ class NotificationController extends Controller
             'target' => $target,
             'targetRole' => $target === NotificationTarget::Role ? Role::from($data['target_role']) : null,
             'eventId' => $target->needsEvent() ? (int) $data['event_id'] : null,
+            'audience' => $target === NotificationTarget::AlertLearners ? AlertAudience::from($data) : null,
         ];
     }
 
@@ -118,6 +124,8 @@ class NotificationController extends Controller
             'body.required' => 'Écrivez un message.',
             'body.max' => 'Le message ne peut pas dépasser '.NotificationMessage::BODY_MAX.' caractères.',
             'target.required' => 'Choisissez les destinataires.',
+            '*_ids.*' => 'Filtre invalide.',
+            'list.*' => 'Choisissez une liste d’alerte autorisée.',
             'target_role.required_if' => 'Choisissez un rôle.',
             'event_id.required_if' => 'Aucun événement courant : choisissez d’autres destinataires.',
         ];

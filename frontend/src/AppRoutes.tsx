@@ -3,6 +3,7 @@ import { ApiEventsListener, GuestOnly, RequireAuth, RootRedirect } from './auth/
 import AppLayout from './layout/AppLayout'
 import AccountsPage from './pages/AccountsPage'
 import ActivationPage from './pages/ActivationPage'
+import AlertsPage from './pages/AlertsPage'
 import AuditLogPage from './pages/AuditLogPage'
 import CompaniesPage from './pages/CompaniesPage'
 import CompanyImportPage from './pages/CompanyImportPage'
@@ -71,6 +72,8 @@ export default function AppRoutes() {
             <Route element={<RequireAuth roles={['administrateur', 'cme', 'direction']} />}>
               {/* Tableau de bord (T-62) : vue globale de l'événement courant, relue toutes les 60 s. */}
               <Route path="/pilotage" element={<DashboardPage />} />
+              {/* Alertes (T-42) : Direction en lecture seule. */}
+              <Route path="/alertes" element={<AlertsPage />} />
               <Route path="/apprenants" element={<LearnersPage />} />
             </Route>
             <Route element={<RequireAuth roles={['administrateur']} />}>

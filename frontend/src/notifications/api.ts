@@ -17,6 +17,9 @@ export interface ReceivedNotification {
   sender: string
   sent_at: string
   read: boolean
+  /** Page ouverte par le bouton du message (T-42), choisie par le serveur. */
+  link: 'alerts' | 'follow_ups' | null
+  event_id: number | null
 }
 
 export interface ReceivedPage {
@@ -30,8 +33,10 @@ export interface SentMessage {
   title: string
   body: string
   sender: string
-  target: 'role' | 'all' | 'event_participants' | 'event_learners'
+  target: 'role' | 'all' | 'event_participants' | 'event_learners' | 'staff' | 'alert_learners'
   target_role: RoleName | null
+  /** Liste d'alerte visée (T-42). */
+  target_list?: string | null
   recipients_count: number
   sent_at: string
 }
@@ -50,6 +55,9 @@ export interface TargetPayload {
   target: SentMessage['target']
   target_role?: RoleName
   event_id?: number
+  list?: 'sans_passage' | 'peu_de_passages'
+  campus_ids?: number[]
+  filiere_ids?: number[]
 }
 
 export interface MessagePayload extends TargetPayload {
@@ -63,6 +71,8 @@ export interface Confirmed {
   message: MessagePayload
   event: TargetEvent | null
   count: number
+  /** Destinataires choisis par la page « Alertes ». */
+  label?: string
 }
 
 /** Message en cours de saisie. */
@@ -154,7 +164,7 @@ export function useTargetOptions(enabled: boolean) {
 }
 
 export function countRecipients(target: TargetPayload): Promise<{ count: number }> {
-  const query = new URLSearchParams(Object.entries(target).map(([key, value]) => [key, String(value)]))
+  const query = new URLSearchParams(Object.entries(target).flatMap(([key, value]) => (Array.isArray(value) ? value.map((v) => [`${key}[]`, String(v)]) : [[key, String(value)]])))
   return apiRequest<{ count: number }>(`/notifications/recipients-count?${query.toString()}`)
 }
 
@@ -172,10 +182,12 @@ export const ROLE_TARGETS: [RoleName, string][] = [
   ['administrateur', 'Administrateurs'],
 ]
 
-export function targetLabel(target: SentMessage['target'], role: RoleName | null | undefined): string {
+export function targetLabel(target: SentMessage['target'], role: RoleName | null | undefined, list?: string | null): string {
   if (target === 'all') return 'Tous les utilisateurs'
   if (target === 'event_participants') return 'Participants de l’événement'
   if (target === 'event_learners') return 'Apprenants inscrits à l’événement'
+  if (target === 'staff') return 'Administrateur et équipe CME'
+  if (target === 'alert_learners') return list === 'sans_passage' ? 'Apprenants sans aucun passage' : 'Apprenants avec peu de passages'
   return ROLE_TARGETS.find(([name]) => name === role)?.[1] ?? 'Un rôle'
 }
 

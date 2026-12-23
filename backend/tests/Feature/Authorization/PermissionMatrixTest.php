@@ -55,6 +55,8 @@ class PermissionMatrixTest extends TestCase
         'stats.learners' => [true, true, false, false, true],            // Statistiques par apprenant
         'exports.create' => [true, true, true, false, true],             // Exporter
         'notifications.send' => [true, true, true, false, false],        // Envoyer une notification
+        'alerts.notify' => [true, true, false, false, false],            // Alertes : prévenir l'équipe, écrire aux apprenants (T-42)
+        'alerts.settings' => [true, false, false, false, false],         // Alertes : réglages (NOTIF-02, T-42)
         'cv.upload' => [true, true, false, false, false],                // Téléverser ou importer le CV d'un apprenant
         'cv.history' => [true, true, false, false, false],               // Consulter l'historique des ajouts de CV
         'audit.view' => [true, false, false, false, false],              // Consulter le journal d'audit
