@@ -1456,3 +1456,80 @@ Vérifications :
 - **E2E réussi** (parcours entreprise sur téléphone) ; parcours navigateur des notifications refait après les dernières corrections : réussi. C1 et C3 sont couverts par les tests de l'écran.
 
 Après la fusion : **la migration a changé après un premier passage sur la base locale** : annuler puis relancer cette seule migration (les messages d'essai sont effacés). Temps réel (Reverb) en T-41b ; rappels J+7, J+30 et J+90 en T-42.
+
+## 2026-12-22 — T-67 (JD-54) : écran d'évaluation allégé
+
+Branche `feature/T-67-evaluation` (base `develop`, `96544d4`). Fiche, texte de DECISIONS et aperçu validés le 22/12. Aucune dépendance nouvelle. **Les deux contre-revues Codex sont faites. Suite backend et E2E complets réussis. Reste à faire : essai du clavier sur un vrai téléphone.**
+
+- **Écran d'entretien** : décision, opportunité, commentaire et « Je souhaite revoir cet apprenant » visibles ; appréciation et points cités repliés dans « Plus de détails » (nombre de choix faits, ouverture automatique si le serveur refuse un choix, consultable après le jour J). La décision reste visible pendant le défilement. « Annuler ce passage » est dans le menu « … », toujours avec confirmation.
+- **Libellés** : « Adéquat / Non adéquat » partout (écrans, statistiques, exports, messages). Valeurs de la base, de l'API et des adresses inchangées (`retenu`, `non_retenu`, `retenus`) ; aucun calcul changé. Les autres écrans gardent le titre « Suite envisagée » ou « Choix du jour J ».
+- **Recruteur** : nom, fonction, e-mail et téléphone facultatifs, au moins un exigé (écran et serveur). Sans nom : e-mail, puis téléphone, puis fonction. Doublon : même e-mail ; sans e-mail, quatre informations identiques. Sans e-mail ni téléphone, le suivi montre aussi le contact de l'entreprise.
+- **Migration** `2026_12_22_200000_make_recruiter_details_optional`, à lancer sur la base locale.
+
+Vérifications :
+
+- Backend, tests ciblés : dossiers Evaluations et Companies (165 tests) ; exports, suivi, « Mes passages » et une partie des statistiques passés plus tôt dans la journée. **Suite complète non relancée.** PHPStan : 0 erreur ; Pint : conforme.
+- Migration essayée sur une base temporaire : aller, retour avec un recruteur sans nom ni e-mail, aller.
+- Frontend : lint, types, build et 618 tests.
+- Mutations : 15 sur 15 détectées, après l'ajout d'un test (recruteur avec e-mail repris à tort pour un ajout sans e-mail).
+- Navigateur (environnement isolé, données fictives), à 375, 820, 1 024 et 1 280 px : décision visible en bas de page, menu jamais coupé, aucun débordement ; au clavier (820 px et plus), champ actif jamais caché. Corrigé pendant ce contrôle : champ actif sous les parties fixes ; barre « Terminer » qui recouvrait le menu de gauche sur tablette ; « Confirmer l'annulation » qui débordait sur téléphone ; « Ajouter un recruteur » affiché en lecture seule.
+- `e2e/parcours-entreprise.spec.ts` adapté (détails, menu), **pas encore lancé**.
+
+### 2026-12-23 — T-67 : corrections après la revue du code
+
+`docs/reviews/REVIEW-T-67-evaluation.md` : 10 constats, tous confirmés. **1 à 8 corrigés** ; 9 et 10, rares et sans impact, notés **E-24** et **E-25**.
+
+1. **Annulation incertaine et relecture en échec** : la grille est masquée, plus jamais démontée. La saisie en attente reste, repart au retour du serveur, et « Réessayer » reprend l'état relu. Une sauvegarde acceptée ramène aussi l'écran.
+2. **Refus du serveur** : chaque nouveau refus rouvre « Plus de détails », même si un autre est déjà affiché. Rappel « Non enregistré : … » dans le bloc « Décision », avec « Voir » qui mène au champ. L'indicateur dit « Choix refusé » au lieu de « Enregistré automatiquement ». Le focus d'une saisie en cours ne bouge pas.
+3. **Migration** : au nouvel aller, les textes vides laissés par le retour en arrière redeviennent absents.
+4. **Libellé long d'un recruteur** : coupé à la ligne.
+5. **Clavier du téléphone** : le champ actif est ramené sous la décision ; sur un écran très bas, la barre d'actions reprend sa place dans la page. **À confirmer sur un vrai téléphone.**
+6. **Choix proposés non chargés** : message et « Recharger les choix », plus jamais « Aucune valeur proposée ». Trouvé en plus : un choix déjà fait n'est plus dit « désactivée » tant que la liste n'est pas lue.
+7. **Export du suivi et journal des ajouts** : même nom de remplacement qu'à l'écran.
+8. **Textes** : « Le passage sera annulé définitivement et ne comptera plus dans les statistiques. » ; « l'événement » au lieu de « la session ».
+
+Tests renforcés comme demandé par la revue : deux refus successifs, présence du groupe d'opportunités, niveau relu après rechargement (E2E), ajouts simultanés sans e-mail.
+
+Vérifications :
+
+- Frontend : lint, types et 625 tests passés ; build réussi.
+- Backend, tests ciblés : 15 passés (recruteurs, migration, concurrence, export du suivi). PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Mutations : 12 détectées sur 13 (3 serveur, 9 écran). La treizième survit car le retour de l'écran après une sauvegarde acceptée est protégé deux fois.
+- Navigateur (environnement isolé, données fictives) : refus, « Voir », clavier simulé (hauteur 382 px), annulation incertaine et retour du commentaire à 375 px ; choix non chargés et e-mail très long à 375, 820 et 1 280 px. Aucun débordement, aucun champ caché. **E2E complet non lancé.**
+
+### 2026-12-23 — T-67 : corrections après la contre-revue n° 1
+
+`docs/reviews/CONTRE-REVUE-T-67-evaluation.md` : constats 3, 4, 7 et 8 de la revue confirmés corrigés ; 5 nouveaux constats, tous confirmés. **1 à 4 corrigés**, 5 noté **E-26**. Écran seulement, aucun changement côté serveur.
+
+1. **Annulation incertaine** (défaut venu de la correction du même jour) : seule une lecture réussie du passage rend l'écran. Une sauvegarde acceptée, tardive ou rejouée, relance cette lecture.
+2. **Clavier du téléphone** : sur un écran de moins de 500 px de haut pendant une frappe, la barre de navigation du bas est masquée et les onglets « CV / Évaluation » ne sont plus fixes. La décision reste visible. Le champ est aussi replacé quand un message s'ajoute sous la décision.
+3. **Recruteur refusé, demande coupée ailleurs** : la raison du refus reste affichée et « Voir » mène à l'interrupteur. Toucher l'interrupteur lève ce refus.
+4. **Relecture des choix en échec** : « Les choix proposés ne sont peut-être plus à jour. » avec « Recharger les choix ». Les choix déjà chargés restent utilisables.
+
+Vérifications :
+
+- Frontend : lint, types, build et 629 tests passés.
+- Mutations sur ces corrections : 8 sur 8 détectées, après avoir renforcé un test (refus levé par l'interrupteur, sans dernier recruteur).
+- Navigateur (environnement isolé, données fictives, 375 px, hauteur 382 px) : bandeau de resynchronisation et rappel d'un refus affichés ensemble, avant et pendant la frappe ; commentaire et décision entièrement visibles.
+- **Non faits : clavier d'un vrai téléphone, suite backend complète, E2E complet.**
+
+### 2026-12-23 — T-67 : corrections après la contre-revue n° 2 (la dernière)
+
+`docs/reviews/CONTRE-REVUE-2-T-67-evaluation.md` : 5 constats, tous confirmés. **1, 2 et 5 corrigés** ; 3 et 4, rares et sans impact, notés **E-27** et **E-28**. Écran seulement.
+
+1. **Décision confirmée perdue à la réouverture** : si une sauvegarde est confirmée pendant une lecture du passage, les rubriques qu'elle a changées sont gardées ; le reste (statut, changements d'une autre session) vient de la lecture (`keepConfirmed`).
+2. **Champ caché par le clavier** : le clavier d'un téléphone réduit seulement la surface visible, pas la fenêtre ; la règle précédente, fondée sur la hauteur de la fenêtre, ne se déclenchait donc pas. `useKeyboardArea` mesure la surface visible, y garde la décision, et replace le champ au focus, avec Tab et quand un message s'ajoute. Champs de texte à 16 px sur écran tactile, pour éviter le zoom automatique de l'iPhone.
+3. **Navigation d'une petite fenêtre d'ordinateur** (constat 5) : elle ne se masque que si la place manque vraiment pour le champ.
+
+Vérifications :
+
+- Frontend : lint, types, build et 630 tests passés.
+- Mutations sur le constat 1 : 2 sur 2 détectées.
+- Navigateur (environnement isolé, données fictives) : surface visible réduite sans toucher à la fenêtre, à 375 px (quatre décalages, deux messages affichés, Tab, trois champs du formulaire recruteur) et sur tablette ; fenêtres d'ordinateur de 720 × 382, 375 × 382 et 1 280 × 720. Aucun champ caché, aucun saut sur grand écran. Contrôles généraux de T-67 relancés, sans défaut. `useKeyboardArea` n'est couvert que par ces contrôles, pas par un test automatique du dépôt.
+- Suite backend complète : **1 087 tests réussis sur 1 087** (7 283 assertions), en trois parties parallèles.
+- E2E complet (`npm run e2e`) : réussi, avec le niveau relu après rechargement.
+- **Non fait : clavier d'un vrai téléphone.**
+
+### 2026-12-23 — Sécurité : OpenSpout 5.16.1
+
+Contrôle `composer audit` de la PR de T-67 en échec : faille publiée le jour même (GHSA-84qc-g7hh-cwgg, gravité haute, mémoire épuisée par un fichier XLSX ou ODS piégé). Correction disponible seulement en 5.16 : contrainte `~5.15.3` → `~5.16.1`, version installée 5.16.1. Chez nous, seule la lecture du fichier des apprenants, réservée au personnel autorisé, passe par ce lecteur. **À livrer avec la prochaine mise à jour du serveur.**

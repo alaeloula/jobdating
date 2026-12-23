@@ -135,7 +135,7 @@ describe('Démarrer un entretien depuis la fiche', () => {
     fireEvent.click(start)
 
     expect(await screen.findByRole('heading', { name: 'Entretien en cours' })).toBeInTheDocument()
-    expect(screen.getByText(`Enregistré à ${hhmm(START)} · modifications sauvegardées`)).toBeInTheDocument()
+    expect(screen.getByText('Enregistré automatiquement')).toBeInTheDocument()
     expect(screen.getByText('Il est déjà compté dans les statistiques, même si l’évaluation reste vide.')).toBeInTheDocument()
     expect(screen.getByText('Passage n° 1')).toBeInTheDocument()
     expect(screen.getByText('Chaque choix est sauvegardé automatiquement. Si vous quittez l’écran sans terminer, le passage reste « À évaluer ».')).toBeInTheDocument()
@@ -300,7 +300,7 @@ describe('Apprenant déjà rencontré', () => {
     expect(screen.getByText(`Passage du ${hhmm(START)} · évalué`)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Terminer l’entretien' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Enregistrer les modifications' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Annuler ce passage' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Autres actions' })).toBeInTheDocument()
     expect(api.posts('/me/passages')).toHaveLength(0)
   })
 
@@ -365,13 +365,15 @@ describe('Écran « Entretien en cours »', () => {
       'GET /me/event-learners': () => json(200, list([row(5)])),
     })
     renderAt({ pathname: '/entreprise/entretien/7', state: { listUrl } })
-    fireEvent.click(await screen.findByRole('button', { name: 'Annuler ce passage' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Autres actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Annuler ce passage' }))
     const confirm = screen.getByRole('alertdialog')
-    expect(confirm).toHaveTextContent('Le passage et l’évaluation saisie seront supprimés et ne compteront plus.')
+    expect(confirm).toHaveTextContent('Le passage sera annulé définitivement et ne comptera plus dans les statistiques.')
     fireEvent.click(within(confirm).getByRole('button', { name: 'Garder le passage' }))
     expect(api.posts('/me/passages/7/cancel')).toHaveLength(0)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Annuler ce passage' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Autres actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Annuler ce passage' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
     expect(await screen.findByText('Passage avec Prénom5 Nom5 annulé : il ne compte plus.')).toBeInTheDocument()
     expect(api.posts('/me/passages/7/cancel')).toHaveLength(1)
@@ -384,7 +386,7 @@ describe('Écran « Entretien en cours »', () => {
     expect(screen.getByText('Ce passage a été annulé')).toBeInTheDocument()
     expect(screen.queryByText(/Passage n°/)).not.toBeInTheDocument()
     expect(screen.queryByText(/déjà compté/)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Terminer|Annuler ce passage/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Terminer|Autres actions/ })).not.toBeInTheDocument()
   })
 
   it('après le jour J : lecture seule', async () => {
@@ -392,7 +394,7 @@ describe('Écran « Entretien en cours »', () => {
     renderAt('/entreprise/entretien/7')
     expect(await screen.findByText('Les modifications ne sont plus possibles après le jour de l’événement.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Évaluation' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Terminer|Annuler ce passage|Enregistrer/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Terminer|Autres actions|Enregistrer/ })).not.toBeInTheDocument()
   })
 
   it('404 : passage introuvable ; le rechargement ne fait qu’une lecture', async () => {
@@ -421,7 +423,7 @@ describe('Écran « Entretien en cours »', () => {
     expect(await screen.findByText('Vérification de l’état du passage…')).toBeInTheDocument()
     expect(screen.queryByText(/vient d’être relu/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Terminer|Enregistrement/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Annuler ce passage' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Autres actions' })).toBeDisabled()
 
     await act(async () => reread.resolve(json(200, { data: passage(7, { status: 'evalue', ended_at: END }) })))
     expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()

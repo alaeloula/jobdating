@@ -1,6 +1,6 @@
-import { useQuery, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
-import type { Evaluation } from './evaluationApi'
+import { keepConfirmed, type Evaluation } from './evaluationApi'
 import { eventLearnerKey, type EventLearnerSheet } from './learnersApi'
 
 /**
@@ -50,10 +50,22 @@ export async function cancelPassage(id: number): Promise<Passage> {
 
 export const passageKey = (id: number) => ['passage', id] as const
 
+/**
+ * Sauvegarde confirmée PENDANT la lecture : la réponse peut dater d'avant elle. Les rubriques confirmées sont
+ * gardées ; sinon une réouverture montrerait une décision vide si la lecture suivante échoue (contre-revue 2 de
+ * T-67, constat 1).
+ */
 export function usePassage(id: number) {
+  const queryClient = useQueryClient()
   return useQuery({
     queryKey: passageKey(id),
-    queryFn: async () => (await apiRequest<{ data: Passage }>(`/me/passages/${id}`)).data,
+    queryFn: async () => {
+      const cached = () => queryClient.getQueryData<Passage>(passageKey(id))
+      const before = cached()
+      const read = (await apiRequest<{ data: Passage }>(`/me/passages/${id}`)).data
+      const now = cached()
+      return before && now && now !== before ? { ...read, evaluation: keepConfirmed(read.evaluation, before.evaluation, now.evaluation) } : read
+    },
     retry: false,
   })
 }

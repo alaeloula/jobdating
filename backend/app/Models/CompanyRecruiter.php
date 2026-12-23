@@ -11,14 +11,20 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * @property int $id
  * @property int $company_id
- * @property string $name
- * @property string $email
- * @property string $phone
+ * @property string|null $name
+ * @property string|null $email
+ * @property string|null $phone
  * @property string|null $job_title
  */
 class CompanyRecruiter extends Model
 {
     protected $guarded = ['id', 'company_id'];
+
+    /** Nom affiché (T-67) : tout est facultatif, mais au moins une information existe toujours. */
+    public function displayName(): string
+    {
+        return $this->name ?? $this->email ?? $this->phone ?? $this->job_title ?? 'Recruteur';
+    }
 
     /** @return BelongsTo<Company, $this> */
     public function company(): BelongsTo

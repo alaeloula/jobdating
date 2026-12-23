@@ -311,13 +311,13 @@ function SortHeader({ label, column, state, go, defaultDirection, align = 'right
 
 const COMPANY_COLUMNS = [
   ['passages', 'Passages'],
-  ['retained', 'Retenu'],
+  ['retained', 'Adéquat'],
   ['considering', 'À l’étude'],
-  ['rejected', 'Non retenu'],
+  ['rejected', 'Non adéquat'],
   ['no_outcome', 'Non renseignée'],
   ['to_evaluate', 'À évaluer'],
   ['learners', 'Apprenants'],
-  ['retained_learners', 'Retenus'],
+  ['retained_learners', 'Adéquats'],
   ['interested_learners', 'Intéressants'],
 ] as const
 
@@ -371,7 +371,7 @@ function CompaniesView({ state, go }: { state: StatsState; go: (p: Partial<Stats
               </table>
             </div>
             <p className="text-sm text-slate-500">
-              « Apprenants », « Retenus » et « Intéressants » comptent des apprenants distincts : le total n’est pas la somme des lignes. Les autres colonnes comptent des passages.
+              « Apprenants », « Adéquats » et « Intéressants » comptent des apprenants distincts : le total n’est pas la somme des lignes. Les autres colonnes comptent des passages.
             </p>
           </>
         )
@@ -394,7 +394,7 @@ function AccountBadge({ account }: { account: LearnerStatsRow['account'] }) {
 const QUICKS = [
   { value: '', label: 'Tous', count: 'all' },
   { value: 'sans_passage', label: 'Sans passage correspondant', count: 'sans_passage' },
-  { value: 'retenus', label: 'Retenus au moins une fois', count: 'retenus' },
+  { value: 'retenus', label: 'Adéquats au moins une fois', count: 'retenus' },
 ] as const
 
 function LearnersView({ state, go }: { state: StatsState; go: (p: Partial<StatsState>, keepPage?: boolean) => void }) {
@@ -433,7 +433,7 @@ function LearnersView({ state, go }: { state: StatsState; go: (p: Partial<StatsS
                       <SortHeader label="Apprenant" column="name" state={sortState} go={go} defaultDirection="asc" align="left" />
                       <SortHeader label="Passages" column="passages" state={sortState} go={go} defaultDirection="desc" />
                       <SortHeader hideOnMobile label="Entreprises" column="companies" state={sortState} go={go} defaultDirection="desc" />
-                      <SortHeader hideOnMobile label="Retenu par" column="retained_by" state={sortState} go={go} defaultDirection="desc" />
+                      <SortHeader hideOnMobile label="Adéquat pour" column="retained_by" state={sortState} go={go} defaultDirection="desc" />
                       <SortHeader hideOnMobile label="CV" column="cv" state={sortState} go={go} defaultDirection="desc" />
                     </tr>
                   </thead>
@@ -451,7 +451,7 @@ function LearnersView({ state, go }: { state: StatsState; go: (p: Partial<StatsS
                             </span>
                             <span className="mt-0.5 block text-xs text-slate-600 sm:hidden">
                               {plural(row.companies, 'entreprise')}
-                              {row.retained_by > 0 ? ` · retenu par ${row.retained_by}` : ''}
+                              {row.retained_by > 0 ? ` · adéquat pour ${row.retained_by}` : ''}
                               {row.has_cv ? ' · CV' : ''}
                             </span>
                           </button>

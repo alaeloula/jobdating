@@ -1,58 +1,83 @@
-# Tâche courante – T-41 (JD-33) : notifications internes
+# Tâche courante – T-67 (JD-54) : écran d'évaluation allégé
 
-Branche : `feature/T-41-notifications` (base `develop`, `80b9e23`).
+Branche : `feature/T-67-evaluation` (base `develop`, `96544d4`). Issue Jira : JD-54.
 
 Pas de `US-XXX.md` : ce fichier sert de référence. **Calendrier** : JobDating en **janvier 2027** (date exacte à confirmer) ; développement à finir vers le 31/12.
 
-**État : validée le 22/12.** Plan : `PLAN-T-41.md`. Écrans validés sur aperçu le 22/12.
+**État : fiche validée le 22/12.** Aperçu des écrans validé le 22/12.
 
 ## Références
 
-- CDC **NOTIF-01** : titre, message, type (annonce, rappel, alerte), cible ; envoi immédiat, sans validation ni délai.
-- CDC **RG-NOT-01** (envoi en arrière-plan ; une panne du temps réel ne bloque rien), **RG-NOT-02** (compteur de non lues, marquer une ou toutes comme lues, historique paginé), **RG-NOT-03** (participants d'un événement = entreprises et apprenants inscrits).
-- CDC 3.2 : l'administrateur et la CME envoient ; l'entreprise n'écrit **qu'à l'équipe CME** ; la Direction et l'apprenant n'envoient rien. Tous reçoivent.
-- **PC-12** : aucune notification à l'apprenant quand il est évalué. **PC-17** : pas de notification push du navigateur.
-- DECISIONS 16/12 : cible supplémentaire « **apprenants inscrits à l'événement** », envoi manuel.
-- CDC 9.7 et ARCHITECTURE 7.3 : diffusion en direct par Reverb.
+- DECISIONS du 21/12 (« Écran d'évaluation allégé ») et maquette `docs/maquettes/T-67-evaluation.png`.
+- CDC **ENT-04, ENT-05, ENT-06** : grille, tous les champs facultatifs. **RG-EVA-03** (retenu, intéressant), **RG-EVA-07** (opportunité masquée et vidée), **RG-STAT-06**.
+- **PC-23** : libellés validés, remplacés sur deux points par la décision du 21/12.
 
-## Déjà en place
+## Déjà décidé (21/12)
 
-- Permission `notifications.send` (administrateur, CME, entreprise). Le périmètre de l'entreprise reste à contrôler côté serveur.
-- File d'attente et processus `worker-default` en production.
-- Actualisation automatique toutes les 60 s, onglet visible seulement (`useAutoRefresh`, T-62).
+- Visibles : décision, opportunité (au clic sur « Adéquat » ou « À l'étude », comme aujourd'hui), commentaire, « Je souhaite revoir cet apprenant ».
+- Repliés dans « Plus de détails », facultatif : appréciation (rubrique 3), points forts et points à améliorer (rubrique 4).
+- « Retenu » devient « Adéquat » et « Non retenu » devient « Non adéquat » **partout**.
+- « Annuler ce passage » passe dans le menu « … », toujours avec confirmation.
 
-## Points à trancher (proposés le 22/12)
+## Demandé le 22/12 (retour sur la fiche)
 
-1. **Découpage.** Maintenant : les notifications complètes, avec un compteur relu **toutes les 60 secondes** sans recharger la page. Plus tard (T-41b) : l'affichage instantané par Reverb. Reverb demande 3 dépendances (`laravel/reverb`, `laravel-echo`, `pusher-js`), un service de plus sur le serveur et des WebSockets à travers le domaine, qui n'est pas encore relié. **Écart avec le CDC** : un message arrive en une minute au plus, et non « aussitôt ». À inscrire dans DECISIONS si c'est accepté.
-2. **Cibles pour l'administrateur et la CME** : un rôle ; tous les utilisateurs ; participants de l'événement (entreprises et apprenants) ; apprenants inscrits. « L'événement » est toujours **l'événement courant**.
-3. **Entreprise** : une seule cible, l'équipe CME, sans choix affiché. L'administrateur ne reçoit pas ces messages (CDC : « à l'équipe CME uniquement »).
-4. **Destinataires** : comptes non désactivés au moment de l'envoi (un compte pas encore activé trouve le message à sa première connexion). L'expéditeur ne reçoit pas son propre message. Un participant ajouté après l'envoi ne le reçoit pas.
-5. **Expéditeur affiché** : « Équipe CME », « Administration » ou le nom de l'entreprise ; jamais le nom de la personne.
-6. **Avant l'envoi** : une confirmation montre la cible et le nombre de destinataires. Un message envoyé ne peut pas être rappelé.
-7. **Texte simple** : titre de 120 caractères et message de 1 000 caractères au plus, sans pièce jointe ni mise en forme.
-8. **Aucune limite d'envoi** (décision de l'utilisateur, 22/12) : l'administrateur, la CME et les entreprises envoient autant de messages qu'ils veulent. Seul le double envoi du même formulaire est bloqué.
-9. **Messages envoyés** (absent du CDC) : l'administrateur et la CME voient la liste des envois avec l'expéditeur, la cible, l'heure et le nombre de destinataires. Cela évite d'envoyer deux fois la même annonce.
-10. **Journal d'audit** : chaque envoi est tracé (auteur, type, cible, nombre), sans le texte.
-11. **Rappels J+7, J+30, J+90** (prévus dans T-41 par le plan T-44) : déplacés dans **T-42**, avec les autres notifications automatiques. Le contrat du plan T-44 (décision 17) reste valable. T-42 doit être en service avant J+7.
-12. **Durée de conservation** : le CDC n'en donne pas. Rien n'est supprimé pour l'instant.
+- **La décision reste toujours visible** quand l'entreprise fait défiler l'évaluation.
+- **Recruteur : toutes les informations sont facultatives** (nom, fonction, e-mail, téléphone). Remplace la décision du 04/12 et RG-EVA-15 (nom, e-mail et téléphone obligatoires).
+
+**Écart avec la maquette** : elle cite « Opportunité » dans « Plus de détails ». La réponse de l'utilisateur l'emporte : l'opportunité reste en dehors.
+
+## Points tranchés (validés le 22/12)
+
+1. **Libellés des chiffres.** La décision ne donne que les deux mots de base. Proposition :
+
+   | Aujourd'hui | Proposé |
+   |---|---|
+   | Retenus / Apprenants retenus | Adéquats / Apprenants adéquats |
+   | Retenus au moins une fois | Adéquats au moins une fois |
+   | Retenu par (entreprises) / retenu par 3 | Adéquat pour (entreprises) / adéquat pour 3 |
+   | Passages retenus | Passages adéquats |
+
+2. **Deux mots proches.** La rubrique 3 contient déjà le critère « **Adéquation au poste** » (Faible, Partielle, Bonne, Excellente). Une entreprise peut choisir « Non adéquat » et « Adéquation : Bonne ». Proposition : garder ce critère tel quel (libellé du CDC) ; il est replié, donc loin de la décision.
+3. **Valeurs enregistrées inchangées.** La base, l'API et les adresses gardent `retenu`, `non_retenu` et `retenus` : les évaluations et les liens existants restent valables. Seuls les textes changent.
+4. **En-têtes des exports.** Les colonnes changent de nom (« Adéquat (passages) »…). Un fichier exporté avant garde les anciens noms.
+5. **Détails déjà remplis.** À la réouverture, le bloc reste replié et indique ce qu'il contient (« 3 renseignés »). Replier n'efface rien.
+6. **Erreur dans un détail replié.** Si le serveur refuse un choix de ce bloc, il s'ouvre tout seul pour montrer le message.
+7. **Titres.** « 1. Suite envisagée » devient « Décision », sans numéros de rubriques, comme sur la maquette. Les phrases d'aide sous les trois choix disparaissent de l'écran et restent lues par les lecteurs d'écran.
+8. **Raccourcis de rubriques** (pastilles au-dessus de la grille) : retirés, l'écran étant assez court.
+9. **Menu « … »** : présent pendant l'entretien et pendant une modification le jour J, avec la seule action « Annuler ce passage ».
+10. **Décision fixe.** Ordinateur : les trois choix restent en haut de la colonne d'évaluation. Téléphone : une seule ligne de trois boutons, sous les onglets « CV / Évaluation », pour laisser de la place à la saisie. L'opportunité défile avec le reste.
+11. **Recruteur : au moins une information.** Aucun champ n'est obligatoire, mais un recruteur entièrement vide n'est pas créé : « Recruteur non précisé » existe déjà pour ce cas.
+12. **Recruteur sans nom.** Les écrans affichent à la place son e-mail, sinon son téléphone, sinon sa fonction.
+13. **Doublons.** Même e-mail : le recruteur existant est choisi, comme aujourd'hui. Sans e-mail : seulement si les quatre informations sont identiques (double clic).
+14. **Recruteur injoignable.** S'il n'a ni e-mail ni téléphone, le suivi de la CME affiche aussi le contact de l'entreprise.
+
+## Texte ajouté à DECISIONS (22/12)
+
+> 22/12/2026 | **Recruteur : informations facultatives, et décision toujours visible (T-67).** Dans « Je souhaite revoir cet apprenant », le nom, la fonction, l'e-mail et le téléphone du recruteur sont tous facultatifs ; il en faut au moins un pour ajouter un recruteur. Sans nom, l'e-mail, le téléphone ou la fonction est affiché. Sans e-mail ni téléphone, le suivi affiche aussi le contact de l'entreprise. La décision (Adéquat, À l'étude, Non adéquat) reste visible pendant le défilement. | Remplace la décision du 04/12 sur les champs obligatoires et RG-EVA-15 | Demande de l'utilisateur du 22/12/2026
 
 ## Périmètre
 
-- **Serveur** : une table des envois et une table des destinataires (`lu_le`), unique par envoi et par compte ; destinataires enregistrés directement à l'envoi (décision du 22/12, écart avec RG-NOT-01) ; routes sous `/api/v1/notifications` : liste paginée, compteur, marquer une ou toutes comme lues, nombre de destinataires, envoi, messages envoyés.
-- **Écrans** : cloche et compteur pour les cinq rôles, sur téléphone et ordinateur ; page « Notifications » ; formulaire d'envoi. Pendant un entretien, seul le compteur change : rien ne s'affiche par-dessus la saisie.
+- **Écran d'entretien** : `CompanyInterviewPage.tsx`, `EvaluationGrid.tsx`, `evaluationApi.ts`. L'enregistrement automatique (`useEvaluationAutosave.ts`) n'est pas modifié.
+- **Libellés côté écrans** : « Mes passages », suivi des passages, statistiques (tableaux, graphiques, filtres, vue d'ensemble).
+- **Libellés côté serveur** : `Evaluation.php`, message de `EvaluationService.php`, `StatsFilters.php`, `StatsExport.php`.
+- **Recruteur** : migration (nom, e-mail et téléphone peuvent être vides), `RecruiterService`, contrôle de saisie, formulaire ; affichage dans la grille, le suivi et son export, la fiche entreprise (CME et Direction).
+- **Tests** : textes attendus mis à jour, nouveaux tests du bloc replié et du menu ; parcours E2E de l'entreprise.
 
 ## Critères d'acceptation
 
-- Un envoi aux participants de l'événement est reçu par chaque entreprise et chaque apprenant inscrit, une seule fois, et par personne d'autre.
-- La cible « apprenants inscrits » n'atteint aucune entreprise.
-- Une entreprise qui demande une autre cible que l'équipe CME est refusée par le serveur ; la Direction et l'apprenant ne peuvent rien envoyer.
-- Personne ne lit ni ne marque la notification d'un autre compte.
-- Le compteur se met à jour sans recharger la page, en 60 secondes au plus onglet visible.
-- Un double envoi du même formulaire (réseau lent, double clic) ne crée qu'un message.
-- L'enregistrement d'une évaluation n'envoie rien à l'apprenant.
+- Un entretien se termine sans ouvrir « Plus de détails ».
+- L'opportunité apparaît sur « Adéquat » et « À l'étude », et disparaît (vidée) sur « Non adéquat ».
+- Un choix fait dans « Plus de détails » est enregistré, puis conservé après repli, rechargement et réouverture.
+- Un refus du serveur sur un choix replié est visible sans action de l'utilisateur.
+- « Annuler ce passage » demande toujours une confirmation. Le menu s'utilise au clavier (ouverture, Échap, retour du focus).
+- « Retenu » et « Non retenu » n'apparaissent plus dans aucun écran, message ou export.
+- Les chiffres des statistiques et des exports sont identiques avant et après.
+- Les trois choix restent visibles et cliquables pendant tout le défilement, à 375, 820 et 1 280 px, sans cacher le champ en cours de saisie.
+- Un recruteur s'ajoute avec une seule information, quelle qu'elle soit ; un recruteur vide est refusé par le serveur.
+- Aucun écran ni export n'affiche un recruteur sans texte. Les recruteurs déjà enregistrés ne changent pas.
+- L'apprenant ne voit toujours aucune évaluation.
 - Écrans vérifiés à 375, 820 et 1 280 px, avec données fictives.
-- La relecture du compteur est ajoutée au scénario de charge et mesurée avant la mise en service.
 
 ## Hors périmètre
 
-Reverb (T-41b) ; alertes automatiques et rappels (T-42) ; e-mail ; push du navigateur ; réponse à un message ; envoi programmé ; modification ou rappel d'un message envoyé.
+Modifier le CDC ; modifier ou supprimer un recruteur ; ajouter ou supprimer une rubrique ; changer les listes d'opportunités ou d'étiquettes ; changer les calculs ; les règles du jour J ; les défauts E-13 à E-16 et E-23.

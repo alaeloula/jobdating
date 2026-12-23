@@ -313,9 +313,10 @@ export default function AppLayout() {
             </div>
             <CompanyEventCard />
           </div>
+          {/* Clavier du téléphone ouvert pendant un entretien (`useKeyboardArea`) : la barre du bas laisse la place au champ. */}
           <nav
             aria-label="Navigation principale"
-            className={`fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white md:static md:border-0 md:bg-transparent ${compact ? 'md:mt-4' : 'md:mt-8'}`}
+            className={`fixed inset-x-0 bottom-0 z-10 border-t border-slate-200 bg-white max-md:in-data-clavier:hidden md:static md:border-0 md:bg-transparent ${compact ? 'md:mt-4' : 'md:mt-8'}`}
           >
             <ul className="flex justify-around md:flex-col md:gap-1">
               {items.map((item) => (

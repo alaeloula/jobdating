@@ -25,11 +25,11 @@ final class StatsExport implements ExportDefinition
         'learners' => 'Statistiques – par apprenant',
     ];
 
-    public const COMPANY_HEADER = ['Entreprise', 'Passages', 'Passages évalués', 'Passages à évaluer', 'Retenu (passages)', 'À l’étude (passages)',
-        'Non retenu (passages)', 'Suite non renseignée (passages)', 'Apprenants rencontrés', 'Apprenants retenus', 'Apprenants intéressants'];
+    public const COMPANY_HEADER = ['Entreprise', 'Passages', 'Passages évalués', 'Passages à évaluer', 'Adéquat (passages)', 'À l’étude (passages)',
+        'Non adéquat (passages)', 'Suite non renseignée (passages)', 'Apprenants rencontrés', 'Apprenants adéquats', 'Apprenants intéressants'];
 
     public const LEARNER_HEADER = ['Nom', 'Prénom', 'Filière', 'Campus', 'Classe', 'Passages', 'Entreprises rencontrées',
-        'Retenu par (entreprises)', 'Passages retenus', 'CV disponible', 'État du compte'];
+        'Adéquat pour (entreprises)', 'Passages adéquats', 'CV disponible', 'État du compte'];
 
     public const ACCOUNT_LABELS = ['actif' => 'Actif', 'desactive' => 'Désactivé', 'supprime' => 'Supprimé'];
 
@@ -117,8 +117,8 @@ final class StatsExport implements ExportDefinition
             ['Taux d’évaluation', $c['evaluation_rate'], '%'],
             ['Apprenants intéressants', $c['interested_learners'], 'apprenants distincts'],
             ['Passages intéressants', $c['interested_passages'], 'passages'],
-            ['Apprenants retenus', $c['retained_learners'], 'apprenants distincts'],
-            ['Passages retenus', $c['retained_passages'], 'passages'],
+            ['Apprenants adéquats', $c['retained_learners'], 'apprenants distincts'],
+            ['Passages adéquats', $c['retained_passages'], 'passages'],
         ] as $row) {
             $w->row($row);
         }

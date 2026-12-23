@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useReferentialOptions } from '../referentials/api'
+import { recruiterContacts, recruiterJob, recruiterName } from '../lib/recruiter'
 import { ApiError } from '../lib/api'
 import { PROFILES_WARNING_TEXT, PROFILES_WARNING_TITLE, useCompanyMutations, type Company, type RefValue } from './api'
 
@@ -98,8 +99,8 @@ export default function ProfilesPanel({ company, onClose }: { company: Company; 
           <ul className="mt-2 space-y-1 text-sm">
             {company.recruiters.map((r) => (
               <li key={r.id}>
-                <span className="font-semibold">{r.name}</span>
-                {r.job_title && ` · ${r.job_title}`} · {r.email} · {r.phone}
+                <span className="font-semibold">{recruiterName(r)}</span>
+                {[recruiterJob(r), ...recruiterContacts(r)].filter(Boolean).map((v) => ` · ${v}`).join('')}
               </li>
             ))}
           </ul>

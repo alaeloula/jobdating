@@ -31,7 +31,7 @@ class FollowUpListTest extends FollowUpTestCase
 
         // Date décroissante ; c1 (annulé) présent ; p5 (autre événement) absent.
         self::assertSame([$r->p['c1']->id, $r->p['p3']->id, $r->p['p2']->id, $r->p['p4']->id, $r->p['p1']->id], array_column($rows, 'id'));
-        self::assertSame(['Abandonné (annulé)', 'À l’étude', 'Retenu', 'Retenu', 'Retenu'], array_column(array_column($rows, 'day_choice'), 'label'));
+        self::assertSame(['Abandonné (annulé)', 'À l’étude', 'Adéquat', 'Adéquat', 'Adéquat'], array_column(array_column($rows, 'day_choice'), 'label'));
         self::assertSame(['Abandonné', 'En cours', 'En cours', 'En cours', 'En cours'], array_column(array_column($rows, 'status'), 'label'));
         self::assertSame([false, false, false, false, true], array_column(array_column($rows, 'followup'), 'requested'));
         self::assertSame([true, false, false, false, false], array_column($rows, 'cancelled'));
@@ -50,7 +50,7 @@ class FollowUpListTest extends FollowUpTestCase
         $p1 = collect($this->followUps()->json('data'))->firstWhere('id', $r->p['p1']->id);
         self::assertSame(['requested' => true, 'recruiter' => null, 'company_contact' => null], $p1['followup']);
 
-        // Retenu puis « Concluant / CDD » sans recruteur : liste, compteurs, filtre du type, détail.
+        // Adéquat puis « Concluant / CDD » sans recruteur : liste, compteurs, filtre du type, détail.
         $cdd = $r->stage; // type fictif quelconque du référentiel
         $this->setStatus($r->p['p1']->id, ['status' => 'concluant', 'opportunity_type_id' => $cdd->id] + $this->current($r->p['p1']->id))->assertOk();
         self::assertSame([$r->p['p1']->id], $this->rowIds(['opportunity_type_ids' => [$cdd->id]]));
@@ -77,6 +77,15 @@ class FollowUpListTest extends FollowUpTestCase
         $p4 = collect($this->followUps()->json('data'))->firstWhere('id', $r->p['p4']->id);
         self::assertSame(['name' => 'Recruteur Fictif', 'job_title' => 'RH', 'email' => 'r@example.test', 'phone' => '0600000000'], $p4['followup']['recruiter']);
         self::assertNull($p4['followup']['company_contact']);
+
+        // T-67 : sans e-mail ni téléphone, le contact de l'entreprise s'ajoute ; avec l'un des deux, non.
+        $r->y->forceFill(['contact_name' => 'Contact Y', 'contact_email' => 'y@example.test'])->save();
+        foreach ([['email' => null, 'phone' => null], ['email' => 'r@example.test', 'phone' => null], ['email' => null, 'phone' => '0600000000']] as $n => $contacts) {
+            $recruiter->forceFill($contacts)->save();
+            $p4 = collect($this->followUps()->json('data'))->firstWhere('id', $r->p['p4']->id);
+            self::assertSame(['name' => 'Recruteur Fictif', 'job_title' => 'RH'] + $contacts, $p4['followup']['recruiter']);
+            self::assertSame($n === 0 ? ['name' => 'Contact Y', 'email' => 'y@example.test'] : null, $p4['followup']['company_contact']);
+        }
     }
 
     public function test_chaque_filtre_et_combinaisons(): void
@@ -181,7 +190,7 @@ class FollowUpListTest extends FollowUpTestCase
         }
 
         $data = $this->detail($p1, $this->cme)->assertOk()->json('data');
-        self::assertSame('Retenu', $data['evaluation']['outcome_label']);
+        self::assertSame('Adéquat', $data['evaluation']['outcome_label']);
         self::assertSame(['concluant', 2], [$data['status']['value'], $data['revision']]);
         self::assertSame([['abandonne', 'concluant'], ['en_cours', 'abandonne']], array_map(fn ($h) => [$h['from']['value'], $h['to']['value']], $data['history']));
         // Même date : ordre stable par identifiant, du plus récent au plus ancien.

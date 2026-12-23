@@ -42,7 +42,7 @@ class StatsFiltersTest extends StatsTestCase
             'classe JAV' => [['class_ids' => [$r->class['JAV']->id]], [4, 1, 2, 3, 3]],
             // Suite, opportunité, statut : réduisent seulement les passages.
             'suite À l’étude' => [['outcomes' => ['a_l_etude']], [1, 1, 1, 5, 3]],
-            'suite Retenu' => [['outcomes' => ['retenu']], [4, 1, 2, 5, 3]],
+            'suite Adéquat' => [['outcomes' => ['retenu']], [4, 1, 2, 5, 3]],
             'opportunité Stage' => [['opportunity_ids' => [$r->stage->id]], [2, 1, 1, 5, 3]],
             'statut À évaluer' => [['statuses' => ['a_evaluer']], [1, 1, 1, 5, 3]],
             'statut Évalué' => [['statuses' => ['evalue']], [4, 2, 2, 5, 3]],

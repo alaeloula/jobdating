@@ -9,9 +9,9 @@ use Tests\Feature\Stats\StatsTestCase;
 
 /**
  * Base des tests du suivi des passages (T-44 ; plan v1.2, § 2.7). Jeu de référence FICTIF des statistiques
- * (StatsReference) : E1 (15/12/2026, courant) — p1 A–X 09:00 Retenu avec entretien complémentaire SANS recruteur
- * (décision 15), p2 A–X 10:00 À évaluer (Retenu), p3 B–X 14:00 À l'étude, p4 A–Y 09:30 Retenu, c1 F–X 15:00 ANNULÉ ;
- * E2 (10/12/2025) — p5 A–X 11:00 Retenu. Jour figé : 16/12/2026, heure du Maroc.
+ * (StatsReference) : E1 (15/12/2026, courant) — p1 A–X 09:00 Adéquat avec entretien complémentaire SANS recruteur
+ * (décision 15), p2 A–X 10:00 À évaluer (Adéquat), p3 B–X 14:00 À l'étude, p4 A–Y 09:30 Adéquat, c1 F–X 15:00 ANNULÉ ;
+ * E2 (10/12/2025) — p5 A–X 11:00 Adéquat. Jour figé : 16/12/2026, heure du Maroc.
  */
 abstract class FollowUpTestCase extends StatsTestCase
 {

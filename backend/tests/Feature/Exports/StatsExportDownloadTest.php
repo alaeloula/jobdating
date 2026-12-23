@@ -254,7 +254,7 @@ class StatsExportDownloadTest extends TestCase
         $r = $this->ref;
         $evaluation = $r->p['p3']->evaluation;
         // Entre la lecture des Indicateurs (et de Par entreprise) et celle du Détail, une autre session modifie
-        // et VALIDE la suite du passage de B (À l'étude → Non retenu).
+        // et VALIDE la suite du passage de B (À l'étude → Non adéquat).
         $this->hook(fn (ExportWriter $w) => self::instrumented($w, ['sheet:Détail' => function () use ($evaluation) {
             DB::connection('second')->table('evaluations')->where('id', $evaluation->id)->update(['outcome' => 'non_retenu']);
         }]));
@@ -264,12 +264,12 @@ class StatsExportDownloadTest extends TestCase
         $indicators = array_column(array_slice($sheets['Indicateurs'], 1), 1, 0);
         self::assertEquals(1, $indicators['Suite envisagée : À l’étude']);
         self::assertContains('À l’étude', array_column(ExportFile::table($sheets['Détail'])['rows'], 10));
-        self::assertNotContains('Non retenu', array_column(ExportFile::table($sheets['Détail'])['rows'], 10));
+        self::assertNotContains('Non adéquat', array_column(ExportFile::table($sheets['Détail'])['rows'], 10));
 
         // L'export suivant voit la nouvelle valeur.
         $this->app->forgetInstance(ExportRunner::class);
         $next = $this->read($this->download($query));
-        self::assertContains('Non retenu', array_column(ExportFile::table($next['Détail'])['rows'], 10));
+        self::assertContains('Non adéquat', array_column(ExportFile::table($next['Détail'])['rows'], 10));
         self::assertSame(2, $this->committedLogs());
     }
 

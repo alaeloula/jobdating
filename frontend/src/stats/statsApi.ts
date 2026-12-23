@@ -17,9 +17,9 @@ export const ID_FILTERS = ['event_ids', 'company_ids', 'learner_ids', 'filiere_i
 export type IdFilter = (typeof ID_FILTERS)[number]
 
 export const OUTCOMES = [
-  { value: 'retenu', label: 'Retenu' },
+  { value: 'retenu', label: 'Adéquat' },
   { value: 'a_l_etude', label: 'À l’étude' },
-  { value: 'non_retenu', label: 'Non retenu' },
+  { value: 'non_retenu', label: 'Non adéquat' },
   { value: 'none', label: 'Non renseignée' },
 ] as const
 export const STATUSES = [

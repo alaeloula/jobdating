@@ -34,7 +34,7 @@ final class StatsFilters
 
     public const QUICKS = [
         self::QUICK_NO_PASSAGE => 'Sans passage correspondant',
-        self::QUICK_RETAINED => 'Retenus au moins une fois',
+        self::QUICK_RETAINED => 'Adéquats au moins une fois',
     ];
 
     public const STATUSES = [

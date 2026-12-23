@@ -14,12 +14,14 @@ use App\Services\Passages\PassageRuleException;
 use App\Services\Passages\PassageService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Recruteurs de l'entreprise, ajoutés depuis la grille (RG-EVA-12, RG-EVA-15 ; plan T-31 v1.2, § 2.3).
  * Mêmes conditions que l'évaluation : événement courant, entreprise inscrite, jour J. Les ajouts d'une
  * même entreprise sont sérialisés par le verrou de sa participation (`event_companies`), ce qui rend le
  * refus des doublons fiable. Ni modification ni suppression (décision 5).
+ * T-67 : les quatre informations sont facultatives, il en faut au moins une.
  */
 class RecruiterService
 {
@@ -34,15 +36,22 @@ class RecruiterService
     }
 
     /**
-     * @param  array{name: string, email: string, phone: string, job_title?: string|null}  $data  validées
+     * @param  array{name?: string|null, email?: string|null, phone?: string|null, job_title?: string|null}  $data  validées
      */
     public function create(User $actor, array $data): CompanyRecruiter
     {
         $company = $this->passages->companyOf($actor);
-        $email = self::normalizeEmail($data['email']);
+        $details = [];
+        foreach (['name', 'email', 'phone', 'job_title'] as $field) {
+            $value = trim((string) ($data[$field] ?? ''));
+            $details[$field] = $value === '' ? null : ($field === 'email' ? self::normalizeEmail($value) : $value);
+        }
+        if (array_filter($details, fn (?string $v) => $v !== null) === []) {
+            throw ValidationException::withMessages(['recruiter' => 'Remplissez au moins une information.']);
+        }
 
         try {
-            return DB::transaction(function () use ($actor, $company, $data, $email): CompanyRecruiter {
+            return DB::transaction(function () use ($actor, $company, $details): CompanyRecruiter {
                 $event = Event::query()->current()->sharedLock()->first();
                 abort_if($event === null, 404);
                 $participation = EventCompany::query()->where('event_id', $event->id)->where('company_id', $company->id)
@@ -58,22 +67,15 @@ class RecruiterService
                 }
 
                 // Lecture APRÈS le verrou : état courant ; doublons historiques départagés par identifiant.
-                $existing = CompanyRecruiter::query()->where('company_id', $company->id)
-                    ->whereRaw('LOWER(TRIM(email)) = ?', [$email])->orderBy('id')->first();
+                $existing = $this->existing($company, $details);
                 if ($existing !== null) {
                     throw new RecruiterExistsException($existing);
                 }
 
                 $recruiter = new CompanyRecruiter;
-                $recruiter->forceFill([
-                    'company_id' => $company->id,
-                    'name' => trim($data['name']),
-                    'email' => $email,
-                    'phone' => trim($data['phone']),
-                    'job_title' => isset($data['job_title']) && trim((string) $data['job_title']) !== '' ? trim((string) $data['job_title']) : null,
-                ])->save();
+                $recruiter->forceFill(['company_id' => $company->id] + $details)->save();
                 $this->audit->record(AuditAction::CompanyRecruiterAdded, $company, new: [
-                    'recruteur' => $recruiter->name,
+                    'recruteur' => $recruiter->displayName(),
                     'email' => $recruiter->email,
                     'telephone' => $recruiter->phone,
                     'fonction' => $recruiter->job_title,
@@ -87,5 +89,23 @@ class RecruiterService
             }
             throw $e;
         }
+    }
+
+    /**
+     * Recruteur déjà enregistré : même e-mail ; sans e-mail, les quatre informations identiques (double clic).
+     *
+     * @param  array<string, string|null>  $details
+     */
+    private function existing(Company $company, array $details): ?CompanyRecruiter
+    {
+        $mine = CompanyRecruiter::query()->where('company_id', $company->id)->orderBy('id');
+        if ($details['email'] !== null) {
+            return $mine->whereRaw('LOWER(TRIM(email)) = ?', [$details['email']])->first();
+        }
+
+        // Comparaison exacte en PHP : celle de MySQL confond majuscules et accents.
+        return $mine->whereNull('email')->get()->first(
+            fn (CompanyRecruiter $r) => [$r->name, $r->phone, $r->job_title] === [$details['name'], $details['phone'], $details['job_title']],
+        );
     }
 }

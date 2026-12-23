@@ -80,7 +80,8 @@ class MyEvaluationController extends Controller
                 ->map(fn (OpportunityType $o) => $item($o) + ['is_other' => $o->isOther()])->values()->all(),
             'strengths' => $tags(EvaluationTagType::Strength),
             'improvements' => $tags(EvaluationTagType::Improvement),
-            'recruiters' => CompanyRecruiter::query()->where('company_id', $company->id)->orderBy('name')->orderBy('id')->get()
+            'recruiters' => CompanyRecruiter::query()->where('company_id', $company->id)
+                ->orderByRaw('COALESCE(name, email, phone, job_title)')->orderBy('id')->get()
                 ->map(fn (CompanyRecruiter $r) => RecruiterView::of($r))->values()->all(),
             'last_recruiter_id' => $company->last_recruiter_id,
         ]]);
@@ -89,9 +90,9 @@ class MyEvaluationController extends Controller
     public function addRecruiter(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'name' => ['required', 'string', 'max:150'],
-            'email' => ['required', 'string', 'email', 'max:255'],
-            'phone' => ['required', 'string', 'max:30'],
+            'name' => ['nullable', 'string', 'max:150'],
+            'email' => ['nullable', 'string', 'email', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:30'],
             'job_title' => ['nullable', 'string', 'max:150'],
         ]);
         $recruiter = $this->recruiters->create($this->actor($request), $data);
