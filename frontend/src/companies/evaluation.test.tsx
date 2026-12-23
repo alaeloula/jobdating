@@ -130,10 +130,48 @@ function renderAt(path = '/entreprise/entretien/7', state: unknown = { listUrl: 
   return router
 }
 
-const button = (name: string | RegExp) => screen.getByRole('button', { name })
+/**
+ * Réouverture depuis la liste, une fois celle-ci ENTIÈREMENT chargée : sinon sa mise à jour d'adresse
+ * (filtres) peut ramener vers la liste pendant la réouverture (échecs sur la CI de la PR #37, E-08).
+ */
+const reopen = async (router: ReturnType<typeof renderAt>) => {
+  expect(await screen.findByText('Aucun événement pour votre entreprise')).toBeInTheDocument()
+  await act(async () => router.navigate('/entreprise/entretien/7'))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/entretien/7'))
+}
+
+/** « Plus de détails » (T-67) : appréciation et points cités, repliés à l'ouverture. */
+const detailsToggle = () => screen.getByRole('button', { name: /^Plus de détails/ })
+/** Bouton de l'écran ; les détails sont ouverts s'il s'y trouve. */
+const button = (name: string | RegExp) => {
+  const visible = screen.queryByRole('button', { name })
+  if (visible) return visible
+  if (detailsToggle().getAttribute('aria-expanded') === 'false') fireEvent.click(detailsToggle())
+  return screen.getByRole('button', { name })
+}
+/** Même recherche, après le chargement de l'écran. */
+const findButton = async (name: string | RegExp) => {
+  await screen.findByRole('button', { name: /^Plus de détails/ })
+  return button(name)
+}
+/** Menu « … » puis « Annuler ce passage » (T-67). */
+const askCancel = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'Autres actions' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Annuler ce passage' }))
+}
+/** Plus rien en attente ; un refus non corrigé reste signalé à la place de « Enregistré automatiquement » (T-67). */
+const settled = () => screen.findByText(/^(Enregistré automatiquement|Choix refusé)$/)
 const pressed = (el: HTMLElement) => el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-checked') === 'true'
 /** Pastille d'opportunité (choix unique, T-65). */
 const opp = (name: string | RegExp) => screen.getByRole('radio', { name })
+
+/** Opportunité masquée par « Non adéquat » : vraiment vidée, donc rien de coché au retour sur « À l’étude ». */
+const noHiddenOpportunity = () => {
+  expect(screen.queryByRole('radiogroup', { name: 'Opportunité envisagée' })).not.toBeInTheDocument()
+  fireEvent.click(button(/^À l’étude/))
+  expect(within(screen.getByRole('radiogroup', { name: 'Opportunité envisagée' })).getAllByRole('radio').length).toBeGreaterThan(0)
+  expect(screen.queryByRole('radio', { checked: true })).not.toBeInTheDocument()
+}
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }))
@@ -144,11 +182,394 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('Rubriques de la grille', () => {
-  it('suite, opportunités, niveau en toutes lettres, retrait par nouvel appui ; récapitulatif vivant', async () => {
+describe('Écran allégé (T-67)', () => {
+  const filled = () => evaluation({ followup_requested: true, outcome: 'a_l_etude', level_technical: 3, level_fit: 2, strengths: [ref(11, 'Curieux')] })
+
+  it('« Plus de détails » : replié à l’ouverture, nombre de choix faits, replier ne perd ni n’envoie rien', async () => {
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: filled() }) }),
+      'PATCH /me/passages/7/evaluation': (body) => json(200, { data: applyBody(filled(), body ?? {}), saved_at: 'x', replayed: false }),
+    })
+    renderAt()
+    const toggle = await screen.findByRole('button', { name: /^Plus de détails/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveTextContent('3 renseignés')
+    expect(screen.queryByText('Compétences techniques')).not.toBeInTheDocument()
+    // Le reste est visible sans rien ouvrir.
+    expect(pressed(screen.getByRole('button', { name: /^À l’étude/ }))).toBe(true)
+    expect(screen.getByRole('radiogroup', { name: 'Opportunité envisagée' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Commentaire' })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' })).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: 'CV à améliorer' }))
+    expect(toggle).toHaveTextContent('4 renseignés')
+    await waitFor(() => expect(api.patches()).toHaveLength(1))
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('button', { name: 'CV à améliorer' })).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(pressed(screen.getByRole('button', { name: 'CV à améliorer' }))).toBe(true)
+    expect(pressed(screen.getByRole('button', { name: 'Curieux' }))).toBe(true)
+    await screen.findByText('Enregistré automatiquement')
+    expect(api.patches()).toHaveLength(1)
+  })
+
+  it('rien de renseigné : « facultatif » ; l’entretien se termine sans ouvrir les détails', async () => {
+    const api = mockApi({ 'POST /me/passages/7/finish': () => json(200, { data: passage({ status: 'evalue' }) }) })
+    renderAt()
+    expect(await screen.findByRole('button', { name: /^Plus de détails/ })).toHaveTextContent('facultatif')
+    fireEvent.click(screen.getByRole('button', { name: 'Terminer l’entretien' }))
+    await waitFor(() => expect(api.posts('/me/passages/7/finish')).toHaveLength(1))
+  })
+
+  it.each([
+    ['un niveau', 'level_technical', '3 sur 4 : Opérationnel avec accompagnement'],
+    ['un point fort', 'strength_ids', 'Curieux'],
+    ['un point à améliorer', 'improvement_ids', 'CV à améliorer'],
+  ])('refus du serveur sur %s replié : le bloc s’ouvre seul, message visible ; on peut le replier', async (_label, field, name) => {
+    const slow = deferred()
+    mockApi({ 'PATCH /me/passages/7/evaluation': () => slow.promise })
+    renderAt()
+    fireEvent.click(await findButton(name))
+    fireEvent.click(detailsToggle())
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+    await act(async () => slow.resolve(json(422, { message: 'Refus.', errors: { [field]: ['Choix refusé.'] } })))
+    expect(await screen.findByText('Choix refusé.')).toBeVisible()
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(detailsToggle())
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(detailsToggle()).toHaveTextContent('À corriger')
+  })
+
+  it('deux refus de suite : chacun rouvre le bloc ; rappel près de la décision, « Voir » mène au champ', async () => {
+    const api = mockApi({
+      'PATCH /me/passages/7/evaluation': (body) => {
+        const field = ['strength_ids', 'improvement_ids'].find((f) => f in (body ?? {}))
+        return field && body && (body[field] as number[]).length > 0
+          ? json(422, { message: 'Refus.', errors: { [field]: [`Refus ${field}.`] } })
+          : json(200, { data: evaluation(), saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    fireEvent.click(await findButton('Curieux'))
+    expect(await screen.findByText('Refus strength_ids.')).toBeVisible()
+    expect(screen.getByText('Non enregistré : Points forts.')).toBeInTheDocument()
+    // Le bloc dit la vérité : tout n'est pas enregistré.
+    expect(screen.getByText('Choix refusé')).toBeInTheDocument()
+    expect(screen.queryByText('Enregistré automatiquement')).not.toBeInTheDocument()
+
+    // Second refus alors que le premier est encore affiché, bloc replié entre-temps.
+    fireEvent.click(screen.getByRole('button', { name: 'CV à améliorer' }))
+    fireEvent.click(detailsToggle())
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(await screen.findByText('Refus improvement_ids.')).toBeVisible()
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Non enregistré : Points forts, Points à améliorer.')).toBeInTheDocument()
+
+    fireEvent.click(detailsToggle())
+    fireEvent.click(screen.getByRole('button', { name: 'Voir : Points forts' }))
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Curieux' })).toHaveFocus()
+    expect(api.patches()).toHaveLength(2)
+  })
+
+  it('un refus n’enlève pas le focus d’une saisie en cours', async () => {
+    const slow = deferred()
+    mockApi({ 'PATCH /me/passages/7/evaluation': () => slow.promise })
+    renderAt()
+    fireEvent.click(await findButton('Curieux'))
+    fireEvent.click(detailsToggle())
+    const comment = screen.getByRole('textbox', { name: 'Commentaire' })
+    comment.focus()
+    await act(async () => slow.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Choix refusé ici.'] } })))
+    expect(await screen.findByText('Choix refusé ici.')).toBeVisible()
+    expect(comment).toHaveFocus()
+  })
+
+  it('choix proposés non chargés : message et relecture, jamais « Aucune valeur proposée » ; le reste est utilisable', async () => {
+    const first = deferred()
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: filled() }) }),
+      'GET /me/evaluation-options': (_body, n) => (n === 1 ? first.promise : json(200, { data: OPTIONS })),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /^Plus de détails/ }))
+    expect(screen.getAllByText('Chargement des choix…').length).toBe(2)
+    await act(async () => first.resolve(json(503, { message: 'Indisponible.' })))
+    expect(await screen.findByText(/n’ont pas pu être chargés/)).toBeInTheDocument()
+    expect(screen.getAllByText('Choix non chargés.').length).toBe(2)
+    expect(screen.queryByText('Aucune valeur proposée.')).not.toBeInTheDocument()
+    // Valeur déjà choisie toujours visible, jamais dite « désactivée » ; décision et commentaire modifiables.
+    expect(screen.queryByText('(désactivée)')).not.toBeInTheDocument()
+    expect(pressed(screen.getByRole('button', { name: 'Curieux' }))).toBe(true)
+    expect(screen.getByRole('button', { name: /^Adéquat/ })).toBeEnabled()
+    expect(screen.getByRole('textbox', { name: 'Commentaire' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recharger les choix' }))
+    expect(await screen.findByRole('button', { name: 'Projets solides' })).toBeInTheDocument()
+    expect(screen.queryByText(/n’ont pas pu être chargés/)).not.toBeInTheDocument()
+    expect(api.calls.filter((c) => c.path === '/me/evaluation-options')).toHaveLength(2)
+  })
+
+  it('relecture des choix en échec après un refus : prévenu, choix gardés, « Recharger les choix » les met à jour', async () => {
+    const api = mockApi({
+      'GET /me/evaluation-options': (_body, n) => (n === 1 ? json(200, { data: OPTIONS }) : n === 2 ? json(503, { message: 'Indisponible.' }) : json(200, { data: { ...OPTIONS, strengths: [ref(12, 'Projets solides')] } })),
+      'PATCH /me/passages/7/evaluation': () => json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette désactivée.'] } }),
+    })
+    renderAt()
+    await screen.findByRole('button', { name: /^Plus de détails/ })
+    expect(screen.queryByText(/peut-être plus à jour/)).not.toBeInTheDocument()
+    fireEvent.click(await findButton('Curieux'))
+    expect(await screen.findByText('Les choix proposés ne sont peut-être plus à jour.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Projets solides' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recharger les choix' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Curieux' })).not.toBeInTheDocument())
+    expect(screen.queryByText(/peut-être plus à jour/)).not.toBeInTheDocument()
+    expect(api.calls.filter((c) => c.path === '/me/evaluation-options')).toHaveLength(3)
+  })
+
+  it('recruteur refusé, demande coupée ailleurs : la raison reste et « Voir » mène à l’interrupteur', async () => {
+    mockApi({
+      // Sans dernier recruteur : rien n'est repris à la réactivation, le refus doit partir avec l'interrupteur.
+      'GET /me/evaluation-options': () => json(200, { data: { ...OPTIONS, last_recruiter_id: null } }),
+      'GET /me/passages/7': (_body, n) => json(200, { data: passage({ evaluation: evaluation({ followup_requested: n === 1 }) }) }),
+      'PATCH /me/passages/7/evaluation': (body) =>
+        body && 'recruiter_id' in body && body.recruiter_id !== null
+          ? json(422, { message: 'Refus.', errors: { recruiter_id: ['Demandez d’abord un entretien complémentaire.'] } })
+          : json(200, { data: evaluation({ followup_requested: body?.followup_requested === true }), saved_at: 'x', replayed: false }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: /^Recruteur Fictif/ }))
+    const toggle = screen.getByRole('switch')
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'))
+    expect(screen.getByText('Demandez d’abord un entretien complémentaire.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Voir : Recruteur à recontacter' }))
+    expect(toggle).toHaveFocus()
+    // Interrupteur touché : le refus est levé, rien ne bloque la suite.
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    expect(screen.queryByText(/^Non enregistré/)).not.toBeInTheDocument()
+    expect(await screen.findByText('Enregistré automatiquement')).toBeInTheDocument()
+  })
+
+  it('liste vraiment vide : « Aucune valeur proposée », sans message d’erreur', async () => {
+    mockApi({ 'GET /me/evaluation-options': () => json(200, { data: { ...OPTIONS, strengths: [], improvements: [] } }) })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /^Plus de détails/ }))
+    expect(await screen.findAllByText('Aucune valeur proposée.')).toHaveLength(2)
+    expect(screen.queryByText(/n’ont pas pu être chargés/)).not.toBeInTheDocument()
+  })
+
+  describe('annulation incertaine, relecture en échec, commentaire en attente (revue du code, constat 1)', () => {
+    /** Commentaire non sauvegardé, annulation sans réponse sûre, première relecture en échec : écran « non chargé ». */
+    const stuck = async (after: (n: number) => Response | Promise<Response>) => {
+      const network = { online: false }
+      const api = mockApi({
+        'GET /me/passages/7': (_body, n) => (n === 1 ? json(200, { data: passage() }) : n === 2 ? json(503, { message: 'Indisponible.' }) : after(n)),
+        'POST /me/passages/7/cancel': () => json(503, { message: 'Indisponible.' }),
+        'PATCH /me/passages/7/evaluation': (body) => (network.online ? json(200, { data: applyBody(evaluation(), body ?? {}), saved_at: 'x', replayed: false }) : json(503, { message: 'Indisponible.' })),
+      })
+      renderAt()
+      const comment = await screen.findByRole('textbox', { name: 'Commentaire' })
+      fireEvent.change(comment, { target: { value: 'Texte fictif à garder' } })
+      fireEvent.blur(comment)
+      await waitFor(() => expect(api.patches().length).toBeGreaterThan(0))
+      await askCancel()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
+      expect(await screen.findByText('L’entretien n’a pas pu être chargé.')).toBeInTheDocument()
+      expect(screen.getByText(/Votre saisie est gardée/)).toBeInTheDocument()
+      // Aucune action possible tant que l'état n'est pas relu.
+      expect(screen.queryByRole('textbox', { name: 'Commentaire' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Terminer|Autres actions|Confirmer|^Adéquat/ })).not.toBeInTheDocument()
+      return { api, network }
+    }
+
+    it('passage toujours actif : le commentaire revient et part, sans seconde annulation', async () => {
+      const { api, network } = await stuck(() => json(200, { data: passage({ evaluation: evaluation({ outcome: 'retenu' }) }) }))
+      fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+      expect(await screen.findByRole('textbox', { name: 'Commentaire' })).toHaveValue('Texte fictif à garder')
+      expect(screen.queryByText('L’entretien n’a pas pu être chargé.')).not.toBeInTheDocument()
+      // Le reste suit l'état relu : choix fait entre-temps depuis un autre appareil.
+      await waitFor(() => expect(pressed(screen.getByRole('button', { name: /^Adéquat/ }))).toBe(true))
+      const sent = api.patches().length
+      network.online = true
+      await waitFor(() => expect(api.patches().length).toBeGreaterThan(sent), { timeout: 6000 })
+      expect(await screen.findByText('Enregistré automatiquement')).toBeInTheDocument()
+      expect(api.patches().at(-1)).toMatchObject({ comment: 'Texte fictif à garder' })
+      expect(new Set(api.patches().map((b) => b.save_id)).size).toBe(1)
+      expect(screen.getByRole('textbox', { name: 'Commentaire' })).toHaveValue('Texte fictif à garder')
+      expect(api.posts('/me/passages/7/cancel')).toHaveLength(1)
+    }, 15000)
+
+    it('passage finalement annulé : l’état relu est affiché, sans grille', async () => {
+      await stuck(() => json(200, { data: passage({ status: 'annule', number: null }) }))
+      fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+      expect(await screen.findByRole('heading', { name: 'Passage annulé' })).toBeInTheDocument()
+      expect(screen.queryByRole('textbox', { name: 'Commentaire' })).not.toBeInTheDocument()
+    })
+
+    it('seconde relecture en échec : toujours bloqué ; une sauvegarde acceptée relance la lecture', async () => {
+      const { api, network } = await stuck((n) => (n === 3 ? json(503, { message: 'Toujours indisponible.' }) : json(200, { data: passage({ evaluation: evaluation({ comment: 'Texte fictif à garder' }) }) })))
+      fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+      expect(await screen.findByText(/Toujours indisponible\./)).toBeInTheDocument()
+      expect(screen.queryByRole('textbox', { name: 'Commentaire' })).not.toBeInTheDocument()
+      network.online = true
+      expect(await screen.findByRole('textbox', { name: 'Commentaire' }, { timeout: 9000 })).toHaveValue('Texte fictif à garder')
+      expect(screen.queryByText('L’entretien n’a pas pu être chargé.')).not.toBeInTheDocument()
+      expect(api.calls.filter((c) => c.method === 'GET' && c.path === '/me/passages/7')).toHaveLength(4)
+    }, 20000)
+
+    it('décision confirmée pendant une lecture plus ancienne : jamais perdue à la réouverture', async () => {
+      const first = deferred()
+      const reread = deferred()
+      const api = mockApi({
+        'GET /me/passages/7': (_body, n) => (n === 1 ? json(200, { data: passage() }) : n === 3 ? reread.promise : json(503, { message: 'Indisponible.' })),
+        'POST /me/passages/7/cancel': () => json(503, { message: 'Indisponible.' }),
+        'PATCH /me/passages/7/evaluation': (_body, n) =>
+          n === 1 ? first.promise : json(200, { data: evaluation({ comment: 'Texte fictif', outcome: 'non_retenu' }), saved_at: 'x', replayed: false }),
+      })
+      const router = renderAt()
+      const comment = await screen.findByRole('textbox', { name: 'Commentaire' })
+      fireEvent.change(comment, { target: { value: 'Texte fictif' } })
+      fireEvent.blur(comment)
+      await waitFor(() => expect(api.patches()).toHaveLength(1))
+      fireEvent.click(button(/^Non adéquat/))
+      await askCancel()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
+      await screen.findByText('L’entretien n’a pas pu être chargé.')
+      // Le commentaire accepté lance la lecture ; la décision est acceptée avant la réponse, plus ancienne.
+      await act(async () => first.resolve(json(200, { data: evaluation({ comment: 'Texte fictif' }), saved_at: 'x', replayed: false })))
+      const reads = () => api.calls.filter((c) => c.method === 'GET' && c.path === '/me/passages/7')
+      await waitFor(() => expect(reads()).toHaveLength(3))
+      await waitFor(() => expect(api.patches()).toHaveLength(2))
+      await waitFor(() => expect(lastClient.getQueryData<{ evaluation: { outcome: string } }>(['passage', 7])?.evaluation.outcome).toBe('non_retenu'))
+      await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ comment: 'Texte fictif' }) }) })))
+      expect(await screen.findByRole('textbox', { name: 'Commentaire' })).toHaveValue('Texte fictif')
+
+      await act(async () => router.navigate('/entreprise/apprenants'))
+      await reopen(router)
+      await waitFor(() => expect(reads()).toHaveLength(4))
+      expect(pressed(button(/^Non adéquat/))).toBe(true)
+      expect(screen.getByRole('textbox', { name: 'Commentaire' })).toHaveValue('Texte fictif')
+    }, 15000)
+
+    it.each([
+      ['réponse tardive', false],
+      ['réponse perdue puis rejouée', true],
+    ])('passage réellement annulé, sauvegarde confirmée après coup (%s) : jamais de grille avant la relecture', async (_label, replayed) => {
+      const late = deferred()
+      const reread = deferred()
+      const saved = () => json(200, { data: evaluation({ comment: 'Texte fictif' }), saved_at: 'x', replayed })
+      const api = mockApi({
+        'GET /me/passages/7': (_body, n) => (n === 1 ? json(200, { data: passage() }) : n === 2 ? json(503, { message: 'Indisponible.' }) : reread.promise),
+        'POST /me/passages/7/cancel': () => json(503, { message: 'Indisponible.' }),
+        'PATCH /me/passages/7/evaluation': (_body, n) => (!replayed ? late.promise : n === 1 ? json(503, { message: 'Indisponible.' }) : saved()),
+      })
+      renderAt()
+      const comment = await screen.findByRole('textbox', { name: 'Commentaire' })
+      fireEvent.change(comment, { target: { value: 'Texte fictif' } })
+      fireEvent.blur(comment)
+      await waitFor(() => expect(api.patches()).toHaveLength(1))
+      await askCancel()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
+      await screen.findByText('L’entretien n’a pas pu être chargé.')
+      if (!replayed) await act(async () => late.resolve(saved()))
+      // La confirmation relance la lecture ; elle ne rend pas l'écran.
+      const reads = () => api.calls.filter((c) => c.method === 'GET' && c.path === '/me/passages/7')
+      await waitFor(() => expect(reads()).toHaveLength(3), { timeout: 4000 })
+      expect(screen.getByText('L’entretien n’a pas pu être chargé.')).toBeInTheDocument()
+      expect(screen.queryByRole('textbox', { name: 'Commentaire' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Autres actions' })).not.toBeInTheDocument()
+      await act(async () => reread.resolve(json(200, { data: passage({ status: 'annule', number: null }) })))
+      expect(await screen.findByRole('heading', { name: 'Passage annulé' })).toBeInTheDocument()
+      expect(screen.queryByRole('textbox', { name: 'Commentaire' })).not.toBeInTheDocument()
+    }, 15000)
+  })
+
+  it('après le jour J : les détails s’ouvrent encore, sans pouvoir être modifiés ; aucun état de sauvegarde', async () => {
+    mockApi({ 'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', can_write: false, evaluation: filled() }) }) })
+    renderAt()
+    const chip = await findButton('Curieux')
+    expect(detailsToggle()).toBeEnabled()
+    expect(chip).toBeDisabled()
+    expect(pressed(chip)).toBe(true)
+    expect(screen.getByRole('button', { name: '3 sur 4 : Opérationnel avec accompagnement' })).toBeDisabled()
+    for (const label of [/^Adéquat/, /^À l’étude/, /^Non adéquat/]) expect(button(label)).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: 'Commentaire' })).toBeDisabled()
+    expect(screen.getByRole('switch')).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Stage fictif' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Ajouter un recruteur' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Enregistré automatiquement')).not.toBeInTheDocument()
+  })
+
+  it('menu « … » : clavier, Échap, clic à côté ; confirmation toujours demandée et focus rendu', async () => {
     const api = mockApi()
     renderAt()
-    const retenu = await screen.findByRole('button', { name: /^Retenu/ })
+    const trigger = await screen.findByRole('button', { name: 'Autres actions' })
+    expect(screen.queryByText('Annuler ce passage')).not.toBeInTheDocument()
+    fireEvent.click(trigger)
+    const item = screen.getByRole('menuitem', { name: 'Annuler ce passage' })
+    expect(item).toHaveFocus()
+    fireEvent.keyDown(item, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+
+    fireEvent.click(trigger)
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    await askCancel()
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Garder le passage' })).toHaveFocus()
+    fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Autres actions' })).toHaveFocus()
+    expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+  })
+
+  it('recruteur : vide refusé sans envoi ; un seul téléphone suffit et sert de nom', async () => {
+    const phoneOnly = { id: 32, name: null, email: null, phone: '0611111111', job_title: 'RH' }
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: evaluation({ followup_requested: true }) }) }),
+      'POST /me/recruiters': () => json(201, { data: phoneOnly }),
+      'PATCH /me/passages/7/evaluation': () => json(200, { data: evaluation({ followup_requested: true, recruiter: phoneOnly }), saved_at: 'x', replayed: false }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter un recruteur' }))
+    const form = screen.getByRole('form', { name: 'Ajouter un recruteur' })
+    for (const label of ['Nom', 'Fonction', 'E-mail', 'Téléphone']) expect(within(form).getByLabelText(label)).not.toBeRequired()
+    fireEvent.change(within(form).getByLabelText('Nom'), { target: { value: '   ' } })
+    fireEvent.submit(form)
+    expect(within(form).getByRole('alert')).toHaveTextContent('Remplissez au moins une information.')
+    expect(api.posts('/me/recruiters')).toHaveLength(0)
+
+    fireEvent.change(within(form).getByLabelText('Téléphone'), { target: { value: '0611111111' } })
+    expect(within(form).queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.submit(form)
+    expect(await screen.findByRole('radio', { name: /^0611111111\s*· RH$/ })).toBeChecked()
+    expect(api.posts('/me/recruiters')).toHaveLength(1)
+  })
+
+  it('recruteur vide refusé par le serveur : message affiché dans le formulaire', async () => {
+    mockApi({
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: evaluation({ followup_requested: true }) }) }),
+      'POST /me/recruiters': () => json(422, { message: 'Refus.', errors: { recruiter: ['Remplissez au moins une information.'] } }),
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter un recruteur' }))
+    const form = screen.getByRole('form', { name: 'Ajouter un recruteur' })
+    fireEvent.change(within(form).getByLabelText('Nom'), { target: { value: 'X' } })
+    fireEvent.submit(form)
+    expect(await within(form).findByRole('alert')).toHaveTextContent('Remplissez au moins une information.')
+  })
+})
+
+describe('Rubriques de la grille', () => {
+  it('suite, opportunités, niveau en toutes lettres, retrait par nouvel appui', async () => {
+    const api = mockApi()
+    renderAt()
+    const retenu = await findButton(/^Adéquat/)
     expect(screen.queryByRole('radiogroup', { name: 'Opportunité envisagée' })).not.toBeInTheDocument()
 
     fireEvent.click(retenu)
@@ -159,22 +580,20 @@ describe('Rubriques de la grille', () => {
     expect(api.patches()[0]).toEqual({ outcome: 'retenu', save_id: expect.stringMatching(UUID) })
     expect(api.patches()[1]).toMatchObject({ opportunity_id: 1 })
     expect(screen.getAllByText('Opérationnel avec accompagnement').length).toBeGreaterThan(0)
-    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
-    expect(within(recap).getByText('Retenu')).toBeInTheDocument()
-    expect(within(recap).getByText('Stage fictif')).toBeInTheDocument()
+    expect(pressed(opp('Stage fictif'))).toBe(true)
 
     // Nouvel appui : retrait ; les opportunités disparaissent (vidées par le serveur).
     fireEvent.click(retenu)
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ outcome: null }))
     expect(screen.queryByRole('radiogroup', { name: 'Opportunité envisagée' })).not.toBeInTheDocument()
-    expect(within(recap).getByText('Suite non renseignée')).toBeInTheDocument()
-    await screen.findByText(/modifications sauvegardées/)
+    expect(pressed(retenu)).toBe(false)
+    await screen.findByText(/Enregistré automatiquement/)
   })
 
   it('valeur désactivée déjà choisie : affichée et retirable', async () => {
     const api = mockApi({ 'GET /me/passages/7': () => json(200, { data: passage({ evaluation: evaluation({ strengths: [{ id: 99, label: 'Ancienne étiquette', active: false }] }) }) }) })
     renderAt()
-    const chip = await screen.findByRole('button', { name: /Ancienne étiquette/ })
+    const chip = await findButton(/Ancienne étiquette/)
     expect(chip).toHaveTextContent('(désactivée)')
     expect(pressed(chip)).toBe(true)
     fireEvent.click(chip)
@@ -189,7 +608,7 @@ describe('File de sauvegarde', () => {
     const first = deferred()
     const api = mockApi({ 'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? first.promise : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude' }), body ?? {}), saved_at: 'x', replayed: false })) })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^À l’étude/ }))
+    fireEvent.click(await findButton(/^À l’étude/))
     fireEvent.click(button('2 sur 4 : Correcte'))
     fireEvent.click(button('4 sur 4 : Excellente'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
@@ -212,18 +631,18 @@ describe('File de sauvegarde', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Non retenu/ }))
+    fireEvent.click(await findButton(/^Non adéquat/))
     expect(await screen.findByText('Non sauvegardé, nouvelle tentative…')).toBeInTheDocument()
     await waitFor(() => expect(api.patches()).toHaveLength(2), { timeout: 3000 })
     expect(api.patches()[1]).toEqual(api.patches()[0])
-    expect(await screen.findByText(/modifications sauvegardées/)).toBeInTheDocument()
+    expect(await screen.findByText(/Enregistré automatiquement/)).toBeInTheDocument()
   })
 
   it('la réponse n’écrase jamais une saisie plus récente', async () => {
     const first = deferred()
     mockApi({ 'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? first.promise : json(200, { data: applyBody(evaluation({ level_technical: 3 }), body ?? {}), saved_at: 'x', replayed: false })) })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: '2 sur 4 : Bases à consolider' }))
+    fireEvent.click(await findButton('2 sur 4 : Bases à consolider'))
     fireEvent.click(button('3 sur 4 : Opérationnel avec accompagnement'))
     await act(async () => first.resolve(json(200, { data: evaluation({ level_technical: 2 }), saved_at: 'x', replayed: false })))
     expect(pressed(button('3 sur 4 : Opérationnel avec accompagnement'))).toBe(true)
@@ -238,7 +657,7 @@ describe('File de sauvegarde', () => {
       },
     })
     renderAt()
-    const curieux = await screen.findByRole('button', { name: 'Curieux' })
+    const curieux = await findButton('Curieux')
     fireEvent.click(curieux)
     expect(await screen.findByText('Une étiquette choisie n’est plus proposée : actualisez la liste.')).toBeInTheDocument()
     expect(pressed(curieux)).toBe(false)
@@ -257,7 +676,7 @@ describe('File de sauvegarde', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     fireEvent.click(button('Curieux'))
     fireEvent.click(screen.getAllByRole('button', { name: '4 sur 4 : Excellente' })[0])
@@ -283,7 +702,7 @@ describe('File de sauvegarde', () => {
         n === 1 ? json(422, { message: 'Refus.', errors: { improvement_ids: ['Refusé.'] } }) : json(200, { data: applyBody(evaluation(), body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    await waitFor(() => expect(pressed(screen.getByRole('button', { name: 'Curieux' }))).toBe(true))
+    expect(pressed(await findButton('Curieux'))).toBe(true)
     fireEvent.click(button('CV à améliorer'))
     await waitFor(() => expect(pressed(button('Projets solides'))).toBe(true))
     expect(pressed(button('Curieux'))).toBe(false)
@@ -305,14 +724,14 @@ describe('File de sauvegarde', () => {
         n === 1 ? json(422, { message: 'Refus.', errors: { improvement_ids: ['Refusé.'] } }) : json(200, { data: applyBody(evaluation(), body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'CV à améliorer' }))
+    fireEvent.click(await findButton('CV à améliorer'))
     await screen.findByText('Refusé.')
     await waitFor(() => expect(reads).toBe(2))
     // Pendant la relecture : nouveau choix, sauvegardé.
     const recent = field === 'level_fit' ? screen.getAllByRole('button', { name: '3 sur 4 : Bonne' })[0] : button('Curieux')
     fireEvent.click(recent)
     await waitFor(() => expect(api.patches().at(-1)).toHaveProperty(field))
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
     // L'ancienne réponse arrive : une autre valeur, plus ancienne que ce choix.
     await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ level_fit: 2, strengths: [ref(12, 'Projets solides')], comment: 'Autre session' }) }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Autre session'))
@@ -338,7 +757,7 @@ describe('File de sauvegarde', () => {
         refusedFirst && n === 1 ? json(422, { message: 'Refus.', errors: { improvement_ids: ['Refusé.'] } }) : json(200, { data: applyBody(evaluation(), body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    await screen.findByRole('button', { name: /^Retenu/ })
+    await findButton(/^Adéquat/)
     if (refusedFirst) {
       fireEvent.click(button('CV à améliorer'))
       await screen.findByText('Refusé.')
@@ -349,10 +768,10 @@ describe('File de sauvegarde', () => {
       void lastClient.invalidateQueries({ queryKey: ['passage', 7] })
     })
     await waitFor(() => expect(reads).toBe(refusedFirst ? 3 : 2))
-    const recent = screen.getAllByRole('button', { name: '3 sur 4 : Bonne' })[0]
+    const recent = button('3 sur 4 : Bonne')
     fireEvent.click(recent)
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ level_fit: 3 }))
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
     await act(async () => {
       late.resolve(json(200, { data: passage({ evaluation: evaluation({ level_fit: 2, comment: 'Ancienne réponse' }) }) }))
       await new Promise((r) => setTimeout(r, 50))
@@ -377,7 +796,7 @@ describe('File de sauvegarde', () => {
       'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? first.promise : json(200, { data: applyBody(evaluation({ level_fit: 2 }), body ?? {}), saved_at: 'x', replayed: false })),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'CV à améliorer' }))
+    fireEvent.click(await findButton('CV à améliorer'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     // Pendant la requête lente : choix mis en file.
     const level = screen.getAllByRole('button', { name: '3 sur 4 : Bonne' })[0]
@@ -386,7 +805,7 @@ describe('File de sauvegarde', () => {
     await act(async () => first.resolve(json(422, { message: 'Refus.', errors: { improvement_ids: ['Refusé.'] } })))
     await waitFor(() => expect(reads).toBe(2))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
     // L'ancienne réponse de relecture arrive après la confirmation du choix en file.
     await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ level_fit: 2, comment: 'Témoin relu' }) }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
@@ -403,7 +822,7 @@ describe('File de sauvegarde', () => {
       },
     })
     renderAt()
-    await screen.findByRole('button', { name: /Ancienne étiquette/ })
+    await findButton(/Ancienne étiquette/)
     await act(async () => {
       await lastClient.invalidateQueries({ queryKey: ['passage', 7] })
     })
@@ -414,7 +833,7 @@ describe('File de sauvegarde', () => {
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ strength_ids: [] }))
   })
 
-  it('effacement automatique d’un choix en file (Non retenu → opportunités) : jamais rétabli par une ancienne relecture', async () => {
+  it('effacement automatique d’un choix en file (Non adéquat → opportunités) : jamais rétabli par une ancienne relecture', async () => {
     const first = deferred()
     const reread = deferred()
     let reads = 0
@@ -427,17 +846,16 @@ describe('File de sauvegarde', () => {
       'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? first.promise : json(200, { data: applyBody(start, body ?? {}), saved_at: 'x', replayed: false })),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     await act(async () => first.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Refusé.'] } })))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
     await act(async () => reread.resolve(json(200, { data: passage({ evaluation: { ...start, comment: 'Témoin relu' } }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
-    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
-    expect(within(recap).queryByText('Stage fictif')).not.toBeInTheDocument()
-    expect(pressed(button(/^Non retenu/))).toBe(true)
+    expect(pressed(button(/^Non adéquat/))).toBe(true)
+    noHiddenOpportunity()
   })
 
   it('effacement automatique d’un choix en file (interrupteur coupé → recruteur) : jamais rétabli', async () => {
@@ -453,16 +871,16 @@ describe('File de sauvegarde', () => {
       'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? first.promise : json(200, { data: applyBody(start, body ?? {}), saved_at: 'x', replayed: false })),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' }))
     await act(async () => first.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Refusé.'] } })))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
     await act(async () => reread.resolve(json(200, { data: passage({ evaluation: { ...start, followup_requested: false, comment: 'Témoin relu' } }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
     // Réactivation : le recruteur effacé ne revient pas tout seul ; le dernier recruteur est proposé et envoyé.
-    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' }))
     await waitFor(() => expect(api.patches().some((b) => b.recruiter_id === 31)).toBe(true))
   })
 
@@ -482,8 +900,8 @@ describe('File de sauvegarde', () => {
         n === 2 ? json(422, { message: 'Refus.', errors: { improvement_ids: ['Refusé.'] } }) : json(200, { data: applyBody(evaluation(), body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
-    await screen.findByText(/modifications sauvegardées/)
+    fireEvent.click(await findButton('Curieux'))
+    await screen.findByText(/Enregistré automatiquement/)
     fireEvent.click(button('CV à améliorer'))
     await screen.findByText(/n’a pas pu être relu/)
     await waitFor(() => expect(optionReads).toBe(2))
@@ -506,18 +924,17 @@ describe('File de sauvegarde', () => {
       'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? first.promise : json(200, { data: applyBody(start, body ?? {}), saved_at: 'x', replayed: false })),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     await act(async () => first.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Refusé.'] } })))
     await waitFor(() => expect(reads).toBe(2))
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
-    await screen.findByText(/modifications sauvegardées/)
-    // Ancienne réponse : une autre session avait choisi Stage avant ce « Non retenu ».
+    await settled()
+    // Ancienne réponse : une autre session avait choisi Stage avant ce « Non adéquat ».
     await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ outcome: 'a_l_etude', opportunity: ref(1, 'Stage fictif'), comment: 'Témoin relu' }) }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
-    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
-    expect(within(recap).queryByText('Stage fictif')).not.toBeInTheDocument()
+    noHiddenOpportunity()
   })
 
   it('dépendance déjà vide, suite mise en file pendant une sauvegarde : la réponse de celle-ci ne rétablit pas l’opportunité', async () => {
@@ -529,14 +946,13 @@ describe('File de sauvegarde', () => {
       'PATCH /me/passages/7/evaluation': (_body, n) => (n === 1 ? first.promise : second.promise),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     await act(async () => first.resolve(json(200, { data: evaluation({ outcome: 'a_l_etude', opportunity: ref(1, 'Stage fictif'), strengths: [ref(11, 'Curieux')] }), saved_at: 'x', replayed: false })))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
-    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
-    expect(within(recap).queryByText('Stage fictif')).not.toBeInTheDocument()
-    expect(pressed(button(/^Non retenu/))).toBe(true)
+    expect(pressed(button(/^Non adéquat/))).toBe(true)
+    noHiddenOpportunity()
   })
 
   it('recruteur déjà vide, interrupteur coupé APRÈS le départ de la relecture : l’ancien recruteur ne revient pas', async () => {
@@ -552,16 +968,16 @@ describe('File de sauvegarde', () => {
       'PATCH /me/passages/7/evaluation': (body, n) => (n === 1 ? first.promise : json(200, { data: applyBody(start, body ?? {}), saved_at: 'x', replayed: false })),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     await act(async () => first.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Refusé.'] } })))
     await waitFor(() => expect(reads).toBe(2))
-    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' }))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     await act(async () => reread.resolve(json(200, { data: passage({ evaluation: evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0], comment: 'Témoin relu' }) }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
     // Réactivation : recruteur vide, le dernier recruteur est donc proposé et envoyé explicitement.
-    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' }))
     await waitFor(() => expect(api.patches().some((b) => b.recruiter_id === 31)).toBe(true))
   })
 
@@ -573,7 +989,7 @@ describe('File de sauvegarde', () => {
       'PATCH /me/passages/7/evaluation': (body) => json(200, { data: applyBody(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }), body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter un recruteur' }))
+    fireEvent.click(await findButton('Ajouter un recruteur'))
     const form = screen.getByRole('form', { name: 'Ajouter un recruteur' })
     fireEvent.change(within(form).getByLabelText('Nom'), { target: { value: 'Tardif Fictif' } })
     fireEvent.change(within(form).getByLabelText('E-mail'), { target: { value: 'tardif@example.test' } })
@@ -607,7 +1023,7 @@ describe('File de sauvegarde', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter un recruteur' }))
+    fireEvent.click(await findButton('Ajouter un recruteur'))
     const form = screen.getByRole('form', { name: 'Ajouter un recruteur' })
     fireEvent.change(within(form).getByLabelText('Nom'), { target: { value: 'Nouveau Fictif' } })
     fireEvent.change(within(form).getByLabelText('E-mail'), { target: { value: 'nouveau@example.test' } })
@@ -615,7 +1031,7 @@ describe('File de sauvegarde', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Ajouter' }))
     // Relecture après la création, puis après le choix confirmé (contre-revue 2 du code T-65) : toutes en échec.
     await waitFor(() => expect(optionReads).toBeGreaterThanOrEqual(2))
-    await screen.findByText(/modifications sauvegardées/)
+    await screen.findByText(/Enregistré automatiquement/)
     expect(screen.getByRole('radio', { name: /Nouveau Fictif/ })).toBeChecked()
   })
 
@@ -626,7 +1042,7 @@ describe('File de sauvegarde', () => {
     const reread = deferred()
     let reads = 0
     const start = kind === 'opportunites' ? evaluation({ outcome: 'retenu' }) : evaluation({ followup_requested: true })
-    // Instantané ancien d'une autre session : parent opposé (Non retenu, ou demande coupée).
+    // Instantané ancien d'une autre session : parent opposé (Non adéquat, ou demande coupée).
     const old = kind === 'opportunites' ? evaluation({ outcome: 'non_retenu', comment: 'Témoin relu' }) : evaluation({ followup_requested: false, comment: 'Témoin relu' })
     const api = mockApi({
       'GET /me/passages/7': () => {
@@ -637,21 +1053,21 @@ describe('File de sauvegarde', () => {
         n === 1 ? json(422, { message: 'Refus.', errors: { strength_ids: ['Refusé.'] } }) : json(200, { data: applyBody(start, body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await screen.findByText('Refusé.')
     await waitFor(() => expect(reads).toBe(2))
     // Choix enfant fait après le départ de la relecture, confirmé avec le parent compatible.
     if (kind === 'opportunites') fireEvent.click(opp('Stage fictif'))
     else fireEvent.click(screen.getByRole('radio', { name: /Recruteur Fictif/ }))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
     await act(async () => reread.resolve(json(200, { data: passage({ evaluation: old }) })))
     await waitFor(() => expect(screen.getByLabelText('Commentaire')).toHaveValue('Témoin relu'))
     if (kind === 'opportunites') {
-      expect(pressed(button(/^Retenu/))).toBe(true)
+      expect(pressed(button(/^Adéquat/))).toBe(true)
       expect(pressed(opp('Stage fictif'))).toBe(true)
     } else {
-      expect(screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' })).toHaveAttribute('aria-checked', 'true')
       expect(screen.getByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
     }
     expect(api.patches()).toHaveLength(2)
@@ -668,19 +1084,19 @@ describe('File de sauvegarde', () => {
         n === 2 ? json(422, { message: 'Refus.', errors: { improvement_ids: ['Refusé.'] } }) : json(200, { data: applyBody(evaluation(), body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true))
+    fireEvent.click(await findButton(/^Adéquat/))
+    await waitFor(() => expect(pressed(button(/^Adéquat/))).toBe(true))
     fireEvent.click(button('CV à améliorer'))
     await screen.findByText('Refusé.')
     await waitFor(() => expect(reads).toBe(2))
-    expect(pressed(button(/^Retenu/))).toBe(true)
+    expect(pressed(button(/^Adéquat/))).toBe(true)
     expect(screen.getByText(/n’a pas pu être relu/)).toBeInTheDocument()
   })
 
   it('fermeture (jour J terminé) : grille en lecture, message', async () => {
     mockApi({ 'PATCH /me/passages/7/evaluation': () => json(409, { message: 'Fermé.', code: 'passage_closed' }) })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     expect(await screen.findByText('Les entretiens de cet événement sont fermés : la grille est désormais en lecture seule.')).toBeInTheDocument()
     await waitFor(() => expect(button(/^À l’étude/)).toBeDisabled())
   })
@@ -705,7 +1121,7 @@ describe('Terminer et départ', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     fireEvent.click(button(/Terminer l’entretien/))
     expect(await screen.findByText(/l’entretien n’a pas été terminé/)).toBeInTheDocument()
     expect(api.posts('/me/passages/7/finish')).toHaveLength(0)
@@ -715,7 +1131,7 @@ describe('Terminer et départ', () => {
     const pending = deferred()
     const api = mockApi({ 'PATCH /me/passages/7/evaluation': () => pending.promise })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     fireEvent.click(button(/Terminer l’entretien/))
     await act(async () => pending.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Une étiquette choisie n’est plus proposée : actualisez la liste.'] } })))
     expect(await screen.findByText(/l’entretien n’a pas été terminé/)).toBeInTheDocument()
@@ -729,8 +1145,8 @@ describe('Terminer et départ', () => {
     const cancel = deferred()
     mockApi({ 'PATCH /me/passages/7/evaluation': () => save.promise, 'POST /me/passages/7/cancel': () => cancel.promise })
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
-    fireEvent.click(button('Annuler ce passage'))
+    fireEvent.click(await findButton(/^Adéquat/))
+    await askCancel()
     fireEvent.click(button('Confirmer l’annulation'))
     fireEvent.click(button('Apprenants'))
     expect(await screen.findByRole('alertdialog', { name: 'Des choix ne sont pas encore sauvegardés.' })).toBeInTheDocument()
@@ -744,7 +1160,7 @@ describe('Terminer et départ', () => {
     const pending = deferred()
     mockApi({ 'PATCH /me/passages/7/evaluation': () => pending.promise })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     const back = button('Apprenants')
     back.focus()
     fireEvent.click(back)
@@ -776,7 +1192,7 @@ describe('Terminer et départ', () => {
       const pending = deferred()
       mockApi({ 'PATCH /me/passages/7/evaluation': () => pending.promise })
       renderAt()
-      fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+      fireEvent.click(await findButton(/^Adéquat/))
       fireEvent.click(button('Apprenants'))
       await screen.findByRole('alertdialog')
       fireEvent.keyDown(document, { key: 'Escape' })
@@ -794,12 +1210,12 @@ describe('Terminer et départ', () => {
     const pending = deferred()
     mockApi({ 'PATCH /me/passages/7/evaluation': () => pending.promise })
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     fireEvent.click(button('Apprenants'))
     const dialog = await screen.findByRole('alertdialog', { name: 'Des choix ne sont pas encore sauvegardés.' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rester' }))
     expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
-    expect(pressed(button(/^Retenu/))).toBe(true)
+    expect(pressed(button(/^Adéquat/))).toBe(true)
 
     await act(async () => {
       await router.navigate(-1)
@@ -811,8 +1227,8 @@ describe('Terminer et départ', () => {
   it('tout est sauvegardé : aucun blocage au départ', async () => {
     mockApi()
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
-    await screen.findByText(/modifications sauvegardées/)
+    fireEvent.click(await findButton(/^Adéquat/))
+    await screen.findByText(/Enregistré automatiquement/)
     fireEvent.click(button('Apprenants'))
     await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/apprenants'))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
@@ -833,7 +1249,7 @@ describe('Entretien complémentaire', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Je souhaite un entretien complémentaire' }))
+    fireEvent.click(await screen.findByRole('switch', { name: 'Je souhaite revoir cet apprenant' }))
     await waitFor(() => expect(api.patches().map((p) => Object.keys(p).filter((k) => k !== 'save_id')).flat()).toEqual(['followup_requested', 'recruiter_id']))
     const radio = screen.getByRole('radio', { name: /Recruteur Fictif/ })
     expect(radio).toBeChecked()
@@ -859,7 +1275,7 @@ describe('Entretien complémentaire', () => {
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ recruiter_id: 31 }))
     OPTIONS.recruiters.splice(1)
 
-    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' }))
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ followup_requested: false }))
     expect(screen.queryByRole('group', { name: 'Recruteur à recontacter' })).not.toBeInTheDocument()
   })
@@ -882,16 +1298,6 @@ describe('Modifier l’évaluation (T-32)', () => {
     return api
   }
   const save = () => fireEvent.click(button('Enregistrer les modifications'))
-  /**
-   * Réouverture depuis la liste, une fois celle-ci ENTIÈREMENT chargée : sinon sa mise à jour d'adresse
-   * (filtres) peut ramener vers la liste pendant la réouverture (échecs sur la CI de la PR #37, E-08).
-   */
-  const reopen = async (router: ReturnType<typeof renderAt>) => {
-    expect(await screen.findByText('Aucun événement pour votre entreprise')).toBeInTheDocument()
-    await act(async () => router.navigate('/entreprise/entretien/7'))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/entretien/7'))
-  }
-
   it('mode « Modifier » : bandeau, valeurs pré-remplies, sauvegarde, puis retour avec message et sans Terminer', async () => {
     const api = evaluated()
     const router = renderAt()
@@ -900,7 +1306,7 @@ describe('Modifier l’évaluation (T-32)', () => {
     expect(pressed(button(/^À l’étude/))).toBe(true)
     expect(screen.queryByRole('button', { name: /Terminer l’entretien/ })).not.toBeInTheDocument()
 
-    fireEvent.click(button(/^Retenu/))
+    fireEvent.click(button(/^Adéquat/))
     fireEvent.change(screen.getByLabelText('Commentaire'), { target: { value: 'Revu après échange' } })
     save()
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
@@ -910,7 +1316,7 @@ describe('Modifier l’évaluation (T-32)', () => {
 
     // Réouverture : les nouvelles valeurs, jamais une copie ancienne du cache.
     await reopen(router)
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 3000 })
+    await waitFor(() => expect(pressed(button(/^Adéquat/))).toBe(true), { timeout: 3000 })
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Revu après échange')
   })
 
@@ -928,7 +1334,7 @@ describe('Modifier l’évaluation (T-32)', () => {
     const slow = deferred()
     evaluated(undefined, { 'PATCH /me/passages/7/evaluation': () => slow.promise })
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     save()
     await new Promise((r) => setTimeout(r, 50))
     expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
@@ -943,9 +1349,9 @@ describe('Modifier l’évaluation (T-32)', () => {
         n === 1 ? json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } }) : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude', level_fit: 2 }), body ?? {}), saved_at: 'x', replayed: false }),
     })
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await screen.findByText('Étiquette refusée.')
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
 
     save()
     expect(await screen.findByText(/Un choix a été refusé : les modifications n’ont pas toutes été enregistrées/)).toBeInTheDocument()
@@ -970,7 +1376,7 @@ describe('Modifier l’évaluation (T-32)', () => {
         n === 1 ? pending.promise : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude', level_fit: 2 }), body ?? {}), saved_at: 'x', replayed: false }),
     })
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     save()
     await act(async () => pending.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } })))
     expect(await screen.findByText(/Un choix a été refusé/)).toBeInTheDocument()
@@ -1010,7 +1416,7 @@ describe('Modifier l’évaluation (T-32)', () => {
     expect(screen.getByText(reason)).toBeInTheDocument()
     expect(screen.queryByText(/Réessayez/)).not.toBeInTheDocument()
     expect(button('Enregistrer les modifications')).toBeDisabled()
-    expect(button(/^Retenu/)).toBeDisabled()
+    expect(button(/^Adéquat/)).toBeDisabled()
     expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
     expect(api.patches()).toHaveLength(1)
   })
@@ -1026,7 +1432,7 @@ describe('Modifier l’évaluation (T-32)', () => {
         n === 1 ? json(422, { message: 'Refus.', errors: { improvement_ids: ['Valeur refusée.'] } }) : json(200, { data: applyBody(evaluation({ outcome: 'a_l_etude' }), body ?? {}), saved_at: 'x', replayed: false }),
     })
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'CV à améliorer' }))
+    fireEvent.click(await findButton('CV à améliorer'))
     save()
     expect(await screen.findByText(/Un choix a été refusé/)).toBeInTheDocument()
     await waitFor(() => expect(reads).toBe(2))
@@ -1036,7 +1442,7 @@ describe('Modifier l’évaluation (T-32)', () => {
     expect(pressed(button('CV à améliorer'))).toBe(false)
     expect(router.state.location.pathname).toBe('/entreprise/entretien/7')
 
-    fireEvent.click(button(/^Retenu/))
+    fireEvent.click(button(/^Adéquat/))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     // Le refus de la rubrique n'est pas corrigé : le retour reste refusé tant qu'il est affiché.
     save()
@@ -1056,12 +1462,12 @@ describe('Modifier l’évaluation (T-32)', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     save()
     expect(await screen.findByText(/Des choix ne sont pas encore sauvegardés : les modifications n’ont pas toutes été enregistrées/)).toBeInTheDocument()
     await waitFor(() => expect(api.patches()).toHaveLength(2), { timeout: 3000 })
     expect(api.patches()[1].save_id).toBe(api.patches()[0].save_id)
-    await screen.findByText(/modifications sauvegardées/)
+    await screen.findByText(/Enregistré automatiquement/)
     save()
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
   })
@@ -1070,7 +1476,7 @@ describe('Modifier l’évaluation (T-32)', () => {
     const slow = deferred()
     evaluated(undefined, { 'PATCH /me/passages/7/evaluation': () => slow.promise })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
+    fireEvent.click(await findButton(/^Adéquat/))
     fireEvent.click(button('Apprenants'))
     expect(await screen.findByText('Des choix ne sont pas encore sauvegardés.')).toBeInTheDocument()
     fireEvent.click(button('Rester'))
@@ -1082,10 +1488,10 @@ describe('Modifier l’évaluation (T-32)', () => {
     renderAt()
     expect(await screen.findByRole('heading', { name: 'Évaluation' })).toBeInTheDocument()
     expect(screen.getByText('Les modifications ne sont plus possibles après le jour de l’événement.')).toBeInTheDocument()
-    const retenu = button(/^Retenu/)
+    const retenu = button(/^Adéquat/)
     expect(pressed(retenu)).toBe(true)
     expect(retenu).toBeDisabled()
-    expect(screen.queryByRole('button', { name: /Terminer l’entretien|Enregistrer les modifications|Annuler ce passage/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Terminer l’entretien|Enregistrer les modifications|Autres actions/ })).not.toBeInTheDocument()
     expect(api.patches()).toHaveLength(0)
   })
 
@@ -1105,7 +1511,7 @@ describe('Modifier l’évaluation (T-32)', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Curieux' }))
+    fireEvent.click(await findButton('Curieux'))
     await waitFor(() => expect(reads).toBe(2))
     // Saisie APRÈS le départ de la relecture, confirmée avant sa réponse.
     fireEvent.click(button('2 sur 4 : Correcte'))
@@ -1119,9 +1525,9 @@ describe('Modifier l’évaluation (T-32)', () => {
     expect(pressed(button('2 sur 4 : Correcte'))).toBe(true)
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Saisie locale')
     // Rubriques libres reprises depuis la relecture.
-    expect(pressed(button(/^Retenu/))).toBe(true)
+    expect(pressed(button(/^Adéquat/))).toBe(true)
     expect(pressed(opp('Emploi fictif'))).toBe(true)
-    await screen.findByText(/modifications sauvegardées/)
+    await settled()
   })
 
   // Revue du code T-32, constat 1, scénario A : relecture de récupération de Terminer / Annuler.
@@ -1140,7 +1546,7 @@ describe('Modifier l’évaluation (T-32)', () => {
       'PATCH /me/passages/7/evaluation': (body) => json(200, { data: applyBody(other, body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /Terminer l’entretien/ }))
+    fireEvent.click(await findButton(/Terminer l’entretien/))
     expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Modifier l’évaluation' })).toBeInTheDocument()
     await waitFor(() => expect(pressed(button('Projets solides'))).toBe(true))
@@ -1161,7 +1567,7 @@ describe('Modifier l’évaluation (T-32)', () => {
       'POST /me/passages/7/cancel': () => json(503, { message: 'Indisponible.' }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: 'Annuler ce passage' }))
+    await askCancel()
     fireEvent.click(button('Confirmer l’annulation'))
     expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()
     await waitFor(() => expect(pressed(button('Projets solides'))).toBe(true))
@@ -1180,14 +1586,14 @@ describe('Modifier l’évaluation (T-32)', () => {
       'PATCH /me/passages/7/evaluation': () => flight.promise,
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
-    fireEvent.click(button('Annuler ce passage'))
+    fireEvent.click(await findButton(/^Adéquat/))
+    await askCancel()
     fireEvent.click(button('Confirmer l’annulation'))
     expect(await screen.findByText(/L’état ci-dessous vient d’être relu/)).toBeInTheDocument()
     await waitFor(() => expect(pressed(button('Projets solides'))).toBe(true))
-    expect(pressed(button(/^Retenu/))).toBe(true)
+    expect(pressed(button(/^Adéquat/))).toBe(true)
     await act(async () => flight.resolve(json(200, { data: { ...other, outcome: 'retenu' }, saved_at: 'x', replayed: false })))
-    expect(pressed(button(/^Retenu/))).toBe(true)
+    expect(pressed(button(/^Adéquat/))).toBe(true)
     expect(api.patches()).toHaveLength(1)
   })
 
@@ -1205,12 +1611,12 @@ describe('Modifier l’évaluation (T-32)', () => {
       },
     })
     const router = renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: /^Retenu/ }))
-    await screen.findByText(/modifications sauvegardées/)
+    fireEvent.click(await findButton(/^Adéquat/))
+    await screen.findByText(/Enregistré automatiquement/)
     save()
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
     await reopen(router)
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 3000 })
+    await waitFor(() => expect(pressed(button(/^Adéquat/))).toBe(true), { timeout: 3000 })
     expect(pressed(button(/^À l’étude/))).toBe(false)
   })
 
@@ -1223,7 +1629,7 @@ describe('Modifier l’évaluation (T-32)', () => {
     // Une autre session modifie l'évaluation ; le cache garde l'ancienne.
     current = evaluation({ outcome: 'retenu', comment: 'Autre session' })
     await reopen(router)
-    await waitFor(() => expect(pressed(button(/^Retenu/))).toBe(true), { timeout: 3000 })
+    await waitFor(() => expect(pressed(button(/^Adéquat/))).toBe(true), { timeout: 3000 })
     expect(screen.getByLabelText('Commentaire')).toHaveValue('Autre session')
   })
 
@@ -1254,7 +1660,7 @@ describe('Téléphone', () => {
   it('bascule « CV | Évaluation »', async () => {
     mockApi()
     renderAt()
-    const cvTab = await screen.findByRole('button', { name: 'CV' })
+    const cvTab = await findButton('CV')
     fireEvent.click(cvTab)
     expect(pressed(cvTab)).toBe(true)
     expect(screen.getByRole('button', { name: 'Évaluation' })).toHaveAttribute('aria-pressed', 'false')
@@ -1264,7 +1670,7 @@ describe('Téléphone', () => {
 describe('Libellés fixes', () => {
   it('concordent avec le cahier des charges et le serveur (Evaluation::OUTCOMES / CRITERIA)', async () => {
     const { OUTCOMES, CRITERIA } = await import('./evaluationApi')
-    expect(OUTCOMES.map((o) => [o.value, o.label])).toEqual([['retenu', 'Retenu'], ['a_l_etude', 'À l’étude'], ['non_retenu', 'Non retenu']])
+    expect(OUTCOMES.map((o) => [o.value, o.label])).toEqual([['retenu', 'Adéquat'], ['a_l_etude', 'À l’étude'], ['non_retenu', 'Non adéquat']])
     expect(CRITERIA.map((c) => [c.field, c.label, c.levels])).toEqual([
       ['level_technical', 'Compétences techniques', ['Insuffisantes pour nos besoins', 'Bases à consolider', 'Opérationnel avec accompagnement', 'Autonome']],
       ['level_communication', 'Communication', ['Difficile à suivre', 'Correcte', 'Claire et structurée', 'Très convaincante']],
@@ -1288,7 +1694,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     }
   }
 
-  it('un seul choix, remplacé puis retiré par un nouvel appui ; récapitulatif', async () => {
+  it('un seul choix, remplacé puis retiré par un nouvel appui', async () => {
     const api = mockApi(startedWith(evaluation({ outcome: 'retenu' })))
     renderAt()
     fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
@@ -1296,14 +1702,12 @@ describe('Opportunité à choix unique (T-65)', () => {
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: 2 }))
     expect(pressed(opp('Stage fictif'))).toBe(false)
     expect(pressed(opp('Emploi fictif'))).toBe(true)
-    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
-    expect(within(recap).getByText('Emploi fictif')).toBeInTheDocument()
     fireEvent.click(opp('Emploi fictif'))
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: null }))
-    expect(within(recap).queryByText('Emploi fictif')).not.toBeInTheDocument()
+    expect(pressed(opp('Emploi fictif'))).toBe(false)
   })
 
-  it('« Autre » : texte après une pause, récapitulatif « Autre : texte », effacé en quittant « Autre »', async () => {
+  it('« Autre » : texte après une pause, effacé en quittant « Autre »', async () => {
     const api = mockApi(startedWith(evaluation({ outcome: 'retenu' })))
     renderAt()
     expect(screen.queryByLabelText('Précisez (facultatif)')).not.toBeInTheDocument()
@@ -1311,8 +1715,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     fireEvent.change(await screen.findByLabelText('Précisez (facultatif)'), { target: { value: 'Mission fictive' } })
     expect(screen.getByText('15 / 150')).toBeInTheDocument()
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_other: 'Mission fictive' }), T)
-    const recap = screen.getByRole('group', { name: 'Récapitulatif de l’évaluation' })
-    expect(within(recap).getByText('Autre fictive : Mission fictive')).toBeInTheDocument()
+    expect(screen.getByLabelText('Précisez (facultatif)')).toHaveValue('Mission fictive')
 
     fireEvent.click(opp('Stage fictif'))
     await waitFor(() => expect(api.patches().at(-1)).toMatchObject({ opportunity_id: 1, opportunity_other: '' }))
@@ -1352,9 +1755,9 @@ describe('Opportunité à choix unique (T-65)', () => {
     renderAt()
     fireEvent.click(await screen.findByRole('radio', { name: 'Autre fictive' }))
     fireEvent.change(await screen.findByLabelText('Précisez (facultatif)'), { target: { value: 'Tapé pendant l’envoi' } })
-    expect(await screen.findByText('Les modifications de la suite, de l’opportunité et de son texte n’ont pas été enregistrées.')).toBeInTheDocument()
+    expect(await screen.findByText('Les modifications de la décision, de l’opportunité et de son texte n’ont pas été enregistrées.')).toBeInTheDocument()
     expect(opp('Stage fictif')).toBeDisabled()
-    expect(button(/^Retenu/)).toBeDisabled()
+    expect(button(/^Adéquat/)).toBeDisabled()
     expect(screen.queryByLabelText('Précisez (facultatif)')).not.toBeInTheDocument()
     // Aucune autre requête du groupe avant la relecture, même après la pause de frappe.
     await new Promise((r) => setTimeout(r, 1200))
@@ -1399,8 +1802,8 @@ describe('Opportunité à choix unique (T-65)', () => {
     })
     renderAt()
     fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
-    const retry = await screen.findByRole('button', { name: 'Réessayer' })
-    expect(screen.getByText('Les modifications de la suite, de l’opportunité et de son texte n’ont pas été enregistrées.')).toBeInTheDocument()
+    const retry = await findButton('Réessayer')
+    expect(screen.getByText('Les modifications de la décision, de l’opportunité et de son texte n’ont pas été enregistrées.')).toBeInTheDocument()
     expect(opp('Stage fictif')).toBeDisabled()
     fireEvent.click(retry)
     expect(await screen.findByText(/ont été rétablies : vérifiez-les/)).toBeInTheDocument()
@@ -1415,7 +1818,7 @@ describe('Opportunité à choix unique (T-65)', () => {
         n === 1 ? slow.promise : n === 2 ? json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } }) : json(200, { data: applyBody(evaluation({ outcome: 'retenu' }), body ?? {}), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: '3 sur 4 : Opérationnel avec accompagnement' }))
+    fireEvent.click(await findButton('3 sur 4 : Opérationnel avec accompagnement'))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     fireEvent.click(opp('Stage fictif'))
     fireEvent.click(button('Curieux'))
@@ -1426,7 +1829,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(screen.queryByText(/n’ont pas été enregistrées/)).not.toBeInTheDocument()
   })
 
-  it('refus d’une étiquette après un passage à « Non retenu » pendant l’envoi : l’ancien « Stage » ne repart pas', async () => {
+  it('refus d’une étiquette après un passage à « Non adéquat » pendant l’envoi : l’ancien « Stage » ne repart pas', async () => {
     const lot = deferred()
     const api = mockApi({
       ...startedWith(evaluation({ outcome: 'retenu' })),
@@ -1435,7 +1838,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     renderAt()
     fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { level_fit: ['Refusé.'] } })))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     expect(api.patches()[1].outcome).toBe('non_retenu')
@@ -1472,7 +1875,7 @@ describe('Opportunité à choix unique (T-65)', () => {
   // Revue du code T-65 (constats 1, 2, 4 et 6).
   const LEVEL = '3 sur 4 : Opérationnel avec accompagnement'
 
-  it('« Non retenu » puis retour à « Retenu » pendant une sauvegarde : l’effacement de l’opportunité part et reste', async () => {
+  it('« Non adéquat » puis retour à « Adéquat » pendant une sauvegarde : l’effacement de l’opportunité part et reste', async () => {
     const slow = deferred()
     let state = evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') })
     const api = mockApi({
@@ -1487,8 +1890,8 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
     fireEvent.click(button(LEVEL))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    fireEvent.click(button(/^Non retenu/))
-    fireEvent.click(button(/^Retenu/))
+    fireEvent.click(button(/^Non adéquat/))
+    fireEvent.click(button(/^Adéquat/))
     expect(pressed(opp('Stage fictif'))).toBe(false)
     state = applyBody(state, { level_technical: 3 })
     await act(async () => slow.resolve(json(200, { data: state, saved_at: 'x', replayed: false })))
@@ -1514,7 +1917,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(await screen.findByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
     fireEvent.click(button(LEVEL))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    const toggle = screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })
+    const toggle = screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' })
     fireEvent.click(toggle)
     fireEvent.click(toggle)
     state = applyBody(state, { level_technical: 3 })
@@ -1551,7 +1954,7 @@ describe('Opportunité à choix unique (T-65)', () => {
         json(200, { data: evaluation({ outcome: 'retenu', level_technical: 3, opportunity: other(3, 'Autre fictive'), opportunity_other: 'Texte autre session' }), saved_at: 'x', replayed: false }),
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: LEVEL }))
+    fireEvent.click(await findButton(LEVEL))
     expect(await screen.findByLabelText('Précisez (facultatif)')).toHaveValue('Texte autre session')
   })
 
@@ -1576,7 +1979,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(pressed(opp('Autre fictive'))).toBe(true)
   })
 
-  it('vrai lot Stage + étiquette refusée, « Non retenu » pendant l’envoi : Stage ne repart pas, « Non retenu » relu', async () => {
+  it('vrai lot Stage + étiquette refusée, « Non adéquat » pendant l’envoi : Stage ne repart pas, « Non adéquat » relu', async () => {
     const first = deferred()
     const lot = deferred()
     let state = evaluation({ outcome: 'retenu' })
@@ -1590,7 +1993,7 @@ describe('Opportunité à choix unique (T-65)', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: LEVEL }))
+    fireEvent.click(await findButton(LEVEL))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     fireEvent.click(opp('Stage fictif'))
     fireEvent.click(button('Curieux'))
@@ -1598,7 +2001,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     await act(async () => first.resolve(json(200, { data: state, saved_at: 'x', replayed: false })))
     await waitFor(() => expect(api.patches()).toHaveLength(2))
     expect(api.patches()[1]).toMatchObject({ opportunity_id: 1, strength_ids: [11] })
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     await act(async () => lot.resolve(json(422, { message: 'Refus.', errors: { strength_ids: ['Étiquette refusée.'] } })))
     await screen.findByText('Étiquette refusée.')
     await waitFor(() => expect(api.patches()).toHaveLength(3))
@@ -1606,7 +2009,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(api.patches().slice(2).some((p) => p.opportunity_id === 1)).toBe(false)
     await waitFor(() => expect(state.outcome).toBe('non_retenu'))
     expect(state.opportunity).toBeNull()
-    expect(pressed(button(/^Non retenu/))).toBe(true)
+    expect(pressed(button(/^Non adéquat/))).toBe(true)
     expect(screen.queryByRole('radio', { name: 'Stage fictif' })).not.toBeInTheDocument()
   })
 
@@ -1638,7 +2041,7 @@ describe('Opportunité à choix unique (T-65)', () => {
   })
 
   // Contre-revue 1 du code T-65 (constats 1 à 3).
-  it('effacement de l’opportunité DÉJÀ parti, retour à « Retenu » : il n’est pas répété (un choix d’une autre session reste)', async () => {
+  it('effacement de l’opportunité DÉJÀ parti, retour à « Adéquat » : il n’est pas répété (un choix d’une autre session reste)', async () => {
     const first = deferred()
     let state = evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') })
     const api = mockApi({
@@ -1651,11 +2054,11 @@ describe('Opportunité à choix unique (T-65)', () => {
     })
     renderAt()
     expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     expect(api.patches()[0]).toMatchObject({ outcome: 'non_retenu', opportunity_id: null })
-    fireEvent.click(button(/^Retenu/))
-    // Le premier lot est appliqué, puis une autre session enregistre « Retenu / Emploi ».
+    fireEvent.click(button(/^Adéquat/))
+    // Le premier lot est appliqué, puis une autre session enregistre « Adéquat / Emploi ».
     const afterFirst = applyBody(state, api.patches()[0])
     state = applyBody(afterFirst, { outcome: 'retenu', opportunity_id: 2 })
     await act(async () => first.resolve(json(200, { data: afterFirst, saved_at: 'x', replayed: false })))
@@ -1680,7 +2083,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     })
     renderAt()
     expect(await screen.findByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
-    const toggle = screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })
+    const toggle = screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' })
     fireEvent.click(toggle)
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     expect(api.patches()[0]).toMatchObject({ followup_requested: false, recruiter_id: null })
@@ -1719,7 +2122,7 @@ describe('Opportunité à choix unique (T-65)', () => {
     return { api, srv }
   }
   const cachedLast = () => lastClient.getQueryData<EvaluationOptions>(['evaluation-options'])?.last_recruiter_id
-  const followupSwitch = () => screen.getByRole('switch', { name: 'Je souhaite un entretien complémentaire' })
+  const followupSwitch = () => screen.getByRole('switch', { name: 'Je souhaite revoir cet apprenant' })
 
   it('recruteur B choisi et confirmé, interrupteur coupé puis rallumé : options relues, B est reproposé', async () => {
     const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }))
@@ -1786,17 +2189,17 @@ describe('Opportunité à choix unique (T-65)', () => {
     return { api, srv, releaseFirst, refuseLot }
   }
 
-  it('effacement de l’opportunité refusé avec son lot, retour à « Retenu » pendant l’envoi : l’effacement repart', async () => {
+  it('effacement de l’opportunité refusé avec son lot, retour à « Adéquat » pendant l’envoi : l’effacement repart', async () => {
     const { api, srv, releaseFirst, refuseLot } = refusedLot(evaluation({ outcome: 'retenu', opportunity: ref(1, 'Stage fictif') }))
     renderAt()
     expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
     fireEvent.click(button(LEVEL))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     fireEvent.click(button('Curieux'))
     await releaseFirst()
     expect(api.patches()[1]).toMatchObject({ outcome: 'non_retenu', opportunity_id: null, strength_ids: [11] })
-    fireEvent.click(button(/^Retenu/))
+    fireEvent.click(button(/^Adéquat/))
     await refuseLot()
     expect(api.patches()[2]).toMatchObject({ outcome: 'retenu', opportunity_id: null })
     await waitFor(() => expect(srv.state.outcome).toBe('retenu'))
@@ -1810,10 +2213,10 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(pressed(await screen.findByRole('radio', { name: 'Stage fictif' }))).toBe(true)
     fireEvent.click(button(LEVEL))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
-    fireEvent.click(button(/^Non retenu/))
+    fireEvent.click(button(/^Non adéquat/))
     fireEvent.click(button('Curieux'))
     await releaseFirst()
-    fireEvent.click(button(/^Retenu/))
+    fireEvent.click(button(/^Adéquat/))
     fireEvent.click(opp('Emploi fictif'))
     await refuseLot()
     expect(api.patches()[2]).toMatchObject({ outcome: 'retenu', opportunity_id: 2 })
@@ -1854,7 +2257,7 @@ describe('Opportunité à choix unique (T-65)', () => {
       },
     })
     renderAt()
-    fireEvent.click(await screen.findByRole('button', { name: LEVEL }))
+    fireEvent.click(await findButton(LEVEL))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     fireEvent.change(screen.getByLabelText('Précisez (facultatif)'), { target: { value: 'Premier texte' } })
     await new Promise((r) => setTimeout(r, 1200))
@@ -1896,7 +2299,7 @@ describe('Réouverture avec les options déjà en mémoire (correction e2e du 18
     await screen.findByText('Aucun événement pour votre entreprise')
     await act(async () => router.navigate('/entreprise/entretien/7', { state: { listUrl: '/entreprise/apprenants' } }))
 
-    fireEvent.click(await screen.findByRole('button', { name: /^À l’étude/ }))
+    fireEvent.click(await findButton(/^À l’étude/))
     await waitFor(() => expect(api.patches()).toHaveLength(1))
     fireEvent.click(opp('Autre fictive'))
     const field = await screen.findByLabelText('Précisez (facultatif)')

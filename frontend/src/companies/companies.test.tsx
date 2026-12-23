@@ -222,7 +222,7 @@ describe('Entreprises', () => {
   it('la CME consulte et saisit les profils recherchés, avec le bandeau, sans gérer les comptes', async () => {
     const calls = mockApi(
       CME,
-      [company(5, 'Gamma', { competences: [{ id: 99, label: 'Cobol', active: false }], recruiters: [{ id: 1, name: 'Rania Recruteuse', email: 'r@example.test', phone: '0600', job_title: null }] })],
+      [company(5, 'Gamma', { competences: [{ id: 99, label: 'Cobol', active: false }], recruiters: [{ id: 1, name: 'Rania Recruteuse', email: 'r@example.test', phone: '0600', job_title: null }, { id: 2, name: null, email: null, phone: '0611111111', job_title: 'RH' }] })],
       (call) => (call.method === 'PUT' ? json(200, { data: company(5, 'Gamma') }) : undefined),
     )
     renderAt('/entreprises')
@@ -234,6 +234,7 @@ describe('Entreprises', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Profils recherchés' }))
     expect(await screen.findByText('À renseigner uniquement avec l’accord de l’entreprise.')).toBeInTheDocument()
+    expect(screen.getByText('0611111111').closest('li')).toHaveTextContent(/^0611111111 · RH$/)
     expect(screen.getByText('Rania Recruteuse')).toBeInTheDocument()
     expect(screen.getByText('(inactive)')).toBeInTheDocument()
 

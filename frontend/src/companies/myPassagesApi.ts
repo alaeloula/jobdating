@@ -131,7 +131,7 @@ export function rankLabel(number: number): string {
   return number === 1 ? '1er entretien' : `${number}e entretien`
 }
 
-/** Suite envisagée et opportunités : « Retenu · Stage fictif », ou « — ». */
+/** Suite envisagée et opportunités : « Adéquat · Stage fictif », ou « — ». */
 export function outcomeText(row: Pick<PassageRow, 'outcome' | 'opportunities'>): string {
   if (!row.outcome) return '—'
   return [row.outcome.label, ...row.opportunities].join(' · ')

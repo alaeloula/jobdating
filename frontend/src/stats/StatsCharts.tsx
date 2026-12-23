@@ -112,7 +112,7 @@ function EvaluationGauge({ d, grown }: { d: Overview; grown: boolean }) {
   const bars = [
     { label: 'Apprenants rencontrés', value: c.learners, text: `${c.learners} / ${c.enrolled_learners}`, max: c.enrolled_learners, color: '#0ea5e9' },
     { label: 'Intéressants', value: c.interested_learners, text: String(c.interested_learners), max: c.enrolled_learners, color: '#f59e0b' },
-    { label: 'Retenus', value: c.retained_learners, text: String(c.retained_learners), max: c.enrolled_learners, color: '#10b981' },
+    { label: 'Adéquats', value: c.retained_learners, text: String(c.retained_learners), max: c.enrolled_learners, color: '#10b981' },
   ]
   return (
     <ChartCard title="Évaluation et intérêt" unit="statut des passages · apprenants distincts">

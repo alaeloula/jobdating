@@ -43,9 +43,9 @@ class Evaluation extends Model
 
     /** Suites envisagées (rubrique 1). */
     public const OUTCOMES = [
-        self::RETAINED => 'Retenu',
+        self::RETAINED => 'Adéquat',
         self::CONSIDERING => 'À l’étude',
-        self::REJECTED => 'Non retenu',
+        self::REJECTED => 'Non adéquat',
     ];
 
     /** Suites qui ouvrent la rubrique 2 « Opportunité envisagée » (RG-EVA-07). */

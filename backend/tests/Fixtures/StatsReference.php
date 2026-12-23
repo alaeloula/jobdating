@@ -30,13 +30,13 @@ use Illuminate\Support\Carbon;
  *
  * E1 (15/12/2026, courant) : X, Y, Z (Z sans passage) ; inscrits A, B, C (sans passage), D (compte
  *   désactivé, sans passage), F (compte supprimé, un passage ANNULÉ seulement), G (RETIRÉ : jamais compté).
- *   p1 A–X 09:00 Évalué, Retenu, Stage + Emploi, technique 4, communication 3, forts Rigueur + Curiosité,
+ *   p1 A–X 09:00 Évalué, Adéquat, Stage + Emploi, technique 4, communication 3, forts Rigueur + Curiosité,
  *      à améliorer Oral, commentaire, entretien complémentaire ;
- *   p2 A–X 10:00 À évaluer, Retenu, Stage (« à évaluer » avec une suite) ;
+ *   p2 A–X 10:00 À évaluer, Adéquat, Stage (« à évaluer » avec une suite) ;
  *   p3 B–X 14:00 Évalué, À l'étude, Emploi, communication 2, à améliorer Oral ;
- *   p4 A–Y 09:30 Évalué, Retenu, technique 2, fort Rigueur ;
- *   c1 F–X 15:00 ANNULÉ (évaluation Non retenu, technique 1 : jamais comptée).
- * E2 (10/12/2025) : X ; inscrits A et D. p5 A–X 11:00 Évalué, Retenu, technique 3.
+ *   p4 A–Y 09:30 Évalué, Adéquat, technique 2, fort Rigueur ;
+ *   c1 F–X 15:00 ANNULÉ (évaluation Non adéquat, technique 1 : jamais comptée).
+ * E2 (10/12/2025) : X ; inscrits A et D. p5 A–X 11:00 Évalué, Adéquat, technique 3.
  * E3 (12/12/2024) : Y ; inscrit C ; aucun passage.
  * CV : seul A en a un.
  */

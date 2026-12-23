@@ -10,9 +10,9 @@ export type LevelField = 'level_technical' | 'level_communication' | 'level_moti
 export type SetField = 'strength_ids' | 'improvement_ids'
 
 export const OUTCOMES: { value: Outcome; label: string; help: string }[] = [
-  { value: 'retenu', label: 'Retenu', help: 'Souhaite poursuivre : entretien suivant, test ou proposition' },
+  { value: 'retenu', label: 'Adéquat', help: 'Souhaite poursuivre : entretien suivant, test ou proposition' },
   { value: 'a_l_etude', label: 'À l’étude', help: 'Profil intéressant, décision après comparaison' },
-  { value: 'non_retenu', label: 'Non retenu', help: 'Pas de suite pour le moment' },
+  { value: 'non_retenu', label: 'Non adéquat', help: 'Pas de suite pour le moment' },
 ]
 
 export const OUTCOMES_WITH_OPPORTUNITIES: Outcome[] = ['retenu', 'a_l_etude']
@@ -40,9 +40,9 @@ export interface RefItem {
 
 export interface Recruiter {
   id: number
-  name: string
-  email: string
-  phone: string
+  name: string | null
+  email: string | null
+  phone: string | null
   job_title: string | null
 }
 
@@ -106,6 +106,31 @@ export function sameValue(a: unknown, b: unknown): boolean {
     return a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i])
   }
   return a === b
+}
+
+/** Rubriques de l'API par bloc : une dépendance ne se sépare jamais de son parent. */
+const BLOCKS: { values: GridField[]; keys: (keyof Evaluation)[] }[] = [
+  { values: ['outcome', 'opportunity_id', 'opportunity_other'], keys: ['outcome', 'opportunity', 'opportunity_other'] },
+  { values: ['followup_requested', 'recruiter_id'], keys: ['followup_requested', 'recruiter'] },
+  { values: ['level_technical'], keys: ['level_technical'] },
+  { values: ['level_communication'], keys: ['level_communication'] },
+  { values: ['level_motivation'], keys: ['level_motivation'] },
+  { values: ['level_fit'], keys: ['level_fit'] },
+  { values: ['comment'], keys: ['comment'] },
+  { values: ['strength_ids'], keys: ['strengths'] },
+  { values: ['improvement_ids'], keys: ['improvements'] },
+]
+
+/**
+ * Lecture `read` dont la réponse peut dater d'avant une sauvegarde confirmée entre-temps : les blocs changés par
+ * cette sauvegarde (`before` → `now`) sont gardés, tout le reste vient de la lecture (autre session comprise).
+ */
+export function keepConfirmed(read: Evaluation | null, before: Evaluation | null, now: Evaluation | null): Evaluation | null {
+  if (now === null) return read
+  const [was, is] = [valuesOf(before), valuesOf(now)]
+  const kept = BLOCKS.filter((b) => b.values.some((f) => !sameValue(was[f], is[f]))).flatMap((b) => b.keys)
+  if (kept.length === 0) return read
+  return { ...(read ?? now), ...Object.fromEntries(kept.map((key) => [key, now[key]])) }
 }
 
 export interface EvaluationOptions {

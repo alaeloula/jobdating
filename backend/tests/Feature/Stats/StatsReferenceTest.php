@@ -47,9 +47,9 @@ class StatsReferenceTest extends StatsTestCase
         ], $json['counters']);
 
         self::assertSame([
-            ['key' => 'retenu', 'label' => 'Retenu', 'passages' => 4],
+            ['key' => 'retenu', 'label' => 'Adéquat', 'passages' => 4],
             ['key' => 'a_l_etude', 'label' => 'À l’étude', 'passages' => 1],
-            ['key' => 'non_retenu', 'label' => 'Non retenu', 'passages' => 0],
+            ['key' => 'non_retenu', 'label' => 'Non adéquat', 'passages' => 0],
             ['key' => 'none', 'label' => 'Non renseignée', 'passages' => 0],
         ], $json['outcomes']);
 
@@ -175,7 +175,7 @@ class StatsReferenceTest extends StatsTestCase
 
         $p1 = $json['passages'][1];
         self::assertValues([
-            'status' => 'evalue', 'outcome' => 'retenu', 'outcome_label' => 'Retenu',
+            'status' => 'evalue', 'outcome' => 'retenu', 'outcome_label' => 'Adéquat',
             'opportunities' => ['Stage fictif'],
             'strengths' => ['Curiosité fictive', 'Rigueur fictive'], 'improvements' => ['Oral fictif'],
             'comment' => 'Commentaire fictif', 'followup_requested' => true,

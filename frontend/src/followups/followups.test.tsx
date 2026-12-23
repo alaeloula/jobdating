@@ -32,7 +32,7 @@ function row(id: number, extra: Partial<FollowUpRow> = {}): FollowUpRow {
     id, event: { id: 1, name: 'JobDating 2026/2027' }, started_at: '2026-12-15T09:00:00+00:00', cancelled: false,
     learner: { id: id + 100, first_name: `Prénom ${id}`, last_name: 'Fictif', filiere: 'JAV', campus: 'Campus Nord' },
     company: { id: 10, name: 'Entreprise X fictive' },
-    day_choice: { value: 'retenu', label: 'Retenu' },
+    day_choice: { value: 'retenu', label: 'Adéquat' },
     // Entretien demandé SANS recruteur (décision 15) : contact de l'entreprise seulement.
     followup: { requested: true, recruiter: null, company_contact: { name: 'Contact RH fictif', email: 'rh@example.test' } },
     status: { value: 'en_cours', label: 'En cours' }, opportunity_type: null, revision: 0, status_updated_at: null,
@@ -60,7 +60,7 @@ function detail(extra: Partial<FollowUpDetailResponse> = {}): FollowUpDetailResp
   const { comments: _c, ...base } = row(1)
   return {
     ...base,
-    evaluation: { outcome: 'retenu', outcome_label: 'Retenu', opportunities: ['Stage fictif'], levels: [{ key: 'level_technical', label: 'Compétences techniques', value: 4, value_label: 'Autonome' }], strengths: ['Rigueur fictive'], improvements: [], comment: null },
+    evaluation: { outcome: 'retenu', outcome_label: 'Adéquat', opportunities: ['Stage fictif'], levels: [{ key: 'level_technical', label: 'Compétences techniques', value: 4, value_label: 'Autonome' }], strengths: ['Rigueur fictive'], improvements: [], comment: null },
     last_saved: { by: 'Compte entreprise fictif', at: '2026-12-15T09:20:00+00:00' },
     history: [],
     comments: [comment(5), comment(4, { author: 'Autre CME', mine: false, can_edit: false, body: 'Avis d’une collègue.' })],
@@ -211,6 +211,25 @@ describe('écran « Suivi des passages »', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(address(router)).toBe('/suivi-passages')
     expect(screen.getByRole('button', { name: 'Prénom 1 Fictif' })).toHaveFocus()
+  })
+
+  it('recruteur aux informations facultatives (T-67) : jamais sans texte ; contact de l’entreprise s’il est injoignable', async () => {
+    const contact = { name: 'Contact RH fictif', email: 'rh@example.test' }
+    const only = (extra: object) => ({ name: null, job_title: null, email: null, phone: null, ...extra })
+    const cases = [
+      { recruiter: only({ phone: '0600000000' }), shown: '0600000000', contact: null },
+      { recruiter: only({ name: 'Recruteur Fictif', job_title: 'RH' }), shown: 'Recruteur Fictif', contact },
+    ]
+    for (const c of cases) {
+      const followup = { requested: true, recruiter: c.recruiter, company_contact: c.contact }
+      mockApi({ 'GET /follow-ups': () => json(200, { ...list(), data: [row(1, { followup })] }), 'GET /follow-ups/1': () => json(200, { data: detail({ followup }) }) })
+      renderAt('/suivi-passages?passage=1')
+      const dialog = await screen.findByRole('dialog', { name: 'Suivi du passage' })
+      expect(await within(dialog).findByText(/Demandé · Recruteur :/)).toHaveTextContent(`Demandé · Recruteur : ${c.shown}`)
+      expect(within(dialog).queryByText(/Contact de l’entreprise : Contact RH fictif · rh@example\.test/) !== null).toBe(c.contact !== null)
+      expect(screen.getAllByText(c.shown).length).toBeGreaterThan(1)
+      cleanup()
+    }
   })
 
   it('statut : type final exigé pour « Concluant », envoi de la révision et du statut affichés, puis relectures', async () => {

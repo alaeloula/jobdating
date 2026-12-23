@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { ApiError } from '../lib/api'
+import { recruiterJob, recruiterName } from '../lib/recruiter'
 import {
   addRecruiter,
   COMMENT_MAX,
@@ -17,36 +19,52 @@ import {
   type RefItem,
   type SavedLabels,
 } from './evaluationApi'
-import type { AutosaveStatus, Resync } from './useEvaluationAutosave'
-import { AlertGlyph, CheckGlyph, PlusGlyph, Spinner } from './ui'
+import type { AutosaveStatus, Refusal, Resync } from './useEvaluationAutosave'
+import { placeUnder, useKeyboardArea } from './useKeyboardArea'
+import { AlertGlyph, CheckGlyph, ChevronGlyph, PlusGlyph, Spinner } from './ui'
 
-/** Couleurs du verdict (récapitulatif et cartes). */
-const OUTCOME_TONE: Record<Outcome, { badge: string; card: string; text: string }> = {
-  retenu: { badge: 'bg-emerald-600 text-white', card: 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-200', text: 'text-emerald-900' },
-  a_l_etude: { badge: 'bg-amber-500 text-white', card: 'border-amber-500 bg-amber-50 ring-2 ring-amber-200', text: 'text-amber-900' },
-  non_retenu: { badge: 'bg-slate-600 text-white', card: 'border-slate-500 bg-slate-100 ring-2 ring-slate-200', text: 'text-slate-900' },
+/** Couleurs de la décision. */
+const OUTCOME_TONE: Record<Outcome, string> = {
+  retenu: 'border-emerald-500 bg-emerald-50 text-emerald-900 ring-2 ring-emerald-200',
+  a_l_etude: 'border-amber-500 bg-amber-50 text-amber-900 ring-2 ring-amber-200',
+  non_retenu: 'border-slate-500 bg-slate-100 text-slate-900 ring-2 ring-slate-300',
 }
 
-const SECTIONS = [
-  { id: 'suite', label: 'Suite' },
-  { id: 'opportunite', label: 'Opportunité' },
-  { id: 'appreciation', label: 'Appréciation' },
-  { id: 'points', label: 'Points' },
-  { id: 'commentaire', label: 'Commentaire' },
-  { id: 'complementaire', label: 'Entretien compl.' },
-] as const
+/** Rubriques repliées dans « Plus de détails » (T-67). */
+const DETAIL_FIELDS: readonly GridField[] = [...CRITERIA.map((c) => c.field), 'strength_ids', 'improvement_ids']
 
-type SectionId = (typeof SECTIONS)[number]['id']
+/** Rubriques dont un refus est rappelé dans la zone toujours visible, dans l'ordre de l'écran. */
+const REFUSABLE: { field: GridField; label: string }[] = [
+  { field: 'comment', label: 'Commentaire' },
+  { field: 'followup_requested', label: 'Je souhaite revoir cet apprenant' },
+  { field: 'recruiter_id', label: 'Recruteur à recontacter' },
+  ...CRITERIA.map((c) => ({ field: c.field, label: c.label })),
+  { field: 'strength_ids', label: 'Points forts' },
+  { field: 'improvement_ids', label: 'Points à améliorer' },
+]
+
+/**
+ * Valeurs proposées : en cours de lecture, lues, lues mais relecture en échec (peut-être plus à jour), ou jamais
+ * lues (échec, jamais confondu avec une liste vide).
+ */
+export type OptionsState = 'loading' | 'ready' | 'stale' | 'error'
+const EMPTY_LIST: Record<OptionsState, string> = { loading: 'Chargement des choix…', ready: 'Aucune valeur proposée.', stale: 'Aucune valeur proposée.', error: 'Choix non chargés.' }
 
 export interface GridProps {
   values: GridValues
   errors: Partial<Record<GridField, string>>
   options: EvaluationOptions | undefined
+  optionsState: OptionsState
+  onRetryOptions: () => void
+  /** Dernier refus du serveur : ouvre « Plus de détails » s'il s'y trouve. */
+  refusal?: Refusal | null
   /** Libellés des valeurs déjà choisies, même désactivées depuis (carnet tenu par l'écran). */
   saved: SavedLabels | null
   status: AutosaveStatus
   /** Grille figée (finalisation, fermeture) : aucun choix possible. */
   disabled: boolean
+  /** Consultation (après le jour J) : aucun état de sauvegarde à afficher. */
+  readOnly?: boolean
   set: <K extends GridField>(field: K, value: GridValues[K]) => void
   setComment: (text: string) => void
   /** Texte de l'opportunité « Autre » (T-65). */
@@ -55,36 +73,20 @@ export interface GridProps {
   /** Resynchronisation du groupe suite / opportunité après un refus (règle simple, T-65). */
   resync?: Resync
   onRetryResync?: () => void
-  startedAt: string
   /** Recruteur enregistré dans l'évaluation (gardé dans la liste même si les options ne le contiennent pas). */
   savedRecruiter?: Recruiter | null
 }
 
-/** Rubrique remplie (pastilles du sommaire). */
-function filled(id: SectionId, v: GridValues): 'done' | 'partial' | 'empty' {
-  switch (id) {
-    case 'suite':
-      return v.outcome ? 'done' : 'empty'
-    case 'opportunite':
-      return v.opportunity_id !== null ? 'done' : 'empty'
-    case 'appreciation': {
-      const n = CRITERIA.filter((c) => v[c.field] !== null).length
-      return n === 4 ? 'done' : n > 0 ? 'partial' : 'empty'
-    }
-    case 'points':
-      return v.strength_ids.length + v.improvement_ids.length > 0 ? 'done' : 'empty'
-    case 'commentaire':
-      return v.comment.trim() ? 'done' : 'empty'
-    case 'complementaire':
-      return v.followup_requested ? 'done' : 'empty'
-  }
+/** Nombre de choix faits dans « Plus de détails » : niveaux, points forts et points à améliorer. */
+function detailCount(v: GridValues): number {
+  return CRITERIA.filter((c) => v[c.field] !== null).length + v.strength_ids.length + v.improvement_ids.length
 }
 
-/** Liste proposée : valeurs actives + valeurs déjà choisies devenues inactives (affichées « désactivée »). */
+/** Liste proposée : valeurs actives + valeurs déjà choisies devenues inactives (« désactivée », jamais dit avant d'avoir lu la liste). */
 function choices(active: RefItem[] | undefined, saved: RefItem[] | undefined, selected: number[]): RefItem[] {
   const list = (active ?? []).map((i) => ({ ...i, active: true }))
   for (const item of saved ?? []) {
-    if (selected.includes(item.id) && !list.some((i) => i.id === item.id)) list.push({ ...item, active: false })
+    if (selected.includes(item.id) && !list.some((i) => i.id === item.id)) list.push({ ...item, active: active === undefined })
   }
   return list
 }
@@ -98,54 +100,17 @@ function toggle(ids: number[], id: number): number[] {
   return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]
 }
 
-// ------------------------------------------------------------------ Récapitulatif vivant (modèle B)
+// ------------------------------------------------------------------ État de la sauvegarde
 
-export function EvaluationRecap({ values, options, saved, status, startedAt, hhmm }: Pick<GridProps, 'values' | 'options' | 'saved' | 'status' | 'startedAt'> & { hhmm: (iso: string) => string }) {
-  const chosen = chosenOpportunity(options, saved, values.opportunity_id)
-  const opp = chosen ? [{ ...chosen, label: chosen.is_other && values.opportunity_other.trim() ? `${chosen.label} : ${values.opportunity_other.trim()}` : chosen.label }] : []
-  const outcome = OUTCOMES.find((o) => o.value === values.outcome)
-  return (
-    <div
-      className={`flex flex-wrap items-center gap-2 rounded-2xl border bg-white px-3 py-2 shadow-sm transition-colors ${
-        values.outcome ? OUTCOME_TONE[values.outcome].card.replace('ring-2', 'ring-0') : 'border-slate-200'
-      }`}
-      aria-label="Récapitulatif de l’évaluation"
-      role="group"
-    >
-      {outcome ? (
-        <span className={`rounded-lg px-2.5 py-1 text-xs font-bold uppercase tracking-wide ${OUTCOME_TONE[outcome.value].badge}`}>{outcome.label}</span>
-      ) : (
-        <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-500">Suite non renseignée</span>
-      )}
-      {opp.map((o) => (
-        <span key={o.id} className="max-w-[16rem] truncate rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-200" title={o.label}>
-          {o.label}
-        </span>
-      ))}
-      <span className="flex h-5 items-end gap-0.5" aria-label={`Niveaux : ${CRITERIA.map((c) => values[c.field] ?? '–').join(', ')}`} role="img">
-        {CRITERIA.map((c) => {
-          const v = values[c.field]
-          return <span key={c.field} className={`w-1.5 rounded-sm ${v ? 'bg-indigo-600' : 'bg-slate-300'}`} style={{ height: `${v ? 25 * v : 20}%` }} />
-        })}
-      </span>
-      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200" title="Points forts">
-        {values.strength_ids.length} fort{values.strength_ids.length > 1 ? 's' : ''}
-      </span>
-      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-200" title="Points à améliorer">
-        {values.improvement_ids.length} à améliorer
-      </span>
-      <SaveIndicator status={status} startedAt={hhmm(startedAt)} />
-    </div>
-  )
-}
-
-function SaveIndicator({ status, startedAt }: { status: AutosaveStatus; startedAt: string }) {
+/** `refused` : un choix refusé reste à corriger ; tout n'est donc pas enregistré. */
+function SaveIndicator({ status, refused }: { status: AutosaveStatus; refused: boolean }) {
   const content = {
-    saved: { cls: 'text-emerald-800', text: `Enregistré à ${startedAt} · modifications sauvegardées`, icon: <CheckGlyph className="h-3.5 w-3.5" /> },
+    refused: { cls: 'text-red-700', text: 'Choix refusé', icon: <AlertGlyph className="h-3.5 w-3.5" /> },
+    saved: { cls: 'text-emerald-800', text: 'Enregistré automatiquement', icon: <CheckGlyph className="h-3.5 w-3.5" /> },
     saving: { cls: 'text-slate-600', text: 'Sauvegarde…', icon: <Spinner className="h-3.5 w-3.5" /> },
     retrying: { cls: 'text-amber-800', text: 'Non sauvegardé, nouvelle tentative…', icon: <AlertGlyph className="h-3.5 w-3.5" /> },
     closed: { cls: 'text-slate-600', text: 'Sauvegarde arrêtée', icon: <AlertGlyph className="h-3.5 w-3.5" /> },
-  }[status]
+  }[refused && status === 'saved' ? 'refused' : status]
   return (
     <span role="status" className={`ml-auto inline-flex items-center gap-1 text-xs font-medium ${content.cls}`}>
       {content.icon}
@@ -154,137 +119,232 @@ function SaveIndicator({ status, startedAt }: { status: AutosaveStatus; startedA
   )
 }
 
-// ------------------------------------------------------------------ Sommaire en pastilles (modèle C)
-
-export function RubricPills({ values }: { values: GridValues }) {
-  const go = (id: string) => document.getElementById(`rubrique-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+/** Rappel des refus dans la zone toujours visible, avec l'accès au champ (revue du code T-67, constat 2). */
+function RefusalNotice({ fields, onShow }: { fields: typeof REFUSABLE; onShow: (field: GridField) => void }) {
+  if (fields.length === 0) return null
   return (
-    <nav aria-label="Rubriques de l’évaluation" className="flex flex-wrap gap-1.5">
-      {SECTIONS.map((s, i) => {
-        if (s.id === 'opportunite' && !(values.outcome && OUTCOMES_WITH_OPPORTUNITIES.includes(values.outcome))) return null
-        const state = filled(s.id, values)
-        return (
-          <button
-            key={s.id}
-            type="button"
-            onClick={() => go(s.id)}
-            className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 transition ${
-              state === 'done' ? 'bg-emerald-50 text-emerald-800 ring-emerald-200' : state === 'partial' ? 'bg-indigo-50 text-indigo-800 ring-indigo-200' : 'bg-white text-slate-600 ring-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {state === 'done' ? <CheckGlyph className="h-3 w-3" /> : <span aria-hidden="true">{i + 1}.</span>}
-            {s.label}
-            <span className="sr-only">{state === 'done' ? ' : renseignée' : state === 'partial' ? ' : en partie' : ' : vide'}</span>
-          </button>
-        )
-      })}
-    </nav>
+    <div role="status" className="mt-2 flex items-center gap-2 rounded-lg bg-red-50 px-3 py-1.5 text-sm text-red-800 ring-1 ring-red-200">
+      <AlertGlyph className="h-4 w-4 shrink-0" />
+      <span className="min-w-0 flex-1">Non enregistré : {fields.map((f) => f.label).join(', ')}.</span>
+      <button
+        type="button"
+        aria-label={`Voir : ${fields[0].label}`}
+        onClick={() => onShow(fields[0].field)}
+        className="min-h-8 shrink-0 cursor-pointer rounded-lg bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-200"
+      >
+        Voir
+      </button>
+    </div>
   )
 }
 
 // ------------------------------------------------------------------ Grille
 
+/**
+ * Grille allégée (T-67, maquette `docs/maquettes/T-67-evaluation.png`) : la décision reste visible pendant le
+ * défilement ; opportunité, commentaire et « Je souhaite revoir cet apprenant » dessous ; appréciation et
+ * points cités repliés dans « Plus de détails ».
+ */
 export default function EvaluationGrid(props: GridProps) {
-  const { values, errors, options, saved, disabled, set, setComment, flushComment, setOther, resync, onRetryResync } = props
+  const { values, errors, options, optionsState, onRetryOptions, saved, status, disabled, readOnly, set, setComment, flushComment, setOther, resync, onRetryResync, refusal } = props
   const showOpportunities = values.outcome !== null && OUTCOMES_WITH_OPPORTUNITIES.includes(values.outcome)
+  // Groupe décision / opportunité désactivé pendant sa resynchronisation (règle simple, T-65).
   const resyncing = resync === 'reading' || resync === 'failed'
-  return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-3">
-      <legend className="sr-only">Grille d’évaluation (tous les champs sont facultatifs)</legend>
 
-      <Section id="suite" title="1. Suite envisagée" hint="Tous les champs sont facultatifs" error={errors.outcome}>
-        <ResyncNotice resync={resync} onRetry={onRetryResync} />
-        {/* Groupe suite / opportunité désactivé pendant sa resynchronisation (règle simple, T-65). */}
-        <fieldset disabled={resyncing} className="min-w-0">
-        <div role="group" aria-label="Suite envisagée" className="grid gap-2 sm:grid-cols-3">
-          {OUTCOMES.map((o) => {
-            const on = values.outcome === o.value
-            return (
-              <button
-                key={o.value}
-                type="button"
-                aria-pressed={on}
-                onClick={() => set('outcome', on ? null : o.value)}
-                className={`cursor-pointer rounded-xl border px-3 py-2.5 text-left transition active:scale-[0.98] disabled:cursor-not-allowed ${
-                  on ? OUTCOME_TONE[o.value].card : 'border-slate-200 bg-white hover:border-slate-400'
-                }`}
-              >
-                <span className={`flex items-center gap-2 font-bold ${on ? OUTCOME_TONE[o.value].text : 'text-slate-900'}`}>
-                  <span aria-hidden="true" className={`flex h-4 w-4 items-center justify-center rounded-full border-2 ${on ? 'border-current' : 'border-slate-300'}`}>
-                    {on && <span className="h-2 w-2 rounded-full bg-current" />}
-                  </span>
-                  {o.label}
-                </span>
-                <span className="mt-0.5 block text-xs text-slate-600">{o.help}</span>
-              </button>
-            )
-          })}
-        </div>
-        {showOpportunities && (
-          <div id="rubrique-opportunite" className="mt-3 scroll-mt-24">
-            <p className="mb-1.5 text-sm font-semibold text-slate-800">
-              2. Opportunité envisagée <span className="text-xs font-normal text-slate-500">· un seul choix</span>
-            </p>
-            <OpportunityRadios
-              items={choices(options?.opportunities, saved?.opportunities, values.opportunity_id === null ? [] : [values.opportunity_id])}
-              selected={values.opportunity_id}
-              onChange={(id) => set('opportunity_id', id)}
-            />
-            <FieldError message={errors.opportunity_id} />
-            {chosenOpportunity(options, saved, values.opportunity_id)?.is_other && (
-              <OtherText value={values.opportunity_other} onChange={(t) => setOther?.(t)} onBlur={flushComment} error={errors.opportunity_other} />
-            )}
+  const root = useRef<HTMLDivElement>(null)
+  const decision = useRef<HTMLDivElement>(null)
+  const refused = REFUSABLE.filter((f) => errors[f.field] !== undefined)
+  // « Plus de détails » : replié à l'ouverture, ouvert par CHAQUE nouveau refus d'une de ses rubriques.
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [refusalSeen, setRefusalSeen] = useState(refusal?.id)
+  if (refusal?.id !== refusalSeen) {
+    setRefusalSeen(refusal?.id)
+    if (refusal?.fields.some((f) => DETAIL_FIELDS.includes(f))) setDetailsOpen(true)
+  }
+  /** « Voir » : ouvre les détails au besoin, puis place le champ refusé sous la décision, avec le focus. */
+  const show = (field: GridField) => {
+    if (DETAIL_FIELDS.includes(field)) flushSync(() => setDetailsOpen(true))
+    const boxOf = (name: GridField) => root.current?.querySelector(`[data-rubrique="${name}"]`)
+    // Recruteur refusé et demande coupée ailleurs : la liste n'est plus là, l'interrupteur la remplace.
+    const box = boxOf(field) ?? (field === 'recruiter_id' ? boxOf('followup_requested') : null)
+    if (!box) return
+    const target = box.querySelector<HTMLElement>('[aria-pressed="true"], :checked') ?? box.querySelector<HTMLElement>('button, input, textarea')
+    target?.focus({ preventScroll: true })
+    placeUnder(decision.current, box)
+  }
+
+  useKeyboardArea(root, decision)
+
+  return (
+    <div ref={root} role="group" aria-label="Grille d’évaluation (tous les champs sont facultatifs)" className="space-y-3">
+      {/* Fixe sous les onglets « CV | Évaluation » du téléphone, en haut de la colonne sur ordinateur. */}
+      <div ref={decision} className="sticky top-[calc(var(--haut-visible,0px)+3.25rem)] z-10 bg-slate-100 pb-1 in-data-clavier:top-(--haut-visible) lg:top-0">
+        <section aria-labelledby="titre-suite" className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200 sm:p-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h3 id="titre-suite" className="font-bold text-slate-900">
+              Décision
+            </h3>
+            {!readOnly && <SaveIndicator status={status} refused={refused.length > 0} />}
+          </div>
+          <ResyncNotice resync={resync} onRetry={onRetryResync} />
+          <fieldset disabled={disabled || resyncing} className="min-w-0">
+            <div role="group" aria-labelledby="titre-suite" className="grid grid-cols-3 gap-1.5 sm:gap-2">
+              {OUTCOMES.map((o) => {
+                const on = values.outcome === o.value
+                return (
+                  <button
+                    key={o.value}
+                    type="button"
+                    aria-pressed={on}
+                    title={o.help}
+                    onClick={() => set('outcome', on ? null : o.value)}
+                    className={`flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border px-1 text-sm font-bold transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300 disabled:cursor-not-allowed sm:text-base ${
+                      on ? OUTCOME_TONE[o.value] : 'border-slate-300 bg-white text-slate-700 hover:border-slate-500'
+                    }`}
+                  >
+                    <span aria-hidden="true" className={`hidden h-4 w-4 items-center justify-center rounded-full border-2 sm:flex ${on ? 'border-current' : 'border-slate-300'}`}>
+                      {on && <span className="h-2 w-2 rounded-full bg-current" />}
+                    </span>
+                    {o.label}
+                    <span className="sr-only"> : {o.help}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </fieldset>
+          <FieldError message={errors.outcome} />
+          <RefusalNotice fields={refused} onShow={show} />
+        </section>
+      </div>
+
+      {/* Marges de défilement : au clavier, un champ n'est jamais caché sous la décision ni sous la barre du bas. */}
+      <div
+        className="space-y-3 [&_:is(button,input,textarea)]:scroll-mb-48 [&_:is(button,input,textarea)]:scroll-mt-44 md:[&_:is(button,input,textarea)]:scroll-mb-44 lg:[&_:is(button,input,textarea)]:scroll-mt-32"
+      >
+        {(optionsState === 'error' || optionsState === 'stale') && !readOnly && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+            <AlertGlyph className="h-4 w-4 shrink-0" />
+            <span className="min-w-0 flex-1">
+              {optionsState === 'error'
+                ? 'Les choix proposés (opportunités, points forts, points à améliorer, recruteurs) n’ont pas pu être chargés.'
+                : 'Les choix proposés ne sont peut-être plus à jour.'}
+            </span>
+            <button type="button" onClick={onRetryOptions} className="min-h-9 cursor-pointer rounded-lg bg-amber-700 px-3 text-xs font-semibold text-white hover:bg-amber-800">
+              Recharger les choix
+            </button>
           </div>
         )}
-        </fieldset>
-      </Section>
+        {showOpportunities && (
+          <Section id="opportunite" title="Opportunité envisagée" hint="Un seul choix">
+            <fieldset disabled={disabled || resyncing} className="min-w-0">
+              <OpportunityRadios
+                items={choices(options?.opportunities, saved?.opportunities, values.opportunity_id === null ? [] : [values.opportunity_id])}
+                empty={EMPTY_LIST[optionsState]}
+                selected={values.opportunity_id}
+                onChange={(id) => set('opportunity_id', id)}
+              />
+              <FieldError message={errors.opportunity_id} />
+              {chosenOpportunity(options, saved, values.opportunity_id)?.is_other && (
+                <OtherText value={values.opportunity_other} onChange={(t) => setOther?.(t)} onBlur={flushComment} error={errors.opportunity_other} />
+              )}
+            </fieldset>
+          </Section>
+        )}
 
-      <div className="grid gap-3 2xl:grid-cols-2">
-        <Section id="appreciation" title="3. Appréciation" hint="4 niveaux, du plus faible au plus fort">
-          <div className="space-y-3">
-            {CRITERIA.map((c) => (
-              <LevelBar key={c.field} criterion={c} value={values[c.field]} error={errors[c.field]} onChange={(v) => set(c.field, v)} />
-            ))}
-          </div>
-        </Section>
-
-        <Section id="points" title="4. Points forts et points à améliorer">
-          <p className="mb-1.5 text-xs font-bold uppercase tracking-wide text-emerald-800">Points forts</p>
-          <Chips label="Points forts" items={choices(options?.strengths, saved?.strengths, values.strength_ids)} selected={values.strength_ids} tone="emerald" onToggle={(id) => set('strength_ids', toggle(values.strength_ids, id))} />
-          <FieldError message={errors.strength_ids} />
-          <p className="mb-1.5 mt-3 text-xs font-bold uppercase tracking-wide text-amber-800">À améliorer</p>
-          <Chips label="Points à améliorer" items={choices(options?.improvements, saved?.improvements, values.improvement_ids)} selected={values.improvement_ids} tone="amber" onToggle={(id) => set('improvement_ids', toggle(values.improvement_ids, id))} />
-          <FieldError message={errors.improvement_ids} />
-        </Section>
-
-        <Section id="commentaire" title="5. Commentaire" error={errors.comment}>
-          <label className="sr-only" htmlFor="evaluation-commentaire">
-            Commentaire
-          </label>
+        <Section id="commentaire" title="Commentaire" error={errors.comment} region={false} field="comment">
+          {/* Écran tactile : 16 px au moins, sinon l'iPhone zoome sur le champ et la décision sort de l'écran. */}
           <textarea
-            id="evaluation-commentaire"
+            aria-labelledby="titre-commentaire"
             value={values.comment}
             maxLength={COMMENT_MAX}
             rows={3}
+            disabled={disabled}
             onChange={(e) => setComment(e.target.value)}
             onBlur={flushComment}
-            placeholder="Ce que vous voulez retenir de cet échange…"
-            className="w-full resize-y rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"
+            placeholder="En une phrase : ce que vous voulez retenir…"
+            className="w-full resize-y rounded-xl border border-slate-300 px-3 py-2 text-sm pointer-coarse:text-base focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100 disabled:bg-slate-50"
           />
           <p className="mt-1 text-right text-xs text-slate-500">
             {values.comment.length} / {COMMENT_MAX.toLocaleString('fr-FR')}
           </p>
         </Section>
 
-        <Followup {...props} />
+        <fieldset disabled={disabled} className="min-w-0">
+          <Followup {...props} />
+        </fieldset>
+
+        <Details {...props} open={detailsOpen} onToggle={() => setDetailsOpen((v) => !v)} />
       </div>
-    </fieldset>
+    </div>
   )
 }
 
-function Section({ id, title, hint, error, children }: { id: SectionId; title: string; hint?: string; error?: string; children: ReactNode }) {
+/**
+ * « Plus de détails » (facultatif) : replié à l'ouverture, avec le nombre de choix faits. Le bouton reste utilisable quand la grille est figée ou en lecture seule :
+ * les détails se consultent toujours.
+ */
+function Details({ values, errors, options, optionsState, saved, disabled, set, open, onToggle }: GridProps & { open: boolean; onToggle: () => void }) {
+  const contentId = useId()
+  const refused = DETAIL_FIELDS.some((f) => errors[f] !== undefined)
+  const count = detailCount(values)
   return (
-    <section id={`rubrique-${id}`} aria-labelledby={`titre-${id}`} className="scroll-mt-24 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+    <section aria-labelledby={`${contentId}-titre`} className={`rounded-2xl ring-1 transition-colors ${open ? 'bg-white shadow-sm ring-slate-200' : 'bg-slate-50 ring-slate-300'}`}>
+      <h3>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={open ? contentId : undefined}
+          onClick={onToggle}
+          className="flex min-h-14 w-full cursor-pointer items-center gap-2 rounded-2xl px-4 py-2 text-left transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200"
+        >
+          <span id={`${contentId}-titre`} className="font-bold text-slate-900">
+            Plus de détails
+          </span>
+          {refused ? (
+            <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700 ring-1 ring-red-200">À corriger</span>
+          ) : count > 0 ? (
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-200">
+              {count} renseigné{count > 1 ? 's' : ''}
+            </span>
+          ) : (
+            <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-600">facultatif</span>
+          )}
+          <span className="hidden min-w-0 truncate text-xs text-slate-500 sm:inline">Appréciation, points forts, points à améliorer</span>
+          <ChevronGlyph className={`ml-auto h-5 w-5 shrink-0 text-slate-500 motion-safe:transition-transform ${open ? '-rotate-90' : 'rotate-90'}`} />
+        </button>
+      </h3>
+      {open && (
+        <div id={contentId} className="px-4 pb-4 pt-1 motion-safe:animate-fade-in">
+          <fieldset disabled={disabled} className="min-w-0 space-y-5">
+            <div className="space-y-3">
+              <h4 className="font-semibold text-slate-900">
+                Appréciation <span className="text-xs font-normal text-slate-500">· 4 niveaux, du plus faible au plus fort</span>
+              </h4>
+              {CRITERIA.map((c) => (
+                <LevelBar key={c.field} criterion={c} value={values[c.field]} error={errors[c.field]} onChange={(v) => set(c.field, v)} />
+              ))}
+            </div>
+            <div data-rubrique="strength_ids">
+              <h4 className="mb-1.5 font-semibold text-slate-900">Points forts</h4>
+              <Chips label="Points forts" empty={EMPTY_LIST[optionsState]} items={choices(options?.strengths, saved?.strengths, values.strength_ids)} selected={values.strength_ids} tone="emerald" onToggle={(id) => set('strength_ids', toggle(values.strength_ids, id))} />
+              <FieldError message={errors.strength_ids} />
+            </div>
+            <div data-rubrique="improvement_ids">
+              <h4 className="mb-1.5 font-semibold text-slate-900">Points à améliorer</h4>
+              <Chips label="Points à améliorer" empty={EMPTY_LIST[optionsState]} items={choices(options?.improvements, saved?.improvements, values.improvement_ids)} selected={values.improvement_ids} tone="amber" onToggle={(id) => set('improvement_ids', toggle(values.improvement_ids, id))} />
+              <FieldError message={errors.improvement_ids} />
+            </div>
+          </fieldset>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** `region` : faux quand le titre nomme déjà le seul champ de la rubrique (pas deux éléments du même nom). */
+function Section({ id, title, hint, error, region = true, field, children }: { id: string; title: string; hint?: string; error?: string; region?: boolean; field?: GridField; children: ReactNode }) {
+  return (
+    <section aria-labelledby={region ? `titre-${id}` : undefined} data-rubrique={field} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h3 id={`titre-${id}`} className="font-bold text-slate-900">
           {title}
@@ -312,8 +372,8 @@ function FieldError({ message }: { message?: string }) {
  * (champ facultatif, comme les niveaux). Les flèches choisissent la pastille atteinte et y placent le focus,
  * comme un groupe radio natif (revue du code T-65, constat 4) ; de la dernière, on revient à la première.
  */
-function OpportunityRadios({ items, selected, onChange }: { items: RefItem[]; selected: number | null; onChange: (id: number | null) => void }) {
-  if (items.length === 0) return <p className="text-sm text-slate-500">Aucune valeur proposée.</p>
+function OpportunityRadios({ items, empty, selected, onChange }: { items: RefItem[]; empty: string; selected: number | null; onChange: (id: number | null) => void }) {
+  if (items.length === 0) return <p className="text-sm text-slate-500">{empty}</p>
   const move = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
     if (step === 0) return
@@ -368,7 +428,7 @@ function OtherText({ value, onChange, onBlur, error }: { value: string; onChange
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
         placeholder="Mission de 3 mois"
-        className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+        className="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm pointer-coarse:text-base focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
       />
       <p className="mt-0.5 text-right text-xs text-slate-500">
         {value.length} / {OPPORTUNITY_OTHER_MAX}
@@ -384,13 +444,13 @@ function ResyncNotice({ resync, onRetry }: { resync?: Resync; onRetry?: () => vo
   if (resync === 'restored')
     return (
       <p role="status" className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
-        Les valeurs enregistrées de la suite et de l’opportunité ont été rétablies : vérifiez-les.
+        Les valeurs enregistrées de la décision et de l’opportunité ont été rétablies : vérifiez-les.
       </p>
     )
   return (
     <div role="alert" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
       <AlertGlyph className="h-4 w-4 shrink-0" />
-      <span className="min-w-0 flex-1">Les modifications de la suite, de l’opportunité et de son texte n’ont pas été enregistrées.</span>
+      <span className="min-w-0 flex-1">Les modifications de la décision, de l’opportunité et de son texte n’ont pas été enregistrées.</span>
       {resync === 'reading' ? (
         <span className="inline-flex items-center gap-1 text-xs text-amber-800">
           <Spinner className="h-3.5 w-3.5" /> Relecture…
@@ -410,8 +470,8 @@ const CHIP_TONES = {
   amber: 'border-amber-500 bg-amber-50 text-amber-900',
 }
 
-function Chips({ label, items, selected, tone, onToggle }: { label: string; items: RefItem[]; selected: number[]; tone: keyof typeof CHIP_TONES; onToggle: (id: number) => void }) {
-  if (items.length === 0) return <p className="text-sm text-slate-500">Aucune valeur proposée.</p>
+function Chips({ label, items, empty, selected, tone, onToggle }: { label: string; items: RefItem[]; empty: string; selected: number[]; tone: keyof typeof CHIP_TONES; onToggle: (id: number) => void }) {
+  if (items.length === 0) return <p className="text-sm text-slate-500">{empty}</p>
   return (
     <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
       {items.map((item) => {
@@ -440,7 +500,7 @@ function Chips({ label, items, selected, tone, onToggle }: { label: string; item
 function LevelBar({ criterion, value, error, onChange }: { criterion: (typeof CRITERIA)[number]; value: number | null; error?: string; onChange: (v: number | null) => void }) {
   const labelId = useId()
   return (
-    <div>
+    <div data-rubrique={criterion.field}>
       <p id={labelId} className="text-sm font-semibold text-slate-800">
         {criterion.label}
       </p>
@@ -475,7 +535,7 @@ function LevelBar({ criterion, value, error, onChange }: { criterion: (typeof CR
 
 // ------------------------------------------------------------------ Rubrique 6
 
-function Followup({ values, errors, options, set, disabled, savedRecruiter }: GridProps) {
+function Followup({ values, errors, options, set, disabled, savedRecruiter, readOnly }: GridProps) {
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   // Recruteurs connus de l'écran (quatrième vérification T-31, constat 3) : créés, doublons rendus,
@@ -521,34 +581,34 @@ function Followup({ values, errors, options, set, disabled, savedRecruiter }: Gr
   }
 
   return (
-    <section id="rubrique-complementaire" aria-labelledby="titre-complementaire" className="scroll-mt-24 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+    <section aria-labelledby="titre-complementaire" data-rubrique="followup_requested" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
       <div className="flex items-center justify-between gap-3">
         <h3 id="titre-complementaire" className="font-bold text-slate-900">
-          6. Entretien complémentaire
+          Je souhaite revoir cet apprenant
         </h3>
         <button
           id={switchId}
           type="button"
           role="switch"
           aria-checked={values.followup_requested}
-          aria-label="Je souhaite un entretien complémentaire"
+          aria-labelledby="titre-complementaire"
           onClick={toggleFollowup}
           className={`relative h-7 w-12 shrink-0 cursor-pointer rounded-full transition disabled:cursor-not-allowed ${values.followup_requested ? 'bg-indigo-600' : 'bg-slate-300'}`}
         >
           <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${values.followup_requested ? 'left-6' : 'left-1'}`} />
         </button>
       </div>
-      <p className="mt-1 text-sm text-slate-600">Je souhaite revoir cet apprenant.</p>
+      {!values.followup_requested && <FieldError message={errors.recruiter_id} />}
       {values.followup_requested && (
         <div className="mt-3 space-y-2">
           {/* Vrais boutons radio (revue du code T-31, constat 7) : flèches et Espace natifs, un seul arrêt de tabulation. */}
-          <fieldset>
+          <fieldset data-rubrique="recruiter_id" className="min-w-0">
             <legend className="mb-1.5 text-sm font-semibold text-slate-800">Recruteur à recontacter</legend>
             <div className="flex flex-wrap gap-1.5">
               {recruiters.map((r) => (
                 <RecruiterOption key={r.id} name={`recruteur-${switchId}`} on={values.recruiter_id === r.id} onSelect={() => choose(r.id)}>
-                  {r.name}
-                  {r.job_title && <span className="font-normal text-slate-500"> · {r.job_title}</span>}
+                  {recruiterName(r)}
+                  {recruiterJob(r) && <span className="font-normal text-slate-500"> · {recruiterJob(r)}</span>}
                 </RecruiterOption>
               ))}
               <RecruiterOption name={`recruteur-${switchId}`} on={values.recruiter_id === null} onSelect={() => choose(null)}>
@@ -557,7 +617,7 @@ function Followup({ values, errors, options, set, disabled, savedRecruiter }: Gr
             </div>
           </fieldset>
           <div>
-            {!adding && (
+            {!adding && !readOnly && (
               <button
                 type="button"
                 onClick={() => setAdding(true)}
@@ -581,17 +641,19 @@ function Followup({ values, errors, options, set, disabled, savedRecruiter }: Gr
 function RecruiterOption({ name, on, onSelect, children }: { name: string; on: boolean; onSelect: () => void; children: ReactNode }) {
   return (
     <label
-      className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm transition has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-indigo-200 has-[:disabled]:cursor-not-allowed ${
+      className={`inline-flex min-h-9 max-w-full cursor-pointer items-center gap-2 rounded-lg border px-3 py-1 text-sm transition has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-indigo-200 has-[:disabled]:cursor-not-allowed ${
         on ? 'border-2 border-indigo-600 bg-indigo-50 font-semibold text-indigo-900' : 'border-slate-300 bg-white text-slate-700 hover:border-slate-500'
       }`}
     >
-      <input type="radio" name={name} checked={on} onChange={onSelect} className="h-4 w-4 accent-indigo-600" />
-      <span>{children}</span>
+      <input type="radio" name={name} checked={on} onChange={onSelect} className="h-4 w-4 shrink-0 accent-indigo-600" />
+      <span className="min-w-0 wrap-anywhere">{children}</span>
     </label>
   )
 }
 
-/** Ajout d'un recruteur (RG-EVA-15) : nom, e-mail, téléphone obligatoires ; fonction facultative. */
+const EMPTY_RECRUITER = 'Remplissez au moins une information.'
+
+/** Ajout d'un recruteur (T-67) : tout est facultatif, mais il faut au moins une information. */
 function RecruiterForm({
   onCancel,
   token,
@@ -617,6 +679,11 @@ function RecruiterForm({
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (pending) return
+    if (Object.values(form).every((v) => v.trim() === '')) {
+      setFieldErrors({})
+      setMessage(EMPTY_RECRUITER)
+      return
+    }
     const startedWith = token()
     setPending(true)
     setMessage(null)
@@ -631,26 +698,29 @@ function RecruiterForm({
         onResult(existing, startedWith, mounted.current)
         return
       }
-      if (err?.status === 422) setFieldErrors(Object.fromEntries(Object.entries(err.errors).map(([k, v]) => [k, v[0]])))
+      if (err?.status === 422) {
+        const { recruiter: whole, ...fields } = err.errors
+        setFieldErrors(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v[0]])))
+        setMessage(whole?.[0] ?? null)
+      }
       else setMessage(err?.message ?? 'Le recruteur n’a pas pu être ajouté. Réessayez.')
     } finally {
       if (mounted.current) setPending(false)
     }
   }
 
-  const field = (key: keyof typeof form, label: string, type = 'text', required = true) => (
+  const field = (key: keyof typeof form, label: string, type = 'text') => (
     <label className="block text-sm">
-      <span className="font-medium text-slate-700">
-        {label}
-        {!required && <span className="font-normal text-slate-500"> (facultatif)</span>}
-      </span>
+      <span className="font-medium text-slate-700">{label}</span>
       <input
         type={type}
         value={form[key]}
-        required={required}
         aria-invalid={fieldErrors[key] ? true : undefined}
-        onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
-        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
+        onChange={(e) => {
+          setForm((f) => ({ ...f, [key]: e.target.value }))
+          setMessage((m) => (m === EMPTY_RECRUITER ? null : m))
+        }}
+        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 pointer-coarse:text-base focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100"
       />
       {fieldErrors[key] && <span className="mt-0.5 block text-xs text-red-700">{fieldErrors[key]}</span>}
     </label>
@@ -658,9 +728,10 @@ function RecruiterForm({
 
   return (
     <form onSubmit={(e) => void submit(e)} aria-label="Ajouter un recruteur" className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <p className="text-xs text-slate-600">Tout est facultatif : une seule information suffit.</p>
       <div className="grid gap-2 sm:grid-cols-2">
         {field('name', 'Nom')}
-        {field('job_title', 'Fonction', 'text', false)}
+        {field('job_title', 'Fonction')}
         {field('email', 'E-mail', 'email')}
         {field('phone', 'Téléphone', 'tel')}
       </div>

@@ -23,9 +23,9 @@ import ExportMenu from '../exports/ExportMenu'
 import { ApiError } from '../lib/api'
 
 const OUTCOME_OPTIONS = [
-  { value: 'retenu', label: 'Retenu' },
+  { value: 'retenu', label: 'Adéquat' },
   { value: 'a_l_etude', label: 'À l’étude' },
-  { value: 'non_retenu', label: 'Non retenu' },
+  { value: 'non_retenu', label: 'Non adéquat' },
   { value: 'none', label: 'Non renseignée' },
 ]
 

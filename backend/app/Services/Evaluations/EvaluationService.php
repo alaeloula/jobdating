@@ -159,7 +159,7 @@ class EvaluationService
         // Opportunité (T-65, plan § 2.3) : la suite d'abord, puis le texte « Autre » sur l'état FUSIONNÉ.
         if (! in_array($after['outcome'], Evaluation::OUTCOMES_WITH_OPPORTUNITIES, true)) {
             if (($changes['opportunity_id'] ?? null) !== null) {
-                $errors['opportunity_id'] = 'L’opportunité ne se choisit qu’avec la suite « Retenu » ou « À l’étude ».';
+                $errors['opportunity_id'] = 'L’opportunité ne se choisit qu’avec la décision « Adéquat » ou « À l’étude ».';
             }
             $after['opportunity_id'] = null;
         }

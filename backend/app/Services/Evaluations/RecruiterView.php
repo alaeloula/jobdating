@@ -7,7 +7,7 @@ use App\Models\CompanyRecruiter;
 /** Projection d'un recruteur pour SA propre entreprise (RG-EVA-15) : jamais pour un apprenant. */
 final class RecruiterView
 {
-    /** @return array{id: int, name: string, email: string, phone: string, job_title: string|null} */
+    /** @return array{id: int, name: string|null, email: string|null, phone: string|null, job_title: string|null} */
     public static function of(CompanyRecruiter $recruiter): array
     {
         return [

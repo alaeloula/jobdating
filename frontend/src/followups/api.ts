@@ -19,9 +19,9 @@ export const STATUSES = [
 export type StatusValue = (typeof STATUSES)[number]['value']
 
 export const DAY_CHOICES = [
-  { value: 'retenu', label: 'Retenu' },
+  { value: 'retenu', label: 'Adéquat' },
   { value: 'a_l_etude', label: 'À l’étude' },
-  { value: 'non_retenu', label: 'Non retenu' },
+  { value: 'non_retenu', label: 'Non adéquat' },
   { value: 'none', label: 'Non renseigné' },
   { value: 'annule', label: 'Abandonné (annulé)' },
 ] as const
@@ -154,7 +154,7 @@ export interface BannerItem {
 }
 
 export interface Recruiter {
-  name: string
+  name: string | null
   job_title: string | null
   email: string | null
   phone: string | null

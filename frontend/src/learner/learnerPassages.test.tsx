@@ -160,7 +160,7 @@ describe('« Mes passages » (T-40b)', () => {
   it('liste groupée par événement, ordre du serveur, rang, heure ; aucun texte d’évaluation même si la réponse en contenait', async () => {
     const polluted = structuredClone(HISTORY) as unknown as Record<string, unknown>[]
     // Champs interdits ajoutés par erreur : la page ne doit jamais les afficher.
-    Object.assign((polluted[0].passages as Record<string, unknown>[])[0], { status: 'evalue', status_label: 'Évalué', outcome: 'Retenu', comment: 'Commentaire fictif', ended_at: '2026-12-15T10:40:00+00:00' })
+    Object.assign((polluted[0].passages as Record<string, unknown>[])[0], { status: 'evalue', status_label: 'Évalué', outcome: 'Adéquat', comment: 'Commentaire fictif', ended_at: '2026-12-15T10:40:00+00:00' })
     mockApi({ passages: [() => json(200, { data: polluted })] })
     renderAt('/ma-journee/passages')
 
@@ -169,7 +169,7 @@ describe('« Mes passages » (T-40b)', () => {
     expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['JobDating 2026/2027, 15/12/2026', 'JobDating 2025/2026, 10/12/2025'])
     expect(rows()).toEqual(['AFAcme Fictive15/12/2026 à 10:202e passage', 'NSNova Solutions Démo15/12/2026 à 09:05', 'AFAcme Fictive10/12/2025 à 14:15'])
     const text = document.body.textContent ?? ''
-    for (const forbidden of ['Évalué', 'évaluer', 'Retenu', 'retenu', 'Commentaire', 'evalue', '10:40']) expect(text).not.toContain(forbidden)
+    for (const forbidden of ['Évalué', 'évaluer', 'Adéquat', 'adéquat', 'Retenu', 'retenu', 'Commentaire', 'evalue', '10:40']) expect(text).not.toContain(forbidden)
   })
 
   it('aucun passage : message et lien vers « Entreprises »', async () => {

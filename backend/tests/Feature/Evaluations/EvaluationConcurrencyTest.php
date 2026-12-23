@@ -37,6 +37,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use Symfony\Component\HttpKernel\Exception\HttpException;
@@ -354,9 +355,19 @@ class EvaluationConcurrencyTest extends TestCase
         $this->assertSame(['Entreprise Renommée', $recruiter->id], [$company?->name, $company?->last_recruiter_id]);
     }
 
-    public function test_deux_ajouts_du_meme_recruteur_un_seul_enregistre(): void
+    /** @return array<string, array{array<string, string>}> */
+    public static function sameRecruiter(): array
     {
-        $data = ['name' => 'Recruteur Fictif', 'email' => 'recruteur@example.test', 'phone' => '0600000000'];
+        return [
+            'même e-mail' => [['name' => 'Recruteur Fictif', 'email' => 'recruteur@example.test', 'phone' => '0600000000']],
+            'sans e-mail, informations identiques (T-67)' => [['name' => 'Recruteur Fictif', 'phone' => '0600000000']],
+        ];
+    }
+
+    /** @param array<string, string> $data */
+    #[DataProvider('sameRecruiter')]
+    public function test_deux_ajouts_du_meme_recruteur_un_seul_enregistre(array $data): void
+    {
         $child = $this->inChild(fn () => app(RecruiterService::class)->create(User::query()->findOrFail($this->owner->id), $data));
 
         DB::beginTransaction();
