@@ -1529,3 +1529,7 @@ Vérifications :
 - Suite backend complète : **1 087 tests réussis sur 1 087** (7 283 assertions), en trois parties parallèles.
 - E2E complet (`npm run e2e`) : réussi, avec le niveau relu après rechargement.
 - **Non fait : clavier d'un vrai téléphone.**
+
+### 2026-12-23 — Sécurité : OpenSpout 5.16.1
+
+Contrôle `composer audit` de la PR de T-67 en échec : faille publiée le jour même (GHSA-84qc-g7hh-cwgg, gravité haute, mémoire épuisée par un fichier XLSX ou ODS piégé). Correction disponible seulement en 5.16 : contrainte `~5.15.3` → `~5.16.1`, version installée 5.16.1. Chez nous, seule la lecture du fichier des apprenants, réservée au personnel autorisé, passe par ce lecteur. **À livrer avec la prochaine mise à jour du serveur.**
