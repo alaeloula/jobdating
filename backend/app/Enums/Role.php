@@ -68,6 +68,7 @@ enum Role: string
                 Permission::StatsLearners,
                 Permission::ExportsCreate,
                 Permission::NotificationsSend,
+                Permission::AlertsNotify,
                 Permission::CvUpload,
                 Permission::CvHistory,
                 Permission::FollowUpView,

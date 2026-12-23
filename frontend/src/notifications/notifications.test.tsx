@@ -14,7 +14,7 @@ const user = (role: RoleName): CurrentUser => ({
   id: 1, first_name: 'Compte', last_name: 'Fictif', email: null, username: 'fictif', role, role_label: role, permissions: SENDERS.includes(role) ? ['notifications.send'] : [], home: HOMES[role],
 })
 const received = (id: number, extra: Partial<ReceivedNotification> = {}): ReceivedNotification => ({
-  id, type: 'rappel', title: `Titre ${id}`, body: `Message ${id}`, sender: 'Équipe CME', sent_at: '2026-12-22T10:42:00+00:00', read: false, ...extra,
+  id, type: 'rappel', title: `Titre ${id}`, body: `Message ${id}`, sender: 'Équipe CME', sent_at: '2026-12-22T10:42:00+00:00', read: false, link: null, event_id: null, ...extra,
 })
 const page = (data: ReceivedNotification[], extra: Partial<ReceivedPage> = {}): ReceivedPage => ({ data, next_before: null, ...extra })
 const message = (id: number, extra: Partial<SentMessage> = {}): SentMessage => ({
@@ -594,5 +594,32 @@ describe('clavier : le focus ne se perd jamais', () => {
     retry.focus()
     fireEvent.click(retry)
     await waitFor(() => expect(screen.getByLabelText('Destinataires')).toHaveFocus())
+  })
+})
+
+describe('alertes et rappels automatiques (T-42)', () => {
+  it('bouton vers la liste ou le suivi filtré ; message marqué comme lu', async () => {
+    const api = mockApi('cme', {
+      [LIST]: () => json(200, page([received(3, { link: 'alerts', event_id: 7 }), received(2, { link: 'follow_ups', event_id: 7, read: true }), received(1)])),
+      'PATCH /notifications/3/read': () => json(204),
+    })
+    const router = open()
+    expect(await screen.findByRole('link', { name: 'Ouvrir le suivi' })).toHaveAttribute('href', '/suivi-passages?event_ids=7&statuses=en_cours')
+    expect(screen.getAllByRole('link', { name: /Voir la liste|Ouvrir le suivi/ })).toHaveLength(2)
+    fireEvent.click(screen.getByRole('link', { name: 'Voir la liste' }))
+    await waitFor(() => expect(router.state.location).toMatchObject({ pathname: '/alertes', search: '?liste=sous_seuil&evenement=7' }))
+    expect(api.of('PATCH /notifications/3/read')).toHaveLength(1)
+  })
+
+  it('messages envoyés : destinataires des alertes en clair', async () => {
+    mockApi('cme', { 'GET /notifications/sent': () => json(200, { data: [
+      message(3, { target: 'staff' }), message(2, { target: 'alert_learners', target_list: 'sans_passage' }), message(1, { target: 'alert_learners', target_list: 'peu_de_passages' }),
+    ], next_before: null }) })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Envoyées' }))
+    await screen.findByText('Administrateur et équipe CME · 224 personnes')
+    expect(screen.getAllByText(/ · 224 personnes$/).map((p) => p.textContent)).toEqual([
+      'Administrateur et équipe CME · 224 personnes', 'Apprenants sans aucun passage · 224 personnes', 'Apprenants avec peu de passages · 224 personnes',
+    ])
   })
 })

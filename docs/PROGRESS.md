@@ -1533,3 +1533,80 @@ Vérifications :
 ### 2026-12-23 — Sécurité : OpenSpout 5.16.1
 
 Contrôle `composer audit` de la PR de T-67 en échec : faille publiée le jour même (GHSA-84qc-g7hh-cwgg, gravité haute, mémoire épuisée par un fichier XLSX ou ODS piégé). Correction disponible seulement en 5.16 : contrainte `~5.15.3` → `~5.16.1`, version installée 5.16.1. Chez nous, seule la lecture du fichier des apprenants, réservée au personnel autorisé, passe par ce lecteur. **À livrer avec la prochaine mise à jour du serveur.**
+
+## 2026-12-23 — T-42 (JD-34) : alertes et rappels de suivi
+
+Branche `feature/T-42-alertes`, base `develop` (`bbb5a51`). Code écrit, **revue Codex à faire**, rien de commité.
+
+**Serveur**
+- Migration `2026_12_23_100000` : `alert_settings`, `alert_checks` (un créneau par événement, clé unique) ; `notification_messages` gagne la page à ouvrir et la liste visée.
+- Six listes calculées sur les mêmes bases que « Statistiques » ; le nombre et les lignes partent de la même condition. Filtres campus et filière à plusieurs valeurs, comme « Statistiques ».
+- `alerts:check`, toutes les cinq minutes : créneau réservé dans la transaction de l'envoi, à l'heure du Maroc. Un changement d'horaire ne rattrape pas un créneau déjà commencé.
+- `follow-ups:reminders` notifie maintenant l'équipe CME. Aucun compte CME actif : rien n'est classé, nouvel essai le lendemain.
+- Droits `alerts.notify` (administrateur, CME) et `alerts.settings` (administrateur). Réglages inscrits au journal d'audit.
+
+**Écrans**
+- Bloc « À surveiller » du tableau de bord, page « Alertes » (liste et filtres dans l'adresse), réglages, « Vérifier et prévenir l'équipe », « Écrire à ces apprenants », bouton dans les notifications.
+- Bloc et page relus seuls toutes les 60 s, sans recharger ; pas de relecture pendant une saisie.
+
+**Vérifications**
+- Backend, tests ciblés (alertes, notifications, rappels, droits) : 256 passés. PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 660 tests passés.
+- Défauts volontaires : 22 détectés sur 24 côté serveur ; les deux autres (liste d'évaluation, cible « équipe ») sont refusés deux fois, par la validation et par le service. Côté écran, 19 sur 19, après avoir renforcé deux tests.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : envoi automatique unique, réponse perdue puis même envoi repris, refus des réglages, Direction en lecture seule, nombre mis à jour sans recharger, écran de la veille. Aucun débordement. **E2E complet non lancé.**
+
+**À faire sur une base existante** : `php artisan migrate`, puis `php artisan db:seed --class=RolesAndPermissionsSeeder`. Seuils à montrer à la CME. Les filtres « Campus » et « Filière », repris de « Statistiques », font 36 px de haut (sous les 44 px visés), comme sur les autres pages.
+
+### 2026-12-23 — T-42 : corrections après la revue de code
+
+`docs/reviews/REVIEW-T-42-alertes.md` : 7 constats, tous confirmés et **corrigés**.
+
+1. **Réponse perdue puis page rechargée** : l'envoi est gardé dans l'onglet (`sessionStorage`, par compte) avant la demande. La page propose « Reprendre cet envoi », sans nouvel aperçu et même hors du jour J. Aucun nouvel envoi n'est proposé entre-temps. Pour une reprise, seul un refus `409` efface l'envoi gardé.
+2. **Retour de migration** : refusé, sans rien modifier, dès qu'un message T-42 existe. Avant tout envoi, il reste possible.
+3. **Accès aux alertes retiré** : le comptage et l'envoi vers une liste d'alerte exigent aussi `dashboard.global`. Les autres cibles ne changent pas.
+4. **Seuil ou événement changé après l'aperçu** : l'aperçu rend les deux, l'envoi les renvoie ; un écart est refusé (`alert_changed`) et les nouveaux nombres s'affichent. Un envoi déjà fait est toujours reconnu avant ces contrôles.
+5. **Dernier créneau** : rattrapé 30 minutes au plus après l'heure de fin ; heure relue après l'attente du verrou.
+6. **Bouton avant le premier passage** : aperçu et envoi refusés (`alert_not_started`), avec la raison.
+7. **Alerte d'un autre événement** : l'événement est dans le lien ; la page signale l'écart au lieu de montrer les apprenants de l'événement courant.
+
+Tests renforcés comme demandé : `NotificationSender` testé sans le contrôleur, ligne d'un rappel à une autre date encore présente à l'envoi, aller et retour de la migration.
+
+Vérifications :
+
+- Backend, tests ciblés : 270 passés (alertes, notifications, rappels, droits, concurrence, migration). PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 666 tests passés.
+- Défauts volontaires sur ces corrections : 11 sur 11 côté serveur ; 12 sur 13 côté écran. Le dernier (clé de stockage commune à tous les comptes) a été suivi d'un test ajouté, sans relancer ce défaut.
+- Navigateur (environnement isolé, données fictives, 375 et 1 280 px) : réponse perdue, rechargement, reprise (un seul message en base), seuil changé, autre événement, aucun passage commencé. **E2E complet non lancé.**
+
+### 2026-12-23 — T-42 : corrections après la contre-revue n° 1
+
+`docs/reviews/CONTRE-REVUE-T-42-alertes.md` : constats 2, 3, 4 et 6 de la revue confirmés corrigés ; 5 nouveaux constats, tous confirmés et **corrigés**.
+
+1. **Stockage du navigateur refusé** : l'envoi est écrit puis relu avant la demande ; en cas d'échec, rien n'est envoyé et la raison s'affiche.
+2. **Reprise pendant une panne de la page** : la fenêtre s'ouvre sans attendre la lecture des alertes.
+3. **Attente du verrou de l'événement** : heure et réglages lus après les deux verrous (envois, puis événement).
+4. **Ancienne alerte** : aucun nouvel envoi tant que l'événement courant n'est pas affiché, ni par le bouton, ni après une reprise refusée.
+5. **Envoi gardé abîmé** : ignoré (UUID et numéros contrôlés). Corrigé tout de suite au lieu d'être reporté.
+
+Vérifications :
+
+- Backend, tests ciblés : 265 passés (alertes, notifications, rappels, droits, concurrence, migration). PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 673 tests passés.
+- Défauts volontaires : 12 sur 12 détectés (3 serveur, 9 écran), dont la clé de stockage commune à tous les comptes, non détectée la fois précédente.
+- Navigateur (environnement isolé, données fictives, 375 et 1 280 px) : stockage refusé, reprise pendant une panne (un seul message en base), ancienne alerte. **E2E complet non lancé.**
+
+### 2026-12-23 — T-42 : corrections après la contre-revue n° 2 (la dernière)
+
+`docs/reviews/CONTRE-REVUE-2-T-42-alertes.md` : 4 corrections sur 5 confirmées, 4 nouveaux constats, tous confirmés. Trois **corrigés** (écrans seulement), un **reporté** avec l'accord de l'utilisateur.
+
+1. **Réponse de succès incomplète** : l'envoi gardé n'est effacé que si la réponse donne le nombre de personnes prévenues ; sinon la page propose de le reprendre.
+2. **Page restée sur l'événement précédent** : un nouvel envoi est bloqué si l'aperçu concerne un autre événement que celui affiché ; « Actualiser » relit la page.
+3. **Envoi gardé mais illisible** : effacé tout de suite, puisque rien n'est parti.
+4. **Effacement refusé par le navigateur** : reporté en E-29 (aucun second message).
+
+Vérifications :
+
+- Frontend : lint, types, build et 678 tests passés ; 8 défauts volontaires sur 8 détectés.
+- Backend : **suite complète, 1 148 tests passés sur 1 148** (3 parties en parallèle, environ 29 minutes).
+- Navigateur (environnement isolé, données fictives, 375 et 1 280 px) : envoi illisible, réponse incomplète puis reprise (un seul message en base), aperçu d'un autre événement.
+- **E2E : 1 parcours sur 1 passé** (entreprise le jour J, téléphone 375 px), avec la migration T-42. Il ne passe pas par l'écran « Alertes », vérifié à part au navigateur.

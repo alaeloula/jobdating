@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
+import WatchBlock from '../alerts/WatchBlock'
 import { useMe } from '../auth/queries'
 import { AlertGlyph, ArrowRightGlyph, CalendarGlyph, EmptyState } from '../companies/ui'
 import { ApiError, apiRequest, notifyForbidden, notifyUnauthorized } from '../lib/api'
@@ -211,6 +212,8 @@ function Dashboard({ readOnly }: { readOnly: boolean }) {
           Aucun événement courant : dernier événement affiché ({dateFr(shown.fallback.date)}).
         </p>
       )}
+
+      <WatchBlock />
 
       <Body shown={shown} empty={empty} failed={base.isError || (noCurrent && stepFailed)} error={base.error} retry={retry} />
 

@@ -73,6 +73,7 @@ function navItems(user: CurrentUser): NavItem[] {
   if (can(LEARNERS_VIEW)) items.push({ to: '/apprenants', label: 'Apprenants', end: true })
   // Selon le RÔLE et la permission : administrateur, CME et Direction (lecture, T-62).
   if ((user.role === 'administrateur' || user.role === 'cme' || user.role === 'direction') && can(DASHBOARD_GLOBAL)) items.push({ to: '/statistiques', label: 'Statistiques' })
+  if ((user.role === 'administrateur' || user.role === 'cme' || user.role === 'direction') && can(DASHBOARD_GLOBAL)) items.push({ to: '/alertes', label: 'Alertes' })
   if (can(FOLLOW_UP_VIEW)) items.push({ to: '/suivi-passages', label: 'Suivi des passages' })
   if (can(CONVENTIONS_MANAGE)) items.push({ to: '/conventions', label: 'Conventions' })
   if (can(CV_UPLOAD)) items.push({ to: '/cv', label: 'CV des apprenants' })

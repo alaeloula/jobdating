@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { primary, secondary } from '../agreements/styles'
 import { useMe } from '../auth/queries'
-import { AlertGlyph, CheckGlyph, EmptyState } from '../companies/ui'
+import { AlertGlyph, ArrowRightGlyph, CheckGlyph, EmptyState } from '../companies/ui'
+import { addressFrom, EMPTY_STATE } from '../followups/api'
 import { BellIcon } from '../layout/icons'
 import { ApiError } from '../lib/api'
 import { outcomeOf, useAutoRefresh } from '../lib/autoRefresh'
@@ -183,8 +185,16 @@ function TypeBadge({ type }: { type: NotificationType }) {
   return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${TYPE_STYLE[type]}`}>{TYPE_LABEL[type]}</span>
 }
 
+/** Page ouverte par le bouton d'une alerte ou d'un rappel (T-42). */
+function linkOf(n: ReceivedNotification): { to: string; label: string } | null {
+  if (n.link === 'alerts') return { to: `/alertes?liste=sous_seuil${n.event_id === null ? '' : `&evenement=${n.event_id}`}`, label: 'Voir la liste' }
+  if (n.link === 'follow_ups') return { to: `/suivi-passages${addressFrom({ ...EMPTY_STATE, event_ids: n.event_id === null ? [] : [String(n.event_id)], statuses: ['en_cours'] })}`, label: 'Ouvrir le suivi' }
+  return null
+}
+
 function ReceivedRow({ notification: n, pending, onRead }: { notification: ReceivedNotification; pending: boolean; onRead: (done: () => void) => void }) {
   const card = useRef<HTMLLIElement>(null)
+  const link = linkOf(n)
   return (
     <li ref={card} tabIndex={-1} className={`rounded-2xl border p-4 outline-none transition-colors focus-visible:ring-4 focus-visible:ring-indigo-200 sm:p-5 ${n.read ? 'border-slate-200 bg-white' : 'border-indigo-200 bg-indigo-50/70'}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -194,11 +204,19 @@ function ReceivedRow({ notification: n, pending, onRead }: { notification: Recei
       </div>
       <h2 className="mt-2 font-semibold text-slate-900 [overflow-wrap:anywhere]">{n.title}</h2>
       <p className="mt-1 whitespace-pre-line text-slate-700 [overflow-wrap:anywhere]">{n.body}</p>
-      {!n.read && (
-        <button type="button" aria-disabled={pending} onClick={(e) => { const used = e.currentTarget; onRead(() => restoreFocus(used, card.current)) }} aria-label={`Marquer comme lue : ${n.title}`} className="mt-1 min-h-11 cursor-pointer rounded-lg text-sm font-semibold text-indigo-700 underline underline-offset-2 hover:text-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-disabled:opacity-50">
-          Marquer comme lue
-        </button>
-      )}
+      <div className="flex flex-wrap items-center gap-x-4">
+        {link && (
+          <Link to={link.to} onClick={() => { if (!n.read) onRead(() => {}) }} className={`${primary} mt-3`}>
+            {link.label}
+            <ArrowRightGlyph className="h-4 w-4" />
+          </Link>
+        )}
+        {!n.read && (
+          <button type="button" aria-disabled={pending} onClick={(e) => { const used = e.currentTarget; onRead(() => restoreFocus(used, card.current)) }} aria-label={`Marquer comme lue : ${n.title}`} className="mt-1 min-h-11 cursor-pointer rounded-lg text-sm font-semibold text-indigo-700 underline underline-offset-2 hover:text-indigo-900 focus-visible:outline-2 focus-visible:outline-indigo-600 aria-disabled:opacity-50">
+            Marquer comme lue
+          </button>
+        )}
+      </div>
     </li>
   )
 }
@@ -213,7 +231,7 @@ function SentRow({ message: m }: { message: SentMessage }) {
       <h2 className="mt-2 font-semibold text-slate-900 [overflow-wrap:anywhere]">{m.title}</h2>
       <p className="mt-1 whitespace-pre-line text-slate-700 [overflow-wrap:anywhere]">{m.body}</p>
       <p className="mt-2 text-sm text-slate-600">
-        {targetLabel(m.target, m.target_role)} · {people(m.recipients_count)}
+        {targetLabel(m.target, m.target_role, m.target_list)} · {people(m.recipients_count)}
       </p>
     </li>
   )

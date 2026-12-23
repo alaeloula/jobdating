@@ -13,13 +13,19 @@ const EVENT_CHANGED = 'L’événement courant a changé : choisissez de nouveau
 const forEvent = (target: string) => target === 'event_learners' || target === 'event_participants'
 const errorText = (error: unknown) => (error instanceof ApiError ? Object.values(error.errors)[0]?.[0] ?? error.message : 'Une erreur est survenue. Réessayez.')
 
+/** Destinataires choisis par la page « Alertes » (T-42) : affichés, pas modifiables ici. */
+export interface Audience {
+  label: string
+  target: TargetPayload
+}
+
 /**
  * Nouveau message (T-41) : saisie, puis confirmation avec le nombre de destinataires. L'entreprise écrit
  * seulement à l'équipe CME. Le brouillon appartient à la page : fermer la fenêtre ne le perd pas.
  */
-export default function Compose({ role, draft, setDraft, onClose, onSent }: { role: RoleName; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>; onClose: () => void; onSent: (count: number, kept: Draft | null) => void }) {
+export default function Compose({ role, audience, draft, setDraft, onClose, onSent }: { role: RoleName; audience?: Audience; draft: Draft; setDraft: Dispatch<SetStateAction<Draft>>; onClose: () => void; onSent: (count: number, kept: Draft | null) => void }) {
   const company = role === 'entreprise'
-  const options = useTargetOptions(!company)
+  const options = useTargetOptions(!company && !audience)
   const event = options.data?.event ?? null
   // Brouillon écrit pour un événement qui n'est plus l'événement courant : la cible est à choisir de nouveau.
   const stale = options.data !== undefined && forEvent(draft.target) && draft.event?.id !== event?.id
@@ -59,6 +65,7 @@ export default function Compose({ role, draft, setDraft, onClose, onSent }: { ro
   }
 
   const target = (): TargetPayload | null => {
+    if (audience) return audience.target
     if (company) return { target: 'role', target_role: 'cme' }
     if (draft.target.startsWith('role:')) return { target: 'role', target_role: draft.target.slice(5) as RoleName }
     if (draft.target === 'all') return { target: 'all' }
@@ -80,7 +87,7 @@ export default function Compose({ role, draft, setDraft, onClose, onSent }: { ro
       try {
         const { count } = await countRecipients(to)
         if (count === 0) setError('Aucun destinataire pour ce choix.')
-        else setConfirm({ message: { ...to, ...message }, event: to.event_id === undefined ? null : draft.event, count })
+        else setConfirm({ message: { ...to, ...message }, event: to.event_id === undefined ? null : draft.event, count, label: audience?.label })
       } catch (failure) {
         refused(failure)
       }
@@ -95,7 +102,7 @@ export default function Compose({ role, draft, setDraft, onClose, onSent }: { ro
   /** Le formulaire contient-il autre chose que le message envoyé (envoi repris après une modification) ? */
   const edited = ({ message }: Confirmed) =>
     draft.type !== message.type || draft.title.trim() !== message.title || draft.body.trim() !== message.body
-    || (!company && (draft.target !== (message.target === 'role' ? `role:${message.target_role}` : message.target) || draft.event?.id !== message.event_id))
+    || (audience ? JSON.stringify({ ...audience.target, type: message.type, title: message.title, body: message.body }) !== JSON.stringify(message) : !company && (draft.target !== (message.target === 'role' ? `role:${message.target_role}` : message.target) || draft.event?.id !== message.event_id))
 
   /** Refus du serveur : rien n'est envoyé ; retour au formulaire, saisie gardée. Événement changé : `stale` demande une nouvelle cible. */
   const refused = (failure: unknown) => {
@@ -146,7 +153,7 @@ export default function Compose({ role, draft, setDraft, onClose, onSent }: { ro
       {confirm ? (
         <div className="mt-4 space-y-4">
           <p className="text-sm text-slate-600">
-            Destinataires : <span className="font-semibold text-slate-900">{targetLabel(confirm.message.target, confirm.message.target_role)}</span>
+            Destinataires : <span className="font-semibold text-slate-900">{confirm.label ?? targetLabel(confirm.message.target, confirm.message.target_role)}</span>
             {confirm.event && ` (${confirm.event.name})`} · {people(confirm.count)}
           </p>
           <div className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200">
@@ -179,7 +186,12 @@ export default function Compose({ role, draft, setDraft, onClose, onSent }: { ro
                 ))}
               </div>
             </fieldset>
-            {!company && (
+            {audience && (
+              <p className="rounded-xl bg-indigo-50 px-4 py-3 text-sm text-indigo-900 ring-1 ring-indigo-200">
+                Destinataires : <span className="font-semibold">{audience.label}</span>. Liste relue au moment de l’envoi.
+              </p>
+            )}
+            {!company && !audience && (
               <div>
                 <label htmlFor="notification-target" className="mb-1.5 block text-sm font-medium text-slate-700">
                   Destinataires

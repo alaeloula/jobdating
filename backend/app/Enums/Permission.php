@@ -75,6 +75,12 @@ enum Permission: string
     /** Tableau de bord global et alertes. */
     case DashboardGlobal = 'dashboard.global';
 
+    /** Prévenir l'équipe et écrire aux apprenants depuis les alertes (T-42 : administrateur, CME ; DECISIONS 23/12). */
+    case AlertsNotify = 'alerts.notify';
+
+    /** Régler les alertes (T-42 : administrateur ; NOTIF-02). */
+    case AlertsSettings = 'alerts.settings';
+
     /** Statistiques par entreprise. */
     case StatsCompanies = 'stats.companies';
 

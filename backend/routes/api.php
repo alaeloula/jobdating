@@ -4,6 +4,7 @@
 // Authentification : session par cookie Sanctum + CSRF, sans jeton (CDC 9.5).
 
 use App\Enums\Permission;
+use App\Http\Controllers\AlertController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\Auth\ActivationController;
 use App\Http\Controllers\Auth\LoginController;
@@ -301,6 +302,17 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
                     ->where(['passage' => $passageId, 'comment' => $passageId])->name('follow-ups.comments.destroy');
             });
         });
+
+    // Alertes (NOTIF-02, STAT-06 ; T-42, DECISIONS 23/12) : lecture pour les trois rôles de pilotage.
+    Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::DashboardGlobal->value])->prefix('alerts')->group(function () {
+        Route::get('/', [AlertController::class, 'index'])->name('alerts.index');
+        Route::middleware(['role:administrateur|cme', 'permission:'.Permission::AlertsNotify->value])->group(function () {
+            Route::get('/notify-preview', [AlertController::class, 'preview'])->name('alerts.preview');
+            Route::post('/notify', [AlertController::class, 'notify'])->name('alerts.notify');
+        });
+        Route::put('/settings', [AlertController::class, 'updateSettings'])
+            ->middleware(['role:administrateur', 'permission:'.Permission::AlertsSettings->value])->name('alerts.settings');
+    });
 
     // Conventions de partenariat (T-66 ; DECISIONS 21/12) : administrateur, CME, Direction ; jamais l'entreprise ni l'apprenant.
     Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::ConventionsManage->value])->prefix('conventions')

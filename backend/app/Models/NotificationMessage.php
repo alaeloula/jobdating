@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Contracts\HasAuditLabel;
+use App\Enums\NotificationLink;
 use App\Enums\NotificationTarget;
 use App\Enums\NotificationType;
 use App\Enums\Role;
@@ -15,7 +16,7 @@ use Illuminate\Support\Carbon;
  *
  * @property int $id
  * @property int|null $sender_id
- * @property Role $sender_role
+ * @property Role|null $sender_role vide pour un envoi automatique (T-42)
  * @property string $sender_label
  * @property string $attempt_id
  * @property NotificationType $type
@@ -23,7 +24,9 @@ use Illuminate\Support\Carbon;
  * @property string $body
  * @property NotificationTarget $target
  * @property Role|null $target_role
+ * @property string|null $target_filter liste d'alerte visée (`AlertAudience::key`)
  * @property int|null $event_id événement visé à l'envoi (peut avoir été supprimé depuis)
+ * @property NotificationLink|null $link page ouverte par le bouton du message
  * @property int $recipients_count
  * @property Carbon $created_at
  */
@@ -44,6 +47,7 @@ class NotificationMessage extends Model implements HasAuditLabel
             'target' => NotificationTarget::class,
             'target_role' => Role::class,
             'event_id' => 'integer',
+            'link' => NotificationLink::class,
             'recipients_count' => 'integer',
         ];
     }
