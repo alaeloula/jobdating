@@ -27,6 +27,8 @@ import CvPage from './pages/CvPage'
 import LearnersPage from './pages/LearnersPage'
 import LocationsPage from './pages/LocationsPage'
 import LoginPage from './pages/LoginPage'
+import PassageCorrectionPage from './pages/PassageCorrectionPage'
+import PassageCreatePage from './pages/PassageCreatePage'
 import ProfilePage from './pages/ProfilePage'
 import ProgramPage from './pages/ProgramPage'
 import ReferentialsPage from './pages/ReferentialsPage'
@@ -81,6 +83,9 @@ export default function AppRoutes() {
               <Route path="/apprenants/import" element={<LearnerImportPage />} />
               <Route path="/comptes" element={<AccountsPage />} />
               <Route path="/evenements" element={<EventsPage />} />
+              {/* Régularisation d'un passage (ADM-10, T-43). */}
+              <Route path="/suivi-passages/nouveau" element={<PassageCreatePage />} />
+              <Route path="/suivi-passages/:id/corriger" element={<PassageCorrectionPage />} />
               <Route path="/entreprises/import" element={<CompanyImportPage />} />
             </Route>
             <Route element={<RequireAuth roles={['administrateur', 'cme']} />}>

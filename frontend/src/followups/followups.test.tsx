@@ -853,3 +853,43 @@ describe('actualisation automatique du suivi (T-62)', () => {
     expect(api.count('GET /follow-ups')).toBe(1)
   })
 })
+
+describe('régularisation (T-43)', () => {
+  const admin = (permissions = [...MANAGER, 'passages.create', 'evaluations.update']) => user('administrateur', permissions)
+  const routes = (d: Partial<FollowUpDetailResponse> = {}) => ({ 'GET /follow-ups': () => json(200, list()), 'GET /follow-ups/1': () => json(200, { data: detail(d) }) })
+
+  it('administrateur : « Ajouter un passage » et « Corriger ce passage » gardent l’adresse du suivi', async () => {
+    mockApi(routes(), admin())
+    renderAt('/suivi-passages?passage=1')
+    expect(await screen.findByRole('link', { name: 'Corriger ce passage' })).toHaveAttribute('href', '/suivi-passages/1/corriger')
+    expect(document.querySelector('a[href="/suivi-passages/nouveau"]')).toHaveTextContent('Ajouter un passage')
+  })
+
+  it.each([['cme', user('cme', [...MANAGER, 'passages.create'])], ['direction', user('direction', READER)], ['administrateur sans permission', admin(MANAGER)]])('%s : aucun des deux boutons', async (_n, me) => {
+    mockApi(routes(), me)
+    renderAt('/suivi-passages?passage=1')
+    expect(await screen.findByText(/Évaluation de l’entreprise/)).toBeInTheDocument()
+    expect(document.querySelector('a[href="/suivi-passages/nouveau"]')).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Corriger ce passage' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['passages.create', true, false],
+    ['evaluations.update', false, true],
+  ])('administrateur avec « %s » seul : chaque lien suit sa permission', async (permission, add, correct) => {
+    mockApi(routes(), admin([...MANAGER, permission]))
+    renderAt('/suivi-passages?passage=1')
+    expect(await screen.findByText(/Évaluation de l’entreprise/)).toBeInTheDocument()
+    expect(document.querySelector('a[href="/suivi-passages/nouveau"]') !== null).toBe(add)
+    expect(screen.queryByRole('link', { name: 'Corriger ce passage' }) !== null).toBe(correct)
+  })
+
+  it('annulé par l’administration, mention et heure inconnue ; plus de correction possible', async () => {
+    mockApi(routes({ cancelled: true, cancelled_by_admin: true, admin_mention: 'created', start_time_known: false }), admin())
+    renderAt('/suivi-passages?passage=1')
+    expect(await screen.findByText('Passage annulé par l’administration.')).toBeInTheDocument()
+    expect(screen.getByText('Créé par l’administration')).toBeInTheDocument()
+    expect(screen.getByText(/heure non renseignée/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Corriger ce passage' })).not.toBeInTheDocument()
+  })
+})

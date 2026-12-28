@@ -1,15 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useBlocker, useLocation, useNavigate, useParams } from 'react-router'
 import { CvCard } from '../companies/CompanyLearnerSheet'
 import EvaluationGrid from '../companies/EvaluationGrid'
-import { EMPTY_LABELS, evaluationOptionsKey, labelsOf, mergeLabels, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
+import { EMPTY_LABELS, evaluationOptionsKey, labelsOf, mergeLabels, saveEvaluation, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
+import { ActionButton, LeaveDialog, MoreActions } from '../companies/interviewParts'
 import { useEvaluationAutosave, type FlushResult, type Versions } from '../companies/useEvaluationAutosave'
 import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, invalidatePassageLists, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
 import { AlertGlyph, ArrowLeftGlyph, Avatar, CheckGlyph, ClockGlyph, EmptyState, MailGlyph, PencilGlyph, Spinner, XGlyph } from '../companies/ui'
 import { ApiError } from '../lib/api'
-import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
+import AdminMention from '../lib/AdminMention'
+import { startTime, timeKnown, UNKNOWN_TIME } from '../lib/passageTime'
 
 /** Titre selon le mode (plan T-32 v1.2, § 3.1) : le jour J, « Évalué » s'ouvre en « Modifier l'évaluation ». */
 function titleOf(p: Passage): string {
@@ -57,6 +58,8 @@ function Interview({ passageId }: { passageId: number }) {
   const [unverified, setUnverified] = useState<string | null>(null)
   /** Reprise par la grille de la prochaine lecture réussie, après une relecture de récupération en échec. */
   const recover = useRef<(() => (evaluation: Passage['evaluation']) => void) | undefined>(undefined)
+  const [shownLearner, setShownLearner] = useState<number | null>(null)
+  const [corrected, setCorrected] = useState<string | null>(null)
   const refetch = async () => {
     const result = await passage.refetch()
     if (mounted.current) setUnverified((current) => (current === null || result.isSuccess ? null : errorText(result.error)))
@@ -99,7 +102,7 @@ function Interview({ passageId }: { passageId: number }) {
     setAction(kind)
     setMessage(null)
     try {
-      const result = await (kind === 'finish' ? finishPassage(p.id) : cancelPassage(p.id))
+      const result = await (kind === 'finish' ? finishPassage(p.id, p.learner.id) : cancelPassage(p.id, p.learner.id))
       invalidateAfterPassage(queryClient, p.learner.id, result)
       if (!mounted.current) return
       const name = `${p.learner.first_name} ${p.learner.last_name}`
@@ -127,7 +130,8 @@ function Interview({ passageId }: { passageId: number }) {
       }
       else if (e?.status === 409 && e.code === 'passage_closed') setMessage('Les entretiens de cet événement sont fermés : ce passage est désormais en lecture seule.')
       else if (e?.status === 409 && e.code === 'passage_cancelled') setMessage('Ce passage a été annulé entre-temps.')
-      else if (e?.status === 404) setMessage(null)
+      // Apprenant changé par l'administration : l'écran l'annonce lui-même après la relecture (T-43).
+      else if (e?.status === 404 || e?.code === 'passage_learner_changed') setMessage(null)
       else setMessage('La demande n’a pas pu être confirmée. L’état ci-dessous vient d’être relu : vérifiez-le avant de réessayer.')
     } finally {
       busy.current = false
@@ -180,6 +184,17 @@ function Interview({ passageId }: { passageId: number }) {
     )
   }
   const hidden = unverified !== null || !passage.data
+  // Apprenant corrigé par l'administration pendant que l'écran est ouvert (T-43) : la grille repart de zéro pour le
+  // nouvel apprenant (clé de `Body`), et le changement est annoncé.
+  const learner = passage.data?.learner
+  if (learner && shownLearner !== learner.id) {
+    setShownLearner(learner.id)
+    if (shownLearner !== null) {
+      setCorrected(`${learner.first_name} ${learner.last_name}`)
+      // Une confirmation ouverte pour l'ancien apprenant ne doit jamais annuler le passage du nouveau.
+      setConfirming(false)
+    }
+  }
 
   return (
     <>
@@ -203,8 +218,17 @@ function Interview({ passageId }: { passageId: number }) {
         </section>
       )}
       {passage.data && (
-        <div hidden={hidden}>
+        <div hidden={hidden} className="space-y-3">
+          {corrected && (
+            <p role="alert" className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+              <AlertGlyph className="h-4 w-4 shrink-0" />
+              <span>
+                L’administration a corrigé l’apprenant de ce passage : c’est maintenant <strong>{corrected}</strong>. Vérifiez l’évaluation avant de continuer.
+              </span>
+            </p>
+          )}
           <Body
+            key={passage.data.learner.id}
             passage={passage.data}
             header={header}
             write={write}
@@ -246,6 +270,7 @@ function readCvWidth(): number {
 const CLOSED_MESSAGES: Record<string, string> = {
   passage_closed: 'Les entretiens de cet événement sont fermés : la grille est désormais en lecture seule.',
   passage_cancelled: 'Ce passage a été annulé entre-temps.',
+  passage_learner_changed: 'L’administration a corrigé l’apprenant de ce passage : votre dernière saisie n’a pas été enregistrée.',
 }
 
 /** Raison d'une fermeture définitive de la sauvegarde (409 métier, 404). */
@@ -348,7 +373,7 @@ function Body({
   }
   const autosaveRef = useRef<ReturnType<typeof useEvaluationAutosave> | null>(null)
   const autosave = useEvaluationAutosave({
-    passageId: p.id,
+    save: (saveId, changes) => saveEvaluation(p.id, saveId, changes, l.id),
     initial: p.evaluation,
     onClosed: (error, since) => {
       setClosedNotice(closedReason(error))
@@ -521,6 +546,7 @@ function Body({
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <h2 className="break-words font-bold text-slate-900">{name}</h2>
           {p.number !== null && <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-bold text-indigo-800 ring-1 ring-indigo-100">Passage n° {p.number}</span>}
+          <AdminMention value={p.admin_mention} />
         </div>
         <p className="flex flex-wrap items-center gap-x-2 text-sm text-slate-600">
           <span>
@@ -709,76 +735,6 @@ function Body({
   )
 }
 
-const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-
-/**
- * Confirmation de départ (décision 12), vraie fenêtre modale (revue du code T-31, constat 6) : reste de la
- * page inerte, Tab et Maj+Tab gardés dans la fenêtre, Échap = Rester, focus rendu à l'élément d'origine.
- */
-function LeaveDialog({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
-  const box = useRef<HTMLDivElement>(null)
-  const stayRef = useRef(onStay)
-  useEffect(() => {
-    stayRef.current = onStay
-  })
-  useEffect(() => {
-    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const host = box.current
-    const others = [...document.body.children].filter((el): el is HTMLElement => el !== host && el instanceof HTMLElement && !el.inert)
-    others.forEach((el) => {
-      el.inert = true
-    })
-    host?.querySelector<HTMLElement>('[data-autofocus]')?.focus()
-    // Couche de la pile commune (contre-revue du code T-31, constat 2) : seule la couche du dessus traite
-    // Échap ; le plein écran du CV, en dessous, reste ouvert.
-    const layer = pushLayer('confirmation-depart')
-    const escape = onLayerEscape(layer, () => stayRef.current())
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('keydown', escape)
-      removeLayer(layer)
-      others.forEach((el) => {
-        el.inert = false
-      })
-      if (origin?.isConnected) origin.focus()
-    }
-  }, [])
-  const trap = (e: React.KeyboardEvent) => {
-    if (e.key !== 'Tab' || !box.current) return
-    const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)]
-    const first = items[0]
-    const last = items[items.length - 1]
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault()
-      last.focus()
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault()
-      first.focus()
-    }
-  }
-  return createPortal(
-    <div ref={box} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onKeyDown={trap}>
-      <div role="alertdialog" aria-modal="true" aria-labelledby="quitter-titre" aria-describedby="quitter-texte" className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-xl">
-        <p id="quitter-titre" className="font-bold text-slate-900">
-          Des choix ne sont pas encore sauvegardés.
-        </p>
-        <p id="quitter-texte" className="text-sm text-slate-600">
-          Si vous quittez maintenant, ils seront perdus. La sauvegarde continue tant que vous restez sur l’écran.
-        </p>
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" onClick={onLeave} className="min-h-10 cursor-pointer rounded-xl border border-slate-300 px-4 font-semibold text-slate-700 hover:bg-slate-50">
-            Quitter quand même
-          </button>
-          <button type="button" data-autofocus onClick={onStay} className="min-h-10 cursor-pointer rounded-xl bg-indigo-600 px-4 font-semibold text-white hover:bg-indigo-700">
-            Rester
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  )
-}
-
 /** Bandeau du mode « Modifier l'évaluation » (maquette entreprise-06). */
 function EditBanner({ passage: p }: { passage: Passage }) {
   return (
@@ -787,7 +743,7 @@ function EditBanner({ passage: p }: { passage: Passage }) {
         <PencilGlyph className="h-5 w-5" />
       </span>
       <div>
-        <p className="font-bold text-indigo-900">Passage du {hhmm(p.started_at)} · évalué</p>
+        <p className="font-bold text-indigo-900">{timeKnown(p) ? `Passage du ${hhmm(p.started_at)} · évalué` : `Passage évalué · ${UNKNOWN_TIME.toLowerCase()}`}</p>
         <p className="text-sm text-indigo-800">Vous modifiez l’évaluation de ce passage. L’apprenant, l’heure et l’événement ne changent pas. Chaque modification est tracée.</p>
       </div>
     </div>
@@ -816,105 +772,12 @@ function StatusBanner({ passage: p }: { passage: Passage }) {
       </span>
       <div>
         <p className={`font-bold ${done ? 'text-indigo-900' : 'text-emerald-900'}`}>
-          {done && p.ended_at ? `Entretien terminé à ${hhmm(p.ended_at)}` : `Passage enregistré à ${hhmm(p.started_at)}`}
+          {done && p.ended_at ? `Entretien terminé à ${hhmm(p.ended_at)}` : done ? 'Passage évalué' : timeKnown(p) ? `Passage enregistré à ${hhmm(p.started_at)}` : 'Passage enregistré'}
         </p>
         <p className={`text-sm ${done ? 'text-indigo-800' : 'text-emerald-800'}`}>
-          {done ? `Commencé à ${hhmm(p.started_at)}. Il compte dans les statistiques.` : 'Il est déjà compté dans les statistiques, même si l’évaluation reste vide.'}
+          {done ? `${timeKnown(p) ? `Commencé à ${hhmm(p.started_at)}` : startTime(p, hhmm)}. Il compte dans les statistiques.` : 'Il est déjà compté dans les statistiques, même si l’évaluation reste vide.'}
         </p>
       </div>
-    </div>
-  )
-}
-
-const TONES = {
-  primary: 'bg-indigo-600 text-white shadow-sm hover:bg-indigo-700 focus-visible:ring-indigo-200',
-  danger: 'bg-red-700 text-white hover:bg-red-800 focus-visible:ring-red-200',
-  outlineDanger: 'border border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-red-100',
-  neutral: 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 focus-visible:ring-indigo-200',
-} as const
-
-function ActionButton({ tone, disabled, onClick, children, grow = true, label, autoFocus }: { tone: keyof typeof TONES; disabled: boolean; onClick: () => void; children: ReactNode; grow?: boolean; label?: string; autoFocus?: boolean }) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      autoFocus={autoFocus}
-      aria-label={label}
-      className={`inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 font-bold ${grow ? 'flex-1' : 'w-auto shrink-0'} transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-4 disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100 ${TONES[tone]}`}
-    >
-      {children}
-    </button>
-  )
-}
-
-/** Menu « … » de la barre du bas (T-67) : la seule action rare de l'écran, toujours suivie d'une confirmation. */
-function MoreActions({ disabled, autoFocus, onCancel }: { disabled: boolean; autoFocus: boolean; onCancel: () => void }) {
-  const [open, setOpen] = useState(false)
-  const root = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const menuId = useId()
-  // Une finalisation en cours ferme le menu : aucune annulation pendant l'envoi.
-  if (open && disabled) setOpen(false)
-
-  useEffect(() => {
-    if (!open) return
-    root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus()
-    const outside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false)
-    }
-    document.addEventListener('pointerdown', outside)
-    return () => document.removeEventListener('pointerdown', outside)
-  }, [open])
-
-  const onMenuKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      setOpen(false)
-      trigger.current?.focus()
-    } else if (event.key === 'Tab') {
-      setOpen(false)
-    }
-  }
-
-  return (
-    <div ref={root} className="relative shrink-0">
-      <button
-        ref={trigger}
-        type="button"
-        disabled={disabled}
-        autoFocus={autoFocus}
-        aria-label="Autres actions"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((v) => !v)}
-        className="flex min-h-12 w-12 cursor-pointer items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
-          <path d="M5.5 10a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm6 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0Zm4.5 1.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" />
-        </svg>
-      </button>
-      {open && (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label="Autres actions"
-          onKeyDown={onMenuKey}
-          className="absolute bottom-full right-0 z-30 mb-2 w-56 origin-bottom-right rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg ring-1 ring-black/5 motion-safe:animate-pop-in"
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={onCancel}
-            className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-red-700 outline-none hover:bg-red-50 focus-visible:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-400"
-          >
-            <XGlyph className="h-4 w-4" />
-            Annuler ce passage
-          </button>
-        </div>
-      )}
     </div>
   )
 }

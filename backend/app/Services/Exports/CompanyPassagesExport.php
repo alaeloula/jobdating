@@ -75,7 +75,7 @@ final class CompanyPassagesExport implements ExportDefinition
             foreach ($result['data'] as $row) {
                 /** @var Passage $last */
                 $last = $row['last'];
-                $writer->row([...self::learnerCells($last), $row['meetings'], $last->started_at, self::STATUSES[$last->status] ?? $last->status]);
+                $writer->row([...self::learnerCells($last), $row['meetings'], ExportCell::startedAt($last->started_at, $last->start_time_known), self::STATUSES[$last->status] ?? $last->status]);
             }
 
             return $summary;
@@ -89,7 +89,7 @@ final class CompanyPassagesExport implements ExportDefinition
             $outcome = $evaluation?->outcome;
             $writer->row([
                 ...self::learnerCells($passage),
-                $passage->started_at,
+                ExportCell::startedAt($passage->started_at, $passage->start_time_known),
                 $row['number'],
                 self::STATUSES[$passage->status] ?? $passage->status,
                 $outcome === null ? null : (Evaluation::OUTCOMES[$outcome] ?? $outcome),

@@ -93,7 +93,7 @@ export interface EventLearnerSheet extends Omit<EventLearner, 'has_cv'> {
   competences: { id: number; label: string }[]
   cv: { version: string; added_at: string; source: 'televerse' | 'plateforme_cme' } | null
   /** Dernière rencontre non annulée de mon entreprise (T-30) ; absente dans la projection d'un passage. */
-  last_meeting?: { id: number; started_at: string; status: 'a_evaluer' | 'evalue' } | null
+  last_meeting?: { id: number; started_at: string; start_time_known?: boolean; status: 'a_evaluer' | 'evalue' } | null
   /** Démarrage possible : événement courant, le jour J (T-30). */
   can_start?: boolean
 }

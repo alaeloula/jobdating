@@ -9,6 +9,7 @@ export interface LearnerPassage {
   id: number
   /** ISO 8601 avec décalage, converti dans le fuseau du Maroc à l'affichage. */
   started_at: string
+  start_time_known?: boolean
   /** Rang de la rencontre avec la même entreprise, tous événements (« 2e passage »). */
   rank: number
   company: { id: number; name: string; has_logo: boolean }

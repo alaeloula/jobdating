@@ -235,7 +235,7 @@ final class StatsService
             ->join('filieres as fip', 'fip.id', '=', 'clp.filiere_id')
             ->join('events as evp', 'evp.id', '=', 'p.event_id')
             ->orderBy('up.last_name')->orderBy('up.first_name')->orderBy('lp.id')->orderBy('p.started_at')->orderBy('p.id')
-            ->get(['p.id', 'p.learner_id', 'p.started_at', 'p.status', 'e.outcome', 'up.first_name', 'up.last_name',
+            ->get(['p.id', 'p.learner_id', 'p.started_at', 'p.start_time_known', 'p.status', 'e.outcome', 'up.first_name', 'up.last_name',
                 'up.deactivated_at', 'up.deleted_at', 'cpp.name as campus', 'fip.code as filiere', 'evp.name as event_name', 'evp.school_year']);
 
         $learners = [];
@@ -251,6 +251,7 @@ final class StatsService
                 'id' => (int) $row->id,
                 'event' => $row->event_name.' '.$row->school_year,
                 'started_at' => Carbon::parse($row->started_at)->toIso8601String(),
+                'start_time_known' => (bool) $row->start_time_known,
                 'status' => (string) $row->status,
                 'outcome' => $row->outcome,
                 'outcome_label' => StatsFilters::outcomeLabel($row->outcome),
@@ -418,6 +419,7 @@ final class StatsService
             'company' => ['id' => $passage->company_id, 'name' => $passage->company->name],
             'event' => ['id' => $passage->event_id, 'name' => $passage->event->fullName()],
             'started_at' => $passage->started_at->toIso8601String(),
+            'start_time_known' => $passage->start_time_known,
             'status' => $passage->status,
             'outcome' => $evaluation?->outcome,
             'outcome_label' => StatsFilters::outcomeLabel($evaluation?->outcome),

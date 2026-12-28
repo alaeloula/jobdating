@@ -2,21 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\EvaluationTagType;
 use App\Http\Resources\EvaluationResource;
-use App\Models\CompanyRecruiter;
-use App\Models\Evaluation;
-use App\Models\Referentials\EvaluationTag;
-use App\Models\Referentials\OpportunityType;
 use App\Models\User;
 use App\Services\Companies\CompanyLearnerScope;
+use App\Services\Evaluations\EvaluationForm;
 use App\Services\Evaluations\EvaluationService;
-use App\Services\Evaluations\OutdatedClientException;
 use App\Services\Evaluations\RecruiterService;
 use App\Services\Evaluations\RecruiterView;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 /**
  * Grille d'évaluation et recruteurs de l'entreprise connectée (ENT-05, plan T-31 v1.2, § 2.5). L'entreprise
@@ -33,32 +27,14 @@ class MyEvaluationController extends Controller
     /** Sauvegarde automatique d'une ou plusieurs rubriques (valeurs absolues). */
     public function save(Request $request, int $id): JsonResponse
     {
-        // Ancien format (page ouverte avant T-65) : refusé avant toute validation, lecture ou écriture (plan § 2.5).
-        if ($request->exists('opportunity_ids')) {
-            throw new OutdatedClientException;
-        }
-        $levels = ['sometimes', 'nullable', 'integer'];
-        $ids = ['sometimes', 'array', 'max:50'];
-        $data = $request->validate([
-            'save_id' => ['required', 'uuid'],
-            'outcome' => ['sometimes', 'nullable', 'string', Rule::in(array_keys(Evaluation::OUTCOMES))],
-            'level_technical' => $levels, 'level_communication' => $levels, 'level_motivation' => $levels, 'level_fit' => $levels,
-            'comment' => ['sometimes', 'nullable', 'string', 'max:'.Evaluation::COMMENT_MAX],
-            'opportunity_id' => ['sometimes', 'nullable', 'integer'],
-            'opportunity_other' => ['sometimes', 'nullable', 'string', 'max:'.Evaluation::OPPORTUNITY_OTHER_MAX],
-            'strength_ids' => $ids, 'strength_ids.*' => ['integer', 'distinct'],
-            'improvement_ids' => $ids, 'improvement_ids.*' => ['integer', 'distinct'],
-            'followup_requested' => ['sometimes', 'boolean'],
-            'recruiter_id' => ['sometimes', 'nullable', 'integer'],
-        ]);
-        $changes = array_intersect_key($data, array_flip(EvaluationService::FIELDS));
-        abort_if($changes === [], 422, 'Aucune rubrique à enregistrer.');
-
-        $result = $this->evaluations->save($this->actor($request), $id, strtolower((string) $data['save_id']), $changes);
+        $form = EvaluationForm::validated($request);
+        // Apprenant affiché (T-43) : absent des pages ouvertes avant la mise à jour.
+        $shown = $request->validate(['shown_learner_id' => ['sometimes', 'integer', 'min:1']])['shown_learner_id'] ?? null;
+        $result = $this->evaluations->save($this->actor($request), $id, $form['save_id'], $form['changes'], $shown === null ? null : (int) $shown);
         $evaluation = $result['evaluation'];
 
         return response()->json([
-            'data' => $evaluation === null ? null : (new EvaluationResource($evaluation->fresh() ?? $evaluation))->resolve($request),
+            'data' => $evaluation === null ? null : (new EvaluationResource($evaluation))->resolve($request),
             'saved_at' => now()->toIso8601String(),
             'replayed' => $result['replayed'],
         ]);
@@ -71,20 +47,7 @@ class MyEvaluationController extends Controller
         abort_if($company === null, 403);
         abort_if($this->scope->context($company) === null, 404);
 
-        $item = fn (OpportunityType|EvaluationTag $m) => ['id' => $m->id, 'label' => $m->label];
-        $tags = fn (EvaluationTagType $type) => EvaluationTag::query()->where('type', $type->value)->where('active', true)
-            ->orderBy('position')->orderBy('id')->get()->map($item)->values()->all();
-
-        return response()->json(['data' => [
-            'opportunities' => OpportunityType::query()->where('active', true)->orderBy('position')->orderBy('id')->get()
-                ->map(fn (OpportunityType $o) => $item($o) + ['is_other' => $o->isOther()])->values()->all(),
-            'strengths' => $tags(EvaluationTagType::Strength),
-            'improvements' => $tags(EvaluationTagType::Improvement),
-            'recruiters' => CompanyRecruiter::query()->where('company_id', $company->id)
-                ->orderByRaw('COALESCE(name, email, phone, job_title)')->orderBy('id')->get()
-                ->map(fn (CompanyRecruiter $r) => RecruiterView::of($r))->values()->all(),
-            'last_recruiter_id' => $company->last_recruiter_id,
-        ]]);
+        return response()->json(['data' => EvaluationForm::options($company)]);
     }
 
     public function addRecruiter(Request $request): JsonResponse

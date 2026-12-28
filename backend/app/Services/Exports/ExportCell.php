@@ -32,6 +32,12 @@ final class ExportCell
         return preg_match('/^[=+\-@\t\r]/', $value) === 1 ? "'".$value : $value;
     }
 
+    /** Début d'un passage : sans l'heure si elle est inconnue (T-43), jamais « 00:00 ». */
+    public static function startedAt(DateTimeInterface $at, bool $known): string
+    {
+        return $known ? self::dateTime($at) : Carbon::instance($at)->setTimezone(Event::TIMEZONE)->format('d/m/Y').' · heure non renseignée';
+    }
+
     public static function dateTime(DateTimeInterface $at): string
     {
         return Carbon::instance($at)->setTimezone(Event::TIMEZONE)->format('d/m/Y H:i');

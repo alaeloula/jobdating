@@ -8,7 +8,6 @@ use App\Models\Company;
 use App\Models\CompanyRecruiter;
 use App\Models\Evaluation;
 use App\Models\EvaluationSave;
-use App\Models\Event;
 use App\Models\Passage;
 use App\Models\Referentials\EvaluationTag;
 use App\Models\Referentials\OpportunityType;
@@ -35,6 +34,10 @@ use Illuminate\Validation\ValidationException;
  * `evaluations` (exclusif) → `opportunity_types` puis `evaluation_tags_ref` nouvellement ajoutées, par
  * identifiant croissant (partagé, protocole `TagUsage`) → `company_recruiters` choisi (partagé).
  * L'heure qui décide du jour J est prise APRÈS ces verrous.
+ *
+ * Deux auteurs, UNE seule règle de grille (T-43) : l'entreprise, le jour J, sur ses passages de l'événement
+ * courant (`save`) ; l'administrateur, à partir du jour J, sur un événement non archivé (`saveAsAdmin`).
+ * Seuls le périmètre, la fermeture et le recruteur habituel de l'entreprise les distinguent.
  */
 class EvaluationService
 {
@@ -46,6 +49,9 @@ class EvaluationService
         'opportunity_id', 'opportunity_other', 'strength_ids', 'improvement_ids', 'followup_requested', 'recruiter_id',
     ];
 
+    /** Relations rendues à l'écran, lues avec l'évaluation. */
+    private const SHOWN = ['opportunity', 'tags', 'recruiter'];
+
     private const SETS = ['strength_ids', 'improvement_ids'];
 
     /** Textes libres : espaces de bord retirés, vide → null. */
@@ -54,16 +60,40 @@ class EvaluationService
     public function __construct(private readonly AuditLogger $audit, private readonly PassageService $passages) {}
 
     /**
+     * Sauvegarde par l'ENTREPRISE. `$shownLearnerId` : apprenant affiché ; refus si l'administration l'a changé (T-43).
+     *
      * @param  array<string, mixed>  $changes  rubriques VALIDÉES en forme (contrôleur), clés de FIELDS seulement
      * @return array{passage: Passage, evaluation: Evaluation|null, replayed: bool}
      */
-    public function save(User $actor, int $passageId, string $saveId, array $changes): array
+    public function save(User $actor, int $passageId, string $saveId, array $changes, ?int $shownLearnerId = null): array
     {
-        $company = $this->passages->companyOf($actor);
+        return $this->run($actor, $this->passages->companyOf($actor), $passageId, $saveId, $changes, $shownLearnerId);
+    }
+
+    /**
+     * Sauvegarde par l'ADMINISTRATEUR (ADM-10, T-43) : rôle et permission vérifiés par la route.
+     *
+     * @param  array<string, mixed>  $changes
+     * @return array{passage: Passage, evaluation: Evaluation|null, replayed: bool}
+     */
+    public function saveAsAdmin(User $admin, int $passageId, string $saveId, array $changes, int $shownLearnerId): array
+    {
+        return $this->run($admin, null, $passageId, $saveId, $changes, $shownLearnerId);
+    }
+
+    /**
+     * @param  Company|null  $owner  entreprise du compte ; null : administrateur
+     * @param  array<string, mixed>  $changes
+     * @return array{passage: Passage, evaluation: Evaluation|null, replayed: bool}
+     */
+    private function run(User $actor, ?Company $owner, int $passageId, string $saveId, array $changes, ?int $shownLearnerId): array
+    {
         $changes = self::canonical($changes);
         $hash = hash('sha256', (string) json_encode($changes, JSON_UNESCAPED_UNICODE));
+        // Administrateur : événement du passage lu AVANT la transaction (voir `PassageService::target`).
+        $target = $owner === null ? PassageService::target($passageId) : null;
         $run = fn () => $this->guarded(fn () => DB::transaction(
-            fn () => $this->saveLocked($actor, $company, $passageId, $saveId, $hash, $changes),
+            fn () => $this->saveLocked($actor, $owner, $target, $passageId, $saveId, $hash, $changes, $shownLearnerId),
             self::ATTEMPTS,
         ));
 
@@ -113,24 +143,24 @@ class EvaluationService
      * @param  array<string, mixed>  $changes
      * @return array{passage: Passage, evaluation: Evaluation|null, replayed: bool}
      */
-    private function saveLocked(User $actor, Company $company, int $passageId, string $saveId, string $hash, array $changes): array
+    private function saveLocked(User $actor, ?Company $owner, ?Passage $target, int $passageId, string $saveId, string $hash, array $changes, ?int $shownLearnerId): array
     {
-        // 1. Périmètre (404 identique) : passage de l'entreprise du compte, dans l'événement courant.
-        $event = Event::query()->current()->sharedLock()->first();
-        abort_if($event === null, 404);
-        $passage = Passage::query()->whereKey($passageId)
-            ->where('company_id', $company->id)->where('event_id', $event->id)
-            ->lockForUpdate()->first();
-        abort_if($passage === null, 404);
+        // 1. Périmètre (404 identique) : passage de l'entreprise du compte, dans l'événement courant ; pour
+        // l'administrateur, tout passage, avec SON événement. Même ordre de verrous.
+        [$event, $passage] = $owner !== null ? $this->passages->lockOwned($owner, $passageId)
+            : PassageService::lockTarget($target ?? PassageService::target($passageId));
+        $companyId = $passage->company_id;
 
         // 2. Renvoi, AVANT toute création.
         $known = EvaluationSave::query()->where('user_id', $actor->getKey())->where('save_id', $saveId)->lockForUpdate()->first();
         if ($known !== null) {
+            // Apprenant d'abord : l'évaluation du nouvel apprenant n'est jamais rendue à l'écran de l'ancien (T-43).
+            PassageService::assertLearner($passage, $shownLearnerId);
             if ($known->passage_id !== $passage->id || ! hash_equals($known->payload_hash, $hash)) {
                 throw new SaveConflictException;
             }
 
-            return ['passage' => $passage, 'evaluation' => $passage->evaluation()->first(), 'replayed' => true];
+            return ['passage' => $passage, 'evaluation' => $passage->evaluation()->with(self::SHOWN)->first(), 'replayed' => true];
         }
 
         // 3. Fermeture (heure contrôlée plus bas, après tous les verrous). Un passage « Évalué » reste
@@ -138,13 +168,15 @@ class EvaluationService
         if ($passage->isCancelled()) {
             throw PassageRuleException::cancelled();
         }
+        PassageService::assertLearner($passage, $shownLearnerId);
 
         // Parents des clés étrangères verrouillés AVANT le contrôle de l'heure (revue du code T-31, constat 1) :
         // une insertion ne doit plus attendre après ce contrôle. Ordre de T-11 : entreprise, puis compte.
-        // Entreprise en exclusif seulement si un recruteur est choisi (préférence, décision 13).
+        // Entreprise en exclusif seulement si elle choisit un recruteur (préférence, décision 13) : le choix de
+        // l'administrateur ne devient jamais le choix habituel de l'entreprise (T-43).
         $choosesRecruiter = ($changes['recruiter_id'] ?? null) !== null;
-        $companyRow = Company::query()->whereKey($company->id);
-        $lockedCompany = $choosesRecruiter ? $companyRow->lockForUpdate()->firstOrFail() : null;
+        $companyRow = Company::query()->whereKey($companyId);
+        $lockedCompany = $choosesRecruiter && $owner !== null ? $companyRow->lockForUpdate()->firstOrFail() : null;
         if ($lockedCompany === null) {
             $companyRow->sharedLock()->firstOrFail();
         }
@@ -228,7 +260,7 @@ class EvaluationService
         }
         $recruiter = null;
         if ($choosesRecruiter && ! isset($errors['recruiter_id'])) {
-            $recruiter = CompanyRecruiter::query()->whereKey($changes['recruiter_id'])->where('company_id', $company->id)->sharedLock()->first();
+            $recruiter = CompanyRecruiter::query()->whereKey($changes['recruiter_id'])->where('company_id', $companyId)->sharedLock()->first();
             if ($recruiter === null) {
                 $errors['recruiter_id'] = 'Ce recruteur n’existe pas.';
             }
@@ -236,9 +268,7 @@ class EvaluationService
 
         // Jour J, avec l'heure prise après le dernier verrou susceptible d'attendre.
         $now = now();
-        if (! PassageService::isOpen($event, $now)) {
-            throw PassageRuleException::closed();
-        }
+        $owner !== null ? PassageService::assertOpen($event, $now) : PassageService::assertCorrectable($event, $now);
         if ($errors !== []) {
             throw ValidationException::withMessages($errors);
         }
@@ -255,6 +285,9 @@ class EvaluationService
             if (array_intersect(['strength_ids', 'improvement_ids'], $changed) !== []) {
                 $evaluation->tags()->sync(array_merge($after['strength_ids'], $after['improvement_ids']));
             }
+        }
+        if ($changed !== [] && $owner === null) {
+            $passage->forceFill(['admin_updated_at' => $now])->save();
         }
         if ($lockedCompany !== null && $recruiter !== null && $lockedCompany->last_recruiter_id !== $recruiter->id) {
             $lockedCompany->forceFill(['last_recruiter_id' => $recruiter->id])->save();
@@ -278,7 +311,9 @@ class EvaluationService
             $this->audit->record(AuditAction::EvaluationUpdated, $passage, $old, $new, actor: $actor);
         }
 
-        return ['passage' => $passage, 'evaluation' => $evaluation, 'replayed' => false];
+        // Réponse lue SOUS le verrou du passage : une écriture suivante n'y change rien. Aucune évaluation si
+        // rien n'a été rempli.
+        return ['passage' => $passage, 'evaluation' => $evaluation?->fresh(self::SHOWN), 'replayed' => false];
     }
 
     /**

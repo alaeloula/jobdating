@@ -20,7 +20,9 @@ import PassageNotice from '../companies/PassageNotice'
 import { usePassageNotice } from '../companies/usePassageNotice'
 import { AlertGlyph, Avatar, ClipboardGlyph, EmptyState, ListGlyph, SkeletonRows, UsersGlyph } from '../companies/ui'
 import ExportMenu from '../exports/ExportMenu'
+import AdminMention from '../lib/AdminMention'
 import { ApiError } from '../lib/api'
+import { startTime, timeKnown } from '../lib/passageTime'
 
 const OUTCOME_OPTIONS = [
   { value: 'retenu', label: 'Adéquat' },
@@ -244,9 +246,9 @@ function PassageResults({ rows, canWrite, listUrl }: { rows: PassageRow[]; canWr
                 <Avatar id={row.learner.id} first={row.learner.first_name} last={row.learner.last_name} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-slate-900">{name}</p>
-                  <p className="truncate text-sm text-slate-500">
+                  <p className={`text-sm text-slate-500 ${timeKnown(row) ? 'truncate' : 'md:truncate'}`}>
                     <span className="md:hidden">
-                      {row.learner.filiere.label} · {hhmm(row.started_at)}
+                      {row.learner.filiere.label} · {startTime(row, hhmm)}
                       {row.outcome ? ` · ${outcomeText(row)}` : ''}
                     </span>
                     <span className="hidden md:inline">
@@ -254,13 +256,14 @@ function PassageResults({ rows, canWrite, listUrl }: { rows: PassageRow[]; canWr
                       {row.number > 1 ? ` · ${rankLabel(row.number)}` : ''}
                     </span>
                   </p>
+                  <AdminMention value={row.admin_mention} className="mt-1" />
                 </div>
                 <span className="md:hidden">
                   <StatusPill status={row.status} />
                 </span>
               </div>
               <span className="hidden text-slate-700 md:block">{row.learner.filiere.label}</span>
-              <span className="hidden tabular-nums text-slate-700 md:block">{hhmm(row.started_at)}</span>
+              <span className={`hidden text-slate-700 md:block ${timeKnown(row) ? 'tabular-nums' : 'pr-3 text-xs'}`}>{startTime(row, hhmm)}</span>
               <span className="hidden text-slate-700 md:block">
                 {row.outcome ? (
                   <>
@@ -305,7 +308,7 @@ function LearnerResults({ rows, canWrite, listUrl }: { rows: LearnerRow[]; canWr
               <span className="whitespace-nowrap font-semibold">
                 {row.meetings} passage{row.meetings > 1 ? 's' : ''}
               </span>
-              <span className="whitespace-nowrap text-slate-500">dernier à {hhmm(row.last.started_at)}</span>
+              <span className="whitespace-nowrap text-slate-500">{timeKnown(row.last) ? `dernier à ${hhmm(row.last.started_at)}` : 'dernier : heure non renseignée'}</span>
               <StatusPill status={row.last.status} />
             </div>
             <OpenButton id={row.last.id} status={row.last.status} canWrite={canWrite} listUrl={listUrl} learner={name} />

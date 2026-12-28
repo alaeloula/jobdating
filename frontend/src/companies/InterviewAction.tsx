@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { ApiError } from '../lib/api'
 import { useEventLearner } from './learnersApi'
+import { timeKnown } from '../lib/passageTime'
 import { hhmm, invalidateAfterPassage, newAttempt, startPassage, type StartAttempt } from './passagesApi'
 import { AlertGlyph, HistoryGlyph, PlayGlyph, PlusGlyph, Spinner } from './ui'
 
@@ -130,7 +131,7 @@ export default function InterviewAction({ learnerId, describedBy, listUrl }: { l
     return (
       <div role="alertdialog" aria-labelledby={`${describedBy}-confirmer`} className="space-y-3 rounded-xl bg-amber-50 p-4 text-amber-900 ring-1 ring-amber-200">
         <p id={`${describedBy}-confirmer`} className="font-semibold">
-          Cet apprenant a déjà été rencontré à {hhmm(last.started_at)}. Démarrer un nouvel entretien ?
+          Cet apprenant a déjà été rencontré{timeKnown(last) ? ` à ${hhmm(last.started_at)}` : ''}. Démarrer un nouvel entretien ?
         </p>
         <p className="text-sm">Un nouveau passage sera compté, en plus du précédent.</p>
         {feedback}
@@ -157,7 +158,7 @@ export default function InterviewAction({ learnerId, describedBy, listUrl }: { l
               <HistoryGlyph className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <p className="font-semibold text-slate-900">Déjà rencontré à {hhmm(last.started_at)}</p>
+              <p className="font-semibold text-slate-900">Déjà rencontré{timeKnown(last) ? ` à ${hhmm(last.started_at)}` : ' · heure non renseignée'}</p>
               <p id={describedBy} className="text-sm text-slate-600">
                 Dernier passage : {STATUS_LABEL[last.status]}
                 {l && l.meetings > 1 ? ` · ${l.meetings} rencontres` : ''}

@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -101,7 +101,7 @@ function mockApi(routes: Record<string, Handler> = {}) {
 function applyBody(e: Evaluation, body: Body): Evaluation {
   const next = { ...e }
   for (const [k, v] of Object.entries(body)) {
-    if (k === 'save_id') continue
+    if (k === 'save_id' || k === 'shown_learner_id') continue
     if (k === 'opportunity_id') next.opportunity = OPTIONS.opportunities.find((o) => o.id === v) ?? null
     else if (k === 'strength_ids') next.strengths = OPTIONS.strengths.filter((o) => (v as number[]).includes(o.id))
     else if (k === 'improvement_ids') next.improvements = OPTIONS.improvements.filter((o) => (v as number[]).includes(o.id))
@@ -577,7 +577,7 @@ describe('Rubriques de la grille', () => {
     fireEvent.click(await screen.findByRole('radio', { name: 'Stage fictif' }))
     fireEvent.click(button('3 sur 4 : Opérationnel avec accompagnement'))
     await waitFor(() => expect(api.patches()).toHaveLength(3))
-    expect(api.patches()[0]).toEqual({ outcome: 'retenu', save_id: expect.stringMatching(UUID) })
+    expect(api.patches()[0]).toEqual({ outcome: 'retenu', save_id: expect.stringMatching(UUID), shown_learner_id: expect.any(Number) })
     expect(api.patches()[1]).toMatchObject({ opportunity_id: 1 })
     expect(screen.getAllByText('Opérationnel avec accompagnement').length).toBeGreaterThan(0)
     expect(pressed(opp('Stage fictif'))).toBe(true)
@@ -1250,7 +1250,7 @@ describe('Entretien complémentaire', () => {
     })
     renderAt()
     fireEvent.click(await screen.findByRole('switch', { name: 'Je souhaite revoir cet apprenant' }))
-    await waitFor(() => expect(api.patches().map((p) => Object.keys(p).filter((k) => k !== 'save_id')).flat()).toEqual(['followup_requested', 'recruiter_id']))
+    await waitFor(() => expect(api.patches().map((p) => Object.keys(p).filter((k) => k !== 'save_id' && k !== 'shown_learner_id')).flat()).toEqual(['followup_requested', 'recruiter_id']))
     const radio = screen.getByRole('radio', { name: /Recruteur Fictif/ })
     expect(radio).toBeChecked()
     // Constat 7 : vrais boutons radio d'un même groupe ; « Ajouter » hors du groupe.
@@ -1311,7 +1311,7 @@ describe('Modifier l’évaluation (T-32)', () => {
     save()
     expect(await screen.findByText(SAVED)).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/entreprise/apprenants')
-    expect(api.patches().map((b) => Object.keys(b).filter((k) => k !== 'save_id'))).toEqual([['outcome'], ['comment']])
+    expect(api.patches().map((b) => Object.keys(b).filter((k) => k !== 'save_id' && k !== 'shown_learner_id'))).toEqual([['outcome'], ['comment']])
     expect(api.calls.filter((c) => c.method === 'POST')).toHaveLength(0)
 
     // Réouverture : les nouvelles valeurs, jamais une copie ancienne du cache.
@@ -2317,5 +2317,65 @@ describe('Réouverture avec les options déjà en mémoire (correction e2e du 18
     await waitFor(() => expect(router.state.location.pathname).toBe('/entreprise/apprenants'), { timeout: 3000 })
     expect(api.patches().some((b) => b.opportunity_other === 'Mission E2E fictive')).toBe(true)
     expect(api.patches().every((b) => b.opportunity_other !== '')).toBe(true)
+  })
+})
+
+describe('Correction par l’administration (T-43)', () => {
+  it('apprenant corrigé pendant la saisie : refus, relecture, annonce, grille vide pour le nouvel apprenant', async () => {
+    let current = passage()
+    const api = mockApi({
+      'GET /me/passages/7': () => json(200, { data: current }),
+      'PATCH /me/passages/7/evaluation': (body) => {
+        if (body?.shown_learner_id === 6) return json(200, { data: evaluation({ outcome: 'retenu' }), saved_at: '2026-12-15T10:43:00Z', replayed: false })
+        current = passage({ admin_mention: 'updated', learner: { ...sheet(), id: 6, first_name: 'Prénom6', last_name: 'Nom6' } })
+        return json(409, { message: 'Changé.', code: 'passage_learner_changed' })
+      },
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: /^Adéquat/ }))
+    expect(await screen.findByText('Prénom6 Nom6', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.getByText(/L’administration a corrigé l’apprenant de ce passage/)).toBeInTheDocument()
+    expect(screen.getByText('Modifié par l’administration')).toBeInTheDocument()
+    const again = screen.getByRole('button', { name: /^Adéquat/ })
+    expect(again).toHaveAttribute('aria-pressed', 'false')
+    expect(again).toBeEnabled()
+    fireEvent.click(again)
+    await waitFor(() => expect(api.patches().map((p) => p.shown_learner_id)).toEqual([5, 6]))
+  })
+
+  it('apprenant corrigé pendant « Annuler ce passage ? » : la question se ferme, rien n’est annulé', async () => {
+    let current = passage()
+    const api = mockApi({ 'GET /me/passages/7': () => json(200, { data: current }) })
+    renderAt()
+    fireEvent.click(await screen.findByRole('button', { name: 'Autres actions' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Annuler ce passage' }))
+    expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeInTheDocument()
+    current = passage({ admin_mention: 'updated', learner: { ...sheet(), id: 6, first_name: 'Prénom6', last_name: 'Nom6' } })
+    act(() => {
+      onlineManager.setOnline(false)
+      onlineManager.setOnline(true)
+    })
+    expect(await screen.findByText('Prénom6 Nom6', { selector: 'strong' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Confirmer l’annulation' })).not.toBeInTheDocument()
+    expect(api.posts('/me/passages/7/cancel')).toHaveLength(0)
+  })
+
+  it.each([['finish', 'Terminer et enregistrer'], ['cancel', 'Annuler ce passage']] as const)('« %s » envoie l’apprenant affiché', async (action, label) => {
+    const api = mockApi({ [`POST /me/passages/7/${action}`]: () => json(200, { data: passage({ status: action === 'finish' ? 'evalue' : 'annule' }) }) })
+    renderAt()
+    if (action === 'cancel') {
+      fireEvent.click(await screen.findByRole('button', { name: 'Autres actions' }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: label }))
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmer l’annulation' }))
+    } else fireEvent.click(await screen.findByRole('button', { name: /^Terminer/ }))
+    await waitFor(() => expect(api.posts(`/me/passages/7/${action}`)[0]?.body).toEqual({ shown_learner_id: 5 }))
+  })
+
+  it('heure inconnue : jamais « 00:00 » sur l’écran de l’entretien', async () => {
+    mockApi({ 'GET /me/passages/7': () => json(200, { data: passage({ status: 'evalue', can_write: false, start_time_known: false, admin_mention: 'created', started_at: '2026-12-15T00:00:00+00:00' }) }) })
+    renderAt()
+    expect(await screen.findByText('Créé par l’administration')).toBeInTheDocument()
+    expect(screen.getByText(/Heure non renseignée/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/00:00|01:00/)
   })
 })

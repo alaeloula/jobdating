@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Link } from 'react-router'
 import { CompanyAvatar } from '../companies/CompanyBadges'
 import { civilDate, meetingTime, rankLabel, useLearnerPassages } from '../learner/passagesApi'
+import { startDateTime } from '../lib/passageTime'
 
 const button = 'min-h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50'
 
@@ -98,7 +99,7 @@ export default function LearnerPassagesPage() {
                 <CompanyAvatar company={p.company} />
                 <div className="min-w-0 flex-1">
                   <p className="break-words font-semibold text-slate-900 [overflow-wrap:anywhere]">{p.company.name}</p>
-                  <p className="text-sm text-slate-600">{meetingTime(p.started_at)}</p>
+                  <p className="text-sm text-slate-600">{startDateTime(p, meetingTime)}</p>
                 </div>
                 {p.rank > 1 && <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">{rankLabel(p.rank)}</span>}
               </li>

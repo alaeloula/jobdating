@@ -40,7 +40,7 @@ class LearnerPassagesTest extends TestCase
 
     private const EVENT_KEYS = ['id', 'name', 'date'];
 
-    private const PASSAGE_KEYS = ['id', 'started_at', 'rank', 'company'];
+    private const PASSAGE_KEYS = ['id', 'started_at', 'start_time_known', 'rank', 'company'];
 
     private const COMPANY_KEYS = ['id', 'name', 'has_logo'];
 

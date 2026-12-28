@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useMe } from '../auth/queries'
-import { AlertGlyph, CalendarGlyph, CheckGlyph, EmptyState, PencilGlyph, XGlyph } from '../companies/ui'
+import { AlertGlyph, CalendarGlyph, CheckGlyph, EmptyState, PencilGlyph, PlusGlyph, XGlyph } from '../companies/ui'
 import ExportMenu, { type ExportOption } from '../exports/ExportMenu'
 import {
   COMMENT_MAX,
@@ -38,16 +38,24 @@ import {
   type Sort,
   type StatusValue,
 } from '../followups/api'
+import AdminMention from '../lib/AdminMention'
 import { ApiError, currentSessionEpoch, isStaleSession } from '../lib/api'
 import { outcomeOf, useAutoRefresh } from '../lib/autoRefresh'
 import { useEditingFlag } from '../lib/editing'
 import UpdatedAt from '../lib/UpdatedAt'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
+import { startDateTime } from '../lib/passageTime'
 import { recruiterContacts, recruiterJob, recruiterName } from '../lib/recruiter'
 import MultiSelect, { type Choice } from '../stats/MultiSelect'
 
 const MANAGE = 'follow_up.manage'
 const EXPORT_PERMISSIONS = ['exports.create', 'follow_up.view']
+/** Régularisation (T-43) : rôle ET permission de CHAQUE action, comme le serveur (l'entreprise a aussi `passages.create`). */
+function useCanCorrect(permission: 'passages.create' | 'evaluations.update'): boolean {
+  const me = useMe().data
+  return me?.role === 'administrateur' && me.permissions.includes(permission)
+}
+
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const toChoices = (list: { id: number; label: string }[] | undefined): Choice[] | undefined => list?.map((o) => ({ value: String(o.id), label: o.label }))
@@ -76,6 +84,7 @@ export default function FollowUpsPage() {
   const [params, setParams] = useSearchParams()
   const state = stateFrom(params)
   const list = useFollowUps(state)
+  const canAdd = useCanCorrect('passages.create')
   // Actualisation automatique de la LISTE seulement (plan T-62 v1.3, décision 10) : la fiche ouverte n'est
   // jamais relue automatiquement ; aucune relecture pendant une saisie déclarée ou un champ actif.
   useAutoRefresh({ enabled: true, refresh: async () => outcomeOf([await list.refetch({ cancelRefetch: false })]) })
@@ -111,6 +120,12 @@ export default function FollowUpsPage() {
             </button>
           )}
           <FollowUpExport state={state} list={list} />
+          {canAdd && (
+            <Link to="/suivi-passages/nouveau" state={{ followUps: `/suivi-passages${addressFrom({ ...state, passage: null })}` }} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700">
+              <PlusGlyph className="h-4 w-4" />
+              Ajouter un passage
+            </Link>
+          )}
         </div>
       </header>
 
@@ -402,7 +417,7 @@ function Results({ data, state, go }: { data: FollowUpList; state: FollowUpState
                     </span>
                   </td>
                   <td className="truncate px-3 py-3 text-slate-700">{row.company.name}</td>
-                  <td className="px-3 py-3 tabular-nums text-slate-700">{shortDateTime(row.started_at)}</td>
+                  <td className="px-3 py-3 tabular-nums text-slate-700">{startDateTime(row, shortDateTime)}</td>
                   <td className="px-3 py-3 text-slate-700">{row.day_choice.label}</td>
                   <td className="px-3 py-3 text-slate-700">
                     <FollowupCell row={row} />
@@ -427,7 +442,7 @@ function Results({ data, state, go }: { data: FollowUpList; state: FollowUpState
                     <span className="min-w-0">
                       <span className="block font-semibold text-slate-900">{learnerName(row)}</span>
                       <span className="block truncate text-xs text-slate-500">
-                        {row.company.name} · {shortDateTime(row.started_at)}
+                        {row.company.name} · {startDateTime(row, shortDateTime)}
                       </span>
                     </span>
                     <StatusPill status={row.status} />
@@ -537,8 +552,9 @@ function PassageDialog({ id, listed, listFetching, onClose }: { id: string; list
                   {d.learner.first_name} {d.learner.last_name} · {d.company.name}
                 </p>
                 <p className="text-sm text-slate-500">
-                  {d.learner.filiere} · {d.learner.campus} · {dateTime(d.started_at)} · {d.event.name}
+                  {d.learner.filiere} · {d.learner.campus} · {startDateTime(d, dateTime)} · {d.event.name}
                 </p>
+                <AdminMention value={d.admin_mention} className="my-1" />
                 {/* Fiche jamais relue automatiquement (T-62, décision 10) : heure de SA lecture. */}
                 <UpdatedAt at={query.dataUpdatedAt} label="Lu à" />
               </>
@@ -611,6 +627,8 @@ interface Reread {
 function PassageBody({ d, reread }: { d: FollowUpDetailResponse; reread: Reread }) {
   const me = useMe().data
   const canManage = me?.permissions.includes(MANAGE) ?? false
+  const canCorrect = useCanCorrect('evaluations.update')
+  const location = useLocation()
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-4">
@@ -621,8 +639,14 @@ function PassageBody({ d, reread }: { d: FollowUpDetailResponse; reread: Reread 
         <Section title="Entretien complémentaire">
           <FollowupDetail d={d} />
         </Section>
-        <Section title="Évaluation de l’entreprise (lecture seule)">
+        <Section title={canCorrect ? 'Évaluation de l’entreprise' : 'Évaluation de l’entreprise (lecture seule)'}>
           <EvaluationDetail d={d} />
+          {canCorrect && !d.cancelled && (
+            <Link to={`/suivi-passages/${d.id}/corriger`} state={{ followUps: `/suivi-passages${location.search}` }} className="mt-3 inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+              <PencilGlyph className="h-4 w-4" />
+              Corriger ce passage
+            </Link>
+          )}
         </Section>
       </div>
       <Section title={`Commentaires de l’équipe CME (${d.comments.length})`}>
@@ -884,7 +908,7 @@ function CompanyContact({ contact }: { contact: FollowUpDetailResponse['followup
 
 function EvaluationDetail({ d }: { d: FollowUpDetailResponse }) {
   const e = d.evaluation
-  if (d.cancelled) return <p className="text-sm text-slate-600">Passage annulé par l’entreprise.</p>
+  if (d.cancelled) return <p className="text-sm text-slate-600">Passage annulé par {d.cancelled_by_admin ? 'l’administration' : 'l’entreprise'}.</p>
   if (!e) return <p className="text-sm text-slate-600">Aucune évaluation enregistrée.</p>
   const levels = e.levels.filter((l) => l.value !== null)
   return (

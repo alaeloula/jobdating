@@ -202,7 +202,7 @@ final class StatsExport implements ExportDefinition
         foreach ($this->stats->passageRows($this->filters) as $p) {
             $levels = array_map(fn (array $l) => $l['value'], $p['levels']);
             $w->row([
-                $p['event']['name'], $p['started'], $p['company']['name'],
+                $p['event']['name'], ExportCell::startedAt($p['started'], $p['start_time_known']), $p['company']['name'],
                 $p['learner']['last_name'], $p['learner']['first_name'], self::ACCOUNT_LABELS[$p['learner']['account']],
                 $p['learner']['filiere'], $p['learner']['campus'], $p['learner']['class'],
                 $p['status'] === 'evalue' ? 'Évalué' : 'À évaluer', $p['outcome_label'], implode(', ', $p['opportunities']),

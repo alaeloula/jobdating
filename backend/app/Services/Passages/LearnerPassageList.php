@@ -19,7 +19,7 @@ use App\Models\Passage;
 class LearnerPassageList
 {
     /**
-     * @return list<array{event: array{id: int, name: string, date: string}, passages: list<array{id: int, started_at: string, rank: int, company: array{id: int, name: string, has_logo: bool}}>}>
+     * @return list<array{event: array{id: int, name: string, date: string}, passages: list<array{id: int, started_at: string, start_time_known: bool, rank: int, company: array{id: int, name: string, has_logo: bool}}>}>
      */
     public function forLearner(?Learner $learner): array
     {
@@ -31,7 +31,7 @@ class LearnerPassageList
         $passages = Passage::query()->counted()
             ->where('passages.learner_id', $learner->id)
             ->with(['event:id,name,school_year,date', 'company:id,name,logo_path'])
-            ->get(['passages.id', 'passages.event_id', 'passages.company_id', 'passages.started_at']);
+            ->get(['passages.id', 'passages.event_id', 'passages.company_id', 'passages.started_at', 'passages.start_time_known']);
 
         // Rang par entreprise, tous événements : heure de début puis identifiant croissants.
         $rank = [];
@@ -58,6 +58,7 @@ class LearnerPassageList
             $groups[$eventId]['passages'][] = [
                 'id' => $passage->id,
                 'started_at' => $passage->started_at->toIso8601String(),
+                'start_time_known' => $passage->start_time_known,
                 'rank' => $rank[$passage->id],
                 'company' => ['id' => $passage->company->id, 'name' => $passage->company->name, 'has_logo' => $passage->company->logo_path !== null],
             ];

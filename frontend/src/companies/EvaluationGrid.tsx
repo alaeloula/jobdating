@@ -67,6 +67,8 @@ export interface GridProps {
   readOnly?: boolean
   set: <K extends GridField>(field: K, value: GridValues[K]) => void
   setComment: (text: string) => void
+  /** Faux pour l'administrateur (T-43) : il choisit un recruteur existant, sans en ajouter. */
+  canAddRecruiter?: boolean
   /** Texte de l'opportunité « Autre » (T-65). */
   setOther?: (text: string) => void
   flushComment: () => void
@@ -535,7 +537,7 @@ function LevelBar({ criterion, value, error, onChange }: { criterion: (typeof CR
 
 // ------------------------------------------------------------------ Rubrique 6
 
-function Followup({ values, errors, options, set, disabled, savedRecruiter, readOnly }: GridProps) {
+function Followup({ values, errors, options, set, disabled, savedRecruiter, readOnly, canAddRecruiter = true }: GridProps) {
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   // Recruteurs connus de l'écran (quatrième vérification T-31, constat 3) : créés, doublons rendus,
@@ -617,7 +619,7 @@ function Followup({ values, errors, options, set, disabled, savedRecruiter, read
             </div>
           </fieldset>
           <div>
-            {!adding && !readOnly && (
+            {!adding && !readOnly && canAddRecruiter && (
               <button
                 type="button"
                 onClick={() => setAdding(true)}
