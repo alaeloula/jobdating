@@ -5,6 +5,7 @@ namespace Tests\Feature\Auth;
 use App\Enums\Permission;
 use App\Enums\Role;
 use App\Http\Middleware\EnsureSessionIsValid;
+use App\Http\Middleware\VerifyCsrfCookie;
 use App\Models\User;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Auth\SessionGuard;
@@ -178,5 +179,46 @@ class SessionTest extends TestCase
                 'message' => 'La page a expiré. Veuillez réessayer.',
                 'code' => 'csrf_token_mismatch',
             ]);
+    }
+
+    /**
+     * Un autre site Laravel du même domaine parent pose « XSRF-TOKEN » et « remember_web_… » pour tous les
+     * sous-domaines (constaté en recette le 28/12/2026) : JobDating utilise son propre cookie et les ignore.
+     */
+    public function test_cookies_d_un_autre_site_du_domaine_ne_bloquent_pas_la_connexion(): void
+    {
+        $this->app->detectEnvironment(fn () => 'local');
+        $user = User::factory()->withRole(Role::Cme)->create();
+
+        $response = $this->get('/sanctum/csrf-cookie')
+            ->assertNoContent()
+            ->assertCookieMissing('XSRF-TOKEN');
+        $token = $response->getCookie(VerifyCsrfCookie::COOKIE, false);
+        $session = $response->getCookie(config('session.cookie'), false);
+        $this->assertNotNull($token);
+        $this->assertNotNull($session);
+        $this->assertFalse($token->isHttpOnly());
+        $this->assertNull($token->getDomain());
+
+        $guard = $this->app['auth']->guard('web');
+        $this->assertInstanceOf(SessionGuard::class, $guard);
+        $this->withCredentials()->withUnencryptedCookies([
+            config('session.cookie') => $session->getValue(),
+            'XSRF-TOKEN' => 'cookie-factice-autre-site',
+            $guard->getRecallerName() => 'cookie-factice-autre-site',
+        ]);
+
+        $this->getJson('/api/v1/me')->assertUnauthorized();
+
+        $credentials = ['identifier' => $user->email, 'password' => 'password'];
+        $this->withHeader('X-XSRF-TOKEN', 'cookie-factice-autre-site')
+            ->postJson('/api/v1/login', $credentials)
+            ->assertStatus(419);
+
+        $login = $this->withHeader('X-XSRF-TOKEN', $token->getValue())
+            ->postJson('/api/v1/login', $credentials)
+            ->assertOk()
+            ->assertCookieMissing('XSRF-TOKEN');
+        $this->assertNotNull($login->getCookie(VerifyCsrfCookie::COOKIE, false));
     }
 }

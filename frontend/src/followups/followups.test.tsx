@@ -119,7 +119,7 @@ const address = (router: ReturnType<typeof renderAt>['router']) => `${router.sta
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }))
-  document.cookie = 'XSRF-TOKEN=fictif'
+  document.cookie = 'JOBDATING-XSRF=fictif'
 })
 afterEach(() => {
   cleanup()
