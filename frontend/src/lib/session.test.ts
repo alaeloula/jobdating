@@ -123,7 +123,7 @@ describe('numéro de session', () => {
       wrapper: ({ children }: { children: ReactNode }) =>
         createElement(QueryClientProvider, { client: queryClient }, createElement(MemoryRouter, null, createElement(ApiEventsListener), children)),
     })
-    document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
+    document.cookie = 'JOBDATING-XSRF=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
     const write = apiRequest('/follow-ups/1/status', { method: 'PATCH', body: {} }).catch((e: unknown) => e)
     // Une lecture constate l'expiration de la session.
     await apiRequest('/follow-ups').catch(() => undefined)
@@ -144,7 +144,7 @@ describe('numéro de session', () => {
       sent.push(`${init?.method ?? 'GET'} ${String(input)}`)
       return sent.length % 2 === 1 ? json(419, { message: 'Expiré.' }) : json(200, { data: { ok: true } })
     }))
-    document.cookie = 'XSRF-TOKEN=jeton-fictif'
+    document.cookie = 'JOBDATING-XSRF=jeton-fictif'
     const error = await apiRequest('/follow-ups/1/status', { method: 'PATCH', body: {} }).catch((e: unknown) => e)
     expect(isStaleSession(error)).toBe(true)
     expect(sent).toEqual(['PATCH /api/v1/follow-ups/1/status'])
@@ -153,7 +153,26 @@ describe('numéro de session', () => {
     sent.length = 0
     await expect(apiRequest('/follow-ups/1/status', { method: 'PATCH', body: {} })).resolves.toEqual({ data: { ok: true } })
     expect(sent).toEqual(['PATCH /api/v1/follow-ups/1/status', 'PATCH /api/v1/follow-ups/1/status'])
+    document.cookie = 'JOBDATING-XSRF=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
+  })
+
+  it('cookie « XSRF-TOKEN » d’un autre site du même domaine : ignoré, seul le jeton de JobDating est envoyé', async () => {
+    const tokens: (string | null)[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/sanctum/csrf-cookie') {
+        document.cookie = 'JOBDATING-XSRF=jeton%3Djobdating'
+        return new Response(null, { status: 204 })
+      }
+      tokens.push(new Headers(init?.headers).get('X-XSRF-TOKEN'))
+      return json(200, { data: {} })
+    }))
+    document.cookie = 'XSRF-TOKEN=jeton-autre-site'
+    // Premier appel : le cookie de l'autre site ne dispense pas de demander le nôtre.
+    await apiRequest('/login', { method: 'POST', body: {} })
+    await apiRequest('/logout', { method: 'POST' })
+    expect(tokens).toEqual(['jeton=jobdating', 'jeton=jobdating'])
     document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
+    document.cookie = 'JOBDATING-XSRF=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
   })
 
   it('export : 401 d’une ancienne session sans effet ; fichier d’une ancienne session jamais enregistré', async () => {
@@ -238,9 +257,9 @@ describe('numéro de session', () => {
     const { result } = renderHook(() => useLogin(), { wrapper })
 
     // Écriture A : attend le jeton CSRF (aucun cookie). Écriture B : déjà partie, répondra 419.
-    document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
+    document.cookie = 'JOBDATING-XSRF=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
     const a = apiRequest('/follow-ups/1/status', { method: 'PATCH', body: {} }).catch((e: unknown) => e)
-    document.cookie = 'XSRF-TOKEN=jeton-fictif'
+    document.cookie = 'JOBDATING-XSRF=jeton-fictif'
     const b = apiRequest('/follow-ups/2/status', { method: 'PATCH', body: {} }).catch((e: unknown) => e)
     await new Promise((r) => setTimeout(r, 0))
     expect(sent).toEqual(['PATCH /api/v1/follow-ups/2/status'])
@@ -258,7 +277,7 @@ describe('numéro de session', () => {
     expect(sent.filter((s) => s.startsWith('PATCH'))).toEqual(['PATCH /api/v1/follow-ups/2/status'])
     login.resolve(json(401, { message: 'Identifiants incorrects.' }))
     await done
-    document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
+    document.cookie = 'JOBDATING-XSRF=; expires=Thu, 01 Jan 1970 00:00:00 GMT'
   })
 
   it('changement d’identité : données hors « auth » purgées, numéro changé', () => {

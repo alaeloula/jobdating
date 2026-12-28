@@ -1610,3 +1610,10 @@ Vérifications :
 - Backend : **suite complète, 1 148 tests passés sur 1 148** (3 parties en parallèle, environ 29 minutes).
 - Navigateur (environnement isolé, données fictives, 375 et 1 280 px) : envoi illisible, réponse incomplète puis reprise (un seul message en base), aperçu d'un autre événement.
 - **E2E : 1 parcours sur 1 passé** (entreprise le jour J, téléphone 375 px), avec la migration T-42. Il ne passe pas par l'écran « Alertes », vérifié à part au navigateur.
+
+## 28/12/2026 — Correctif T-01 : connexion bloquée par le cookie d'un autre site (commit séparé de T-43)
+
+- **Constat en recette** : « La page a expiré » à chaque connexion. Un autre site Laravel du même domaine parent pose `XSRF-TOKEN` pour tous les sous-domaines ; l'écran lisait ce cookie au lieu du nôtre. Reproduit au navigateur.
+- **Correction** : cookie CSRF nommé `JOBDATING-XSRF` (`VerifyCsrfCookie`, `bootstrap/app.php`, `config/sanctum.php`, `frontend/src/lib/api.ts`, `loadtest/charge.mjs`). Le contrôle de Laravel et l'en-tête `X-XSRF-TOKEN` ne changent pas.
+- **Tests exécutés** : 38 tests serveur de connexion (dont un nouveau, 3 fautes volontaires sur 3 détectées), 709 tests d'écran (dont un nouveau), PHPStan, Pint, types, lint ; E2E du parcours entreprise et essai avec les deux cookies ensemble. Suite serveur complète non relancée.
+- **À la mise à jour** : recharger les pages déjà ouvertes (l'ancienne page lit l'ancien nom).

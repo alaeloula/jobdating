@@ -62,7 +62,7 @@ const list = () => within(screen.getByRole('list', { name: 'Conventions signées
 beforeEach(() => {
   wide = true
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: wide, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }))
-  document.cookie = 'XSRF-TOKEN=fictif'
+  document.cookie = 'JOBDATING-XSRF=fictif'
 })
 afterEach(() => {
   cleanup()

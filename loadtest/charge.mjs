@@ -64,7 +64,7 @@ class Client {
       'CF-Connecting-IP': this.ip, Cookie: [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; '),
     }
     if (payload !== undefined) Object.assign(headers, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) })
-    if (method !== 'GET' && this.cookies.has('XSRF-TOKEN')) headers['X-XSRF-TOKEN'] = decodeURIComponent(this.cookies.get('XSRF-TOKEN'))
+    if (method !== 'GET' && this.cookies.has('JOBDATING-XSRF')) headers['X-XSRF-TOKEN'] = decodeURIComponent(this.cookies.get('JOBDATING-XSRF'))
     const started = performance.now()
     return new Promise((resolve) => {
       const end = (status, data, headersIn = {}) => {

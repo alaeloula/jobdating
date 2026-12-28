@@ -96,7 +96,13 @@ function readCookie(name: string): string | null {
   return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : null
 }
 
-/** Demande à Laravel le cookie XSRF-TOKEN. */
+/**
+ * Nom propre à JobDating (App\Http\Middleware\VerifyCsrfCookie) : un autre site du même domaine parent peut poser
+ * « XSRF-TOKEN » pour tous les sous-domaines, et le mauvais cookie serait lu (419 à chaque écriture).
+ */
+const CSRF_COOKIE = 'JOBDATING-XSRF'
+
+/** Demande à Laravel le cookie CSRF. */
 export async function ensureCsrfCookie(): Promise<void> {
   await fetch('/sanctum/csrf-cookie', {
     credentials: 'same-origin',
@@ -134,7 +140,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   const { method = 'GET', body, silent = false, signal } = options
   const mutating = method !== 'GET'
 
-  if (mutating && readCookie('XSRF-TOKEN') === null) {
+  if (mutating && readCookie(CSRF_COOKIE) === null) {
     await ensureCsrfCookie()
   }
 
@@ -147,7 +153,7 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
   if (body !== undefined && !isForm) {
     headers['Content-Type'] = 'application/json'
   }
-  const xsrf = readCookie('XSRF-TOKEN')
+  const xsrf = readCookie(CSRF_COOKIE)
   if (mutating && xsrf !== null) {
     headers['X-XSRF-TOKEN'] = xsrf
   }
