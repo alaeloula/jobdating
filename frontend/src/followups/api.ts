@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
+import type { AdminMentionValue } from '../lib/AdminMention'
 
 /**
  * Suivi des passages par l'équipe CME (T-44 ; plan v1.2, § 3). Le serveur calcule tout (même requête que
@@ -164,7 +165,11 @@ export interface FollowUpRow {
   id: number
   event: { id: number; name: string }
   started_at: string
+  start_time_known?: boolean
   cancelled: boolean
+  /** Annulé par l'administration, sinon par l'entreprise (T-43). */
+  cancelled_by_admin?: boolean
+  admin_mention?: AdminMentionValue
   learner: { id: number; first_name: string; last_name: string; filiere: string; campus: string }
   company: { id: number; name: string }
   day_choice: { value: string; label: string }

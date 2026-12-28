@@ -28,6 +28,7 @@ use Illuminate\Validation\ValidationException;
  *
  * Contrôles : 404 (hors périmètre, réponse identique) → 422 / 409 (règles) → écriture. L'heure qui
  * décide du jour J et qui est enregistrée est prise APRÈS toutes les lectures qui peuvent attendre.
+ * Les actions de l'administrateur (ADM-10) sont dans `PassageCorrectionService`, avec le même ordre.
  */
 class PassageService
 {
@@ -53,7 +54,7 @@ class PassageService
     public function start(User $actor, int $learnerId, string $attemptId, bool $newMeeting): array
     {
         $company = $this->companyOf($actor);
-        $run = fn () => $this->guarded(fn () => DB::transaction(
+        $run = fn () => self::guarded(fn () => DB::transaction(
             fn () => $this->startLocked($actor, $company, $learnerId, $attemptId, $newMeeting),
             self::ATTEMPTS,
         ));
@@ -84,27 +85,22 @@ class PassageService
             ->lockForUpdate()->first();
         abort_if($participation === null, 404);
 
-        // 3. Apprenant participant (inscrit, non retiré, compte actif) : sinon même 404 qu'inexistant.
-        abort_unless(Learner::query()->whereKey($learnerId)->participatingIn($event->id)->exists(), 404);
-
-        // 4. Reprise d'une tentative déjà associée (lecture verrouillante : état validé le plus récent).
+        // 3. Reprise d'une tentative déjà associée (lecture verrouillante : état validé le plus récent).
         $outcome = 'create';
         $target = null;
         $attempt = PassageAttempt::query()->where('user_id', $actor->getKey())->where('attempt_id', $attemptId)
             ->lockForUpdate()->first();
         if ($attempt !== null) {
-            if ($attempt->event_id !== $event->id || $attempt->learner_id !== $learnerId) {
-                throw ValidationException::withMessages(['attempt_id' => 'Cette demande ne correspond pas à l’apprenant affiché : rechargez la fiche.']);
-            }
-            $target = Passage::query()->whereKey($attempt->passage_id)->lockForUpdate()->firstOrFail();
-            if ($target->isCancelled()) {
-                throw PassageRuleException::cancelled();
+            // Verrou seulement ; les refus viennent après le contrôle de l'inscription (étape 5).
+            if ($attempt->event_id === $event->id && $attempt->learner_id === $learnerId) {
+                $target = Passage::query()->whereKey($attempt->passage_id)->lockForUpdate()->firstOrFail();
             }
             $outcome = 'return';
         } elseif (! $newMeeting) {
-            // 5. Filet des 10 s : heure PROVISOIRE, seulement pour chercher le candidat.
+            // 4. Filet des 10 s : heure PROVISOIRE, seulement pour chercher le candidat. Un passage dont l'administration
+            // a changé l'apprenant n'est pas un double clic : il n'est jamais associé (T-43).
             $probe = now();
-            $target = Passage::query()->counted()
+            $target = Passage::query()->counted()->where('created_by_admin', false)->whereNull('learner_changed_at')
                 ->where('event_id', $event->id)->where('company_id', $company->id)->where('learner_id', $learnerId)
                 ->where('started_at', '>=', $probe->copy()->subSeconds(self::DUPLICATE_SECONDS))
                 ->orderByDesc('started_at')->orderByDesc('id')
@@ -114,9 +110,24 @@ class PassageService
             }
         }
 
+        // 5. Apprenant participant (inscrit, non retiré, compte actif) : sinon même 404 qu'inexistant. PREMIÈRE lecture
+        // simple de la transaction, donc après l'attente du passage : l'instantané qu'elle ouvre ne peut pas mêler le
+        // nouveau commentaire d'une sauvegarde et ses anciennes étiquettes (contre-revue 1 de T-43, constat 6).
+        abort_unless(Learner::query()->whereKey($learnerId)->participatingIn($event->id)->exists(), 404);
+        if ($attempt !== null) {
+            if ($target === null) {
+                throw ValidationException::withMessages(['attempt_id' => 'Cette demande ne correspond pas à l’apprenant affiché : rechargez la fiche.']);
+            }
+            // Apprenant changé depuis par l'administration : jamais le passage d'un autre apprenant (T-43).
+            self::assertLearner($target, $learnerId);
+            if ($target->isCancelled()) {
+                throw PassageRuleException::cancelled();
+            }
+        }
+
         // 6. Contrôle temporel FINAL, après toutes les attentes possibles ; aucune écriture avant.
         $now = now();
-        $this->assertOpen($event, $now);
+        self::assertOpen($event, $now);
 
         // Reprise (rien à écrire) ou filet (cette tentative est associée au passage rendu).
         if ($target !== null) {
@@ -124,7 +135,10 @@ class PassageService
                 $this->recordAttempt($actor, $attemptId, $target, $now);
             }
 
-            return ['passage' => $target, 'created' => false];
+            // Lecture verrouillante : l'instantané de la transaction peut dater d'avant l'attente du passage.
+            $target->setRelation('evaluation', $target->evaluation()->sharedLock()->first());
+
+            return ['passage' => self::settled($target), 'created' => false];
         }
 
         $passage = new Passage;
@@ -144,23 +158,24 @@ class PassageService
             'statut' => Passage::TO_EVALUATE,
         ], actor: $actor);
 
-        return ['passage' => $passage, 'created' => true];
+        return ['passage' => self::settled($passage->refresh()), 'created' => true];
     }
 
     /** Terminer : « À évaluer » → « Évalué », heure de fin. Déjà évalué : sans effet. */
-    public function finish(User $actor, int $passageId): Passage
+    public function finish(User $actor, int $passageId, ?int $shownLearnerId = null): Passage
     {
         $company = $this->companyOf($actor);
 
-        return $this->guarded(fn () => DB::transaction(function () use ($actor, $company, $passageId): Passage {
+        return self::guarded(fn () => DB::transaction(function () use ($actor, $company, $passageId, $shownLearnerId): Passage {
             [$event, $passage] = $this->lockOwned($company, $passageId);
             $now = now();
-            $this->assertOpen($event, $now);
+            self::assertOpen($event, $now);
             if ($passage->isCancelled()) {
                 throw PassageRuleException::cancelled();
             }
+            self::assertLearner($passage, $shownLearnerId);
             if ($passage->status === Passage::EVALUATED) {
-                return $passage;
+                return self::settled($passage);
             }
 
             $passage->forceFill(['status' => Passage::EVALUATED, 'ended_at' => $now])->save();
@@ -170,22 +185,23 @@ class PassageService
                 'statut' => Passage::EVALUATED,
             ], actor: $actor);
 
-            return $passage;
+            return self::settled($passage);
         }, self::ATTEMPTS));
     }
 
     /** Annulation logique et définitive, le jour J (RG-PAS-10). Déjà annulé : sans effet. */
-    public function cancel(User $actor, int $passageId): Passage
+    public function cancel(User $actor, int $passageId, ?int $shownLearnerId = null): Passage
     {
         $company = $this->companyOf($actor);
 
-        return $this->guarded(fn () => DB::transaction(function () use ($actor, $company, $passageId): Passage {
+        return self::guarded(fn () => DB::transaction(function () use ($actor, $company, $passageId, $shownLearnerId): Passage {
             [$event, $passage] = $this->lockOwned($company, $passageId);
             $now = now();
-            $this->assertOpen($event, $now);
+            self::assertOpen($event, $now);
             if ($passage->isCancelled()) {
-                return $passage;
+                return self::settled($passage);
             }
+            self::assertLearner($passage, $shownLearnerId);
 
             $previous = $passage->status;
             $passage->forceFill([
@@ -199,7 +215,7 @@ class PassageService
                 'statut' => Passage::CANCELLED,
             ], actor: $actor);
 
-            return $passage;
+            return self::settled($passage);
         }, self::ATTEMPTS));
     }
 
@@ -231,7 +247,7 @@ class PassageService
      *
      * @return array{Event, Passage}
      */
-    private function lockOwned(Company $company, int $passageId): array
+    public function lockOwned(Company $company, int $passageId): array
     {
         $event = Event::query()->current()->sharedLock()->first();
         abort_if($event === null, 404);
@@ -243,10 +259,75 @@ class PassageService
         return [$event, $passage];
     }
 
-    private function assertOpen(Event $event, CarbonInterface $now): void
+    /**
+     * Pour l'administrateur : événement et entreprise du passage, qui ne changent jamais. À lire HORS de la
+     * transaction : une lecture simple avant les verrous y figerait un état ancien pour toutes les suivantes.
+     */
+    public static function target(int $passageId): Passage
+    {
+        $target = Passage::query()->whereKey($passageId)->first(['id', 'event_id', 'company_id']);
+        abort_if($target === null, 404, 'Passage introuvable.');
+
+        return $target;
+    }
+
+    /**
+     * Événement DU passage (partagé), puis passage (exclusif) : même ordre que l'entreprise.
+     *
+     * @return array{Event, Passage}
+     */
+    public static function lockTarget(Passage $target): array
+    {
+        $event = Event::query()->whereKey($target->event_id)->sharedLock()->first();
+        abort_if($event === null, 404, 'Passage introuvable.');
+        $passage = Passage::query()->whereKey($target->id)->lockForUpdate()->first();
+        abort_if($passage === null, 404, 'Passage introuvable.');
+
+        return [$event, $passage];
+    }
+
+    public static function assertOpen(Event $event, CarbonInterface $now): void
     {
         if (! self::isOpen($event, $now)) {
             throw PassageRuleException::closed();
+        }
+    }
+
+    /** Régularisation (T-43) : à partir du jour J (heure du Maroc), sans limite après, événement non archivé. */
+    public static function isCorrectable(Event $event, ?CarbonInterface $at = null): bool
+    {
+        $day = ($at ?? now())->copy()->setTimezone(Event::TIMEZONE)->toDateString();
+
+        return ! $event->isArchived() && $event->date->toDateString() <= $day;
+    }
+
+    public static function assertCorrectable(Event $event, CarbonInterface $now): void
+    {
+        if ($event->isArchived()) {
+            throw EventRuleException::archived();
+        }
+        if (! self::isCorrectable($event, $now)) {
+            throw PassageRuleException::notStarted();
+        }
+    }
+
+    /**
+     * Réponse complétée SOUS le verrou du passage : relue après la transaction, elle pourrait montrer l'apprenant ou
+     * l'évaluation d'une correction suivante de l'administration (T-43).
+     */
+    public static function settled(Passage $passage): Passage
+    {
+        return $passage->loadMissing(['evaluation.opportunity', 'evaluation.tags', 'evaluation.recruiter']);
+    }
+
+    /**
+     * L'écran montre-t-il encore le bon apprenant ? Une page ouverte avant T-43 n'envoie rien (`null`) : refus
+     * seulement si l'administration a changé l'apprenant.
+     */
+    public static function assertLearner(Passage $passage, ?int $shownLearnerId): void
+    {
+        if ($shownLearnerId === null ? $passage->learner_changed_at !== null : $shownLearnerId !== $passage->learner_id) {
+            throw PassageRuleException::learnerChanged();
         }
     }
 
@@ -276,7 +357,7 @@ class PassageService
      * @param  callable(): T  $operation
      * @return T
      */
-    private function guarded(callable $operation): mixed
+    public static function guarded(callable $operation): mixed
     {
         try {
             return $operation();

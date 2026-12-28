@@ -122,7 +122,7 @@ final class FollowUpExport implements ExportDefinition
         $contact = $row['followup']['company_contact'];
 
         return [
-            $row['id'], $row['event']['name'], CarbonImmutable::parse($row['started_at']),
+            $row['id'], $row['event']['name'], ExportCell::startedAt(CarbonImmutable::parse($row['started_at']), $row['start_time_known']),
             $row['learner']['last_name'], $row['learner']['first_name'], $row['learner']['filiere'], $row['learner']['campus'],
             $row['company']['name'], $row['day_choice']['label'], $row['followup']['requested'],
             // Sans nom : même texte qu'à l'écran (`CompanyRecruiter::displayName()`) ; les autres colonnes ne changent pas.

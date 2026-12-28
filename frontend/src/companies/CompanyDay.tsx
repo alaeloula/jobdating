@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router'
 import { Counters, StatusPill } from '../pages/CompanyPassagesPage'
+import { startTime } from '../lib/passageTime'
 import { usePassagesSummary } from './myPassagesApi'
 import { hhmm } from './passagesApi'
 import { AlertGlyph, ArrowRightGlyph, SearchGlyph, SkeletonRows } from './ui'
@@ -127,7 +128,7 @@ export default function CompanyDay({ eventId }: { eventId: number }) {
                       <span className="min-w-0 flex-1 truncate font-semibold text-slate-900">
                         {row.learner.first_name} {row.learner.last_name}
                       </span>
-                      <span className="tabular-nums text-sm text-slate-500">{hhmm(row.started_at)}</span>
+                      <span className="tabular-nums text-sm text-slate-500">{startTime(row, hhmm)}</span>
                       <StatusPill status={row.status} />
                     </Link>
                   </li>

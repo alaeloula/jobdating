@@ -8,6 +8,7 @@ import { AlertGlyph, ArrowLeftGlyph, ListGlyph, ArrowRightGlyph, CalendarGlyph, 
 import { ApiError } from '../lib/api'
 import { outcomeOf, useAutoRefresh } from '../lib/autoRefresh'
 import { onLayerEscape, pushLayer, removeLayer } from '../lib/modalLayers'
+import { startDateTime } from '../lib/passageTime'
 import MultiSelect, { type Choice } from '../stats/MultiSelect'
 import { Loaded, OverviewContent } from '../stats/OverviewContent'
 import {
@@ -657,7 +658,7 @@ function LearnerPanel({ id, state, onClose }: { id: string; state: StatsState; o
                         <span className={`whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-bold ${p.outcome ? OUTCOME_PILL[p.outcome] : 'bg-slate-100 text-slate-600'}`}>{p.outcome_label}</span>
                       </div>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        {p.event.name} · {dateTime.format(new Date(p.started_at))} ·{' '}
+                        {p.event.name} · {startDateTime(p, (iso) => dateTime.format(new Date(iso)))} ·{' '}
                         <span className={p.status === 'a_evaluer' ? 'font-semibold text-amber-700' : ''}>{p.status === 'a_evaluer' ? 'À évaluer' : 'Évalué'}</span>
                       </p>
                       {p.opportunities.length > 0 && <p className="mt-2 text-slate-700">{p.opportunities.join(' · ')}</p>}
@@ -749,7 +750,7 @@ function CompanyPanel({ id, state, onClose, onLearner }: { id: string; state: St
                   {l.passages.map((p) => (
                     <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                       <span>
-                        {p.event} · {dateTime.format(new Date(p.started_at))} ·{' '}
+                        {p.event} · {startDateTime(p, (iso) => dateTime.format(new Date(iso)))} ·{' '}
                         <span className={p.status === 'a_evaluer' ? 'font-semibold text-amber-700' : ''}>{p.status === 'a_evaluer' ? 'À évaluer' : 'Évalué'}</span>
                       </span>
                       <span className={`whitespace-nowrap rounded-full px-2 py-0.5 font-bold ${p.outcome ? OUTCOME_PILL[p.outcome] : 'bg-slate-100 text-slate-600'}`}>{p.outcome_label}</span>

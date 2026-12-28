@@ -238,6 +238,7 @@ export interface PassageDetail {
   company: { id: number; name: string }
   event: { id: number; name: string }
   started_at: string
+  start_time_known?: boolean
   status: 'a_evaluer' | 'evalue'
   outcome: string | null
   outcome_label: string
@@ -267,7 +268,7 @@ export interface CompanyDetail {
     filiere: string
     account: Account
     retained: boolean
-    passages: { id: number; event: string; started_at: string; status: 'a_evaluer' | 'evalue'; outcome: string | null; outcome_label: string }[]
+    passages: { id: number; event: string; started_at: string; start_time_known?: boolean; status: 'a_evaluer' | 'evalue'; outcome: string | null; outcome_label: string }[]
   }[]
 }
 

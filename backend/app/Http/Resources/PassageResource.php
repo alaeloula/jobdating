@@ -32,6 +32,8 @@ class PassageResource extends JsonResource
             'id' => $passage->id,
             'status' => $passage->status,
             'started_at' => $passage->started_at->toIso8601String(),
+            'start_time_known' => $passage->start_time_known,
+            'admin_mention' => $passage->adminMention(),
             'ended_at' => $passage->ended_at?->toIso8601String(),
             'number' => CompanyMeetings::number($passage),
             'can_write' => PassageService::isOpen($passage->event),

@@ -1617,3 +1617,66 @@ Vérifications :
 - **Correction** : cookie CSRF nommé `JOBDATING-XSRF` (`VerifyCsrfCookie`, `bootstrap/app.php`, `config/sanctum.php`, `frontend/src/lib/api.ts`, `loadtest/charge.mjs`). Le contrôle de Laravel et l'en-tête `X-XSRF-TOKEN` ne changent pas.
 - **Tests exécutés** : 38 tests serveur de connexion (dont un nouveau, 3 fautes volontaires sur 3 détectées), 709 tests d'écran (dont un nouveau), PHPStan, Pint, types, lint ; E2E du parcours entreprise et essai avec les deux cookies ensemble. Suite serveur complète non relancée.
 - **À la mise à jour** : recharger les pages déjà ouvertes (l'ancienne page lit l'ancien nom).
+
+## 2026-12-28 — T-43 (JD-35) : régularisation d'un passage par l'administrateur
+
+Branche `feature/T-43-regularisation`, base `develop` (`a6f5ca1`). Code écrit selon `docs/tasks/PLAN-T-43.md`, revue Codex et deux contre-revues (le maximum) faites et corrigées. E2E passé. Reste : commit et PR sur accord.
+
+**Serveur**
+- Migration `2026_12_28_100000` : `start_time_known`, `created_by_admin`, `cancelled_by_admin`, `admin_updated_at`, et une colonne de plus que le plan, `learner_changed_at` (reconnaître une page ouverte avant le changement d'apprenant).
+- `PassageCorrectionService` et 7 routes `/passage-corrections` : rôle administrateur **et** permission propre à chaque action.
+- Règles de la grille extraites dans une partie commune ; celles de l'entreprise ne changent pas.
+- Chaque écriture envoie l'apprenant affiché (`shown_learner_id`) : refus s'il a été corrigé entre-temps.
+- Heure inconnue : « heure non renseignée » dans les réponses et les exports, jamais minuit.
+
+**Écrans**
+- « Suivi des passages » : « Ajouter un passage » et « Corriger ce passage », administrateur seulement. Pages de création et de correction, fenêtre « Changer l'apprenant ».
+- Entreprise : « Créé par l'administration » ou « Modifié par l'administration », et message si l'apprenant est corrigé pendant la saisie. L'apprenant ne voit jamais ces mentions.
+
+**Vérifications**
+- Backend, tests ciblés (passages, évaluations, suivi, statistiques, audit, exports, concurrence) : 244 passés. PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 708 tests passés. Dernière retouche d'affichage (heure coupée au téléphone) suivie des seuls 28 tests de « Mes passages ».
+- Défauts volontaires côté serveur : 18 sur 18 détectés, après avoir renforcé un test (mention oubliée en marquant « évalué »). Aucun essai de ce type côté écran.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : création, heure future refusée, heure inconnue, doublon confirmé, évaluation, changement d'apprenant, annulation, entreprise prévenue pendant sa saisie (rien d'enregistré pour le mauvais apprenant), écran de l'apprenant, refus pour la CME. Aucun débordement ; sept détails d'affichage corrigés. **E2E complet non lancé.**
+
+**À savoir**
+- Un compte d'apprenant désactivé est proposé et signalé ; un compte supprimé n'est ni proposé ni accepté (hypothèse).
+- Des tests existants ont été adaptés : la grille ignore le nouveau champ technique ; les listes exactes de champs de « Mes passages » en ont deux de plus.
+- **À faire sur une base existante** : `php artisan migrate`. Pas encore fait sur la base locale.
+
+**Corrections après la revue Codex (28/12)** — constats 1 à 7 corrigés, n° 8 reporté (E-32)
+- 1 : la question « Annuler ce passage ? » de l'entreprise se ferme si l'apprenant change.
+- 2 : la tentative de création est gardée dans l'onglet ; après une réponse perdue et un rechargement, la même saisie ne crée pas de doublon.
+- 3 et 4 : apprenant contrôlé avant de répondre à un renvoi ; réponses lues sous le verrou ; un passage réaffecté n'est jamais repris par le filet des dix secondes.
+- 5 : la date du dernier changement d'apprenant est renvoyée ; une ancienne demande ne défait plus une correction plus récente.
+- 6 : grille bloquée tant que le passage n'a pas pu être relu après une annulation incertaine.
+- 7 : chaque bouton suit la permission de sa route ; inscrits lisibles avec « créer » ou « changer l'apprenant ».
+- Test ajouté : alertes et statistiques recalculées après un changement d'apprenant et une annulation.
+- Défaut créé par ces corrections, trouvé par les tests existants et corrigé : erreur 500 quand une grille entièrement vide était enregistrée.
+
+**Vérifications après corrections**
+- Backend (passages, évaluations, suivi, statistiques, alertes, exports, connexion) : 361 passés et 2 échecs au premier passage (l'erreur 500 ci-dessus, et un test à adapter). Tous les tests d'évaluation et de régularisation relancés après correction : 97 passés. PHPStan : 0 erreur ; Pint : conforme.
+- Frontend : 719 tests, types, lint et build passés.
+- Défauts volontaires : 8 sur 8 détectés côté serveur, 9 sur 9 côté écran.
+
+**Corrections après la contre-revue n° 1 (28/12)** — constats 1, 2, 4 et 6 corrigés ; 3, 5, 7 et le cas « stockage refusé » du 1 reportés (E-33 à E-35)
+- 1 et 2 : une tentative gardée par rencontre et par compte ; effacée seulement après une réponse complète ou un vrai refus (plus après une session finie ou trop de demandes).
+- 4 : la date du changement d'apprenant avance toujours d'au moins une seconde ; un aller-retour dans la même seconde est reconnu.
+- 6 : au démarrage renvoyé, première lecture simple après l'attente du passage ; page d'un passage (entreprise et administrateur) lue dans une seule transaction.
+
+**Vérifications**
+- Frontend : 724 tests, types, lint et build passés.
+- Backend : régularisation (40, dont 5 à accès simultanés), passages, « Mes passages », évaluation et suivi (hors groupe lent) relancés : aucun échec. PHPStan : 0 erreur ; Pint : conforme.
+- Défauts volontaires : 4 sur 4 détectés côté serveur, 5 sur 5 côté écran.
+
+**Corrections après la contre-revue n° 2 (28/12)** — constats 1 et 3 corrigés, n° 2 reporté (E-36)
+- 1 : une réponse qui arrive après avoir quitté le formulaire ne change plus de page, et n'efface que sa propre tentative.
+- 3 : au démarrage, l'inscription est de nouveau contrôlée avant l'état du passage : un apprenant retiré de l'événement donne bien 404.
+
+**Vérifications finales**
+- Suite backend complète : 1 190 tests, 1 188 passés et 2 échecs dans `LearnerPassagesTest`. Ce test comparait la liste exacte des champs et ignorait `start_time_known`, prévu au plan ; test adapté, ses 6 tests rapides relancés et passés. Suite complète non relancée après cette seule retouche de test.
+- Frontend : 725 tests, types, lint et build passés. PHPStan : 0 erreur ; Pint : conforme.
+- Défauts volontaires : 5 sur 5 détectés.
+- Navigateur (environnement isolé, données fictives) : parcours complet à 375, 820 et 1 280 px, sans débordement ni erreur. Second parcours : réponse perdue puis page rechargée (un seul passage), réponse tardive après avoir quitté le formulaire, annulation incertaine (grille bloquée puis rendue), question de l'entreprise fermée quand l'apprenant change.
+- E2E du parcours entreprise sur téléphone : passé (28/12).
+- Après la reprise de `develop` (cookie CSRF, carbon et commonmark) : tests de connexion et des passages, 725 tests d'écran, types, lint, build, PHPStan et Pint passés.

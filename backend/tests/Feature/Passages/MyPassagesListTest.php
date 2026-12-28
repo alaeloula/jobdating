@@ -257,7 +257,7 @@ class MyPassagesListTest extends TestCase
         // Onglet « À évaluer » : le passage à compléter, même si un « Évalué » plus récent existe.
         $this->list(['view' => 'learners', 'status' => Passage::TO_EVALUATE])->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.learner.id', $a->id)->assertJsonPath('data.0.meetings', 1)
-            ->assertJsonPath('data.0.last', ['id' => $old->id, 'started_at' => $old->started_at->toIso8601String(), 'status' => Passage::TO_EVALUATE, 'number' => 1]);
+            ->assertJsonPath('data.0.last', ['id' => $old->id, 'started_at' => $old->started_at->toIso8601String(), 'start_time_known' => true, 'status' => Passage::TO_EVALUATE, 'number' => 1]);
         // Deux suites différentes pour le même apprenant : seule celle filtrée est comptée.
         $this->list(['view' => 'learners', 'outcome' => Evaluation::CONSIDERING])->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.learner.id', $b->id)->assertJsonPath('data.0.meetings', 1)->assertJsonPath('data.0.last.number', 1);
@@ -269,7 +269,7 @@ class MyPassagesListTest extends TestCase
 
         $response = $this->list();
         $this->assertSame(['state', 'event', 'placement', 'phase', 'can_write', 'counts', 'tabs', 'data', 'view'], array_keys($response->json()));
-        $this->assertSame(['id', 'status', 'started_at', 'ended_at', 'number', 'learner', 'outcome', 'opportunities'], array_keys($response->json('data.0')));
+        $this->assertSame(['id', 'status', 'started_at', 'start_time_known', 'admin_mention', 'ended_at', 'number', 'learner', 'outcome', 'opportunities'], array_keys($response->json('data.0')));
         $this->assertSame(['id', 'first_name', 'last_name', 'filiere', 'campus'], array_keys($response->json('data.0.learner')));
         $this->assertSame(['id', 'name', 'date', 'location'], array_keys($response->json('event')));
         $this->assertSame(['floor' => 'Étage 1', 'table_label' => 'B12'], $response->json('placement'));

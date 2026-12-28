@@ -268,7 +268,10 @@ final class FollowUpService
                 'id' => $passage->id,
                 'event' => ['id' => $passage->event_id, 'name' => $passage->event->fullName()],
                 'started_at' => $passage->started_at->toIso8601String(),
+                'start_time_known' => $passage->start_time_known,
                 'cancelled' => $passage->status === Passage::CANCELLED,
+                'cancelled_by_admin' => $passage->cancelled_by_admin,
+                'admin_mention' => $passage->adminMention(),
                 'learner' => [
                     'id' => $learner->id, 'first_name' => $learner->user->first_name, 'last_name' => $learner->user->last_name,
                     'filiere' => $learner->schoolClass->filiere->displayLabel(), 'campus' => $learner->campus->displayLabel(),

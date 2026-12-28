@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../lib/api'
-import { OUTCOMES_WITH_OPPORTUNITIES, saveEvaluation, sameValue, valuesOf, type Evaluation, type GridField, type GridValues } from './evaluationApi'
+import { OUTCOMES_WITH_OPPORTUNITIES, sameValue, valuesOf, type Evaluation, type GridField, type GridValues, type SaveResponse } from './evaluationApi'
 
 export type AutosaveStatus = 'saved' | 'saving' | 'retrying' | 'closed'
 
@@ -81,14 +81,15 @@ function cascade(values: GridValues, isOther: (id: number | null) => boolean): G
  * - fermeture (404, 409 métier) : file arrêtée, `onClosed`.
  */
 export function useEvaluationAutosave({
-  passageId,
+  save,
   initial,
   onClosed,
   onRejected,
   onSaved,
   isOther = () => false,
 }: {
-  passageId: number
+  /** Envoi d'une sauvegarde : route de l'entreprise, ou de l'administrateur (T-43). */
+  save: (saveId: string, changes: Partial<GridValues>) => Promise<SaveResponse>
   initial: Evaluation | null
   /** L'opportunité donnée est-elle « Autre » (ouvre le texte libre) ? */
   isOther?: (id: number | null) => boolean
@@ -132,9 +133,9 @@ export function useEvaluationAutosave({
   const rejections = useRef(0)
   const mounted = useRef(true)
   const listeners = useRef(new Set<() => void>())
-  const callbacks = useRef({ onClosed, onRejected, onSaved, isOther })
+  const callbacks = useRef({ save, onClosed, onRejected, onSaved, isOther })
   useEffect(() => {
-    callbacks.current = { onClosed, onRejected, onSaved, isOther }
+    callbacks.current = { save, onClosed, onRejected, onSaved, isOther }
   })
   /**
    * Règle commune d'alignement. « Autre » est reconnue par le carnet des libellés OU par le marqueur
@@ -222,7 +223,7 @@ export function useEvaluationAutosave({
     setStatus('saving')
     refresh()
     try {
-      const response = await saveEvaluation(passageId, current.saveId, current.changes)
+      const response = await callbacks.current.save(current.saveId, current.changes)
       if (!mounted.current) return
       inflight.current = null
       callbacks.current.onSaved?.(response.data, current.changes)
@@ -308,7 +309,7 @@ export function useEvaluationAutosave({
       callbacks.current.onClosed(e, snapshot())
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [passageId, apply, setErrors])
+  }, [apply, setErrors])
 
   const enqueue = useCallback(
     (changes: Changes) => {
