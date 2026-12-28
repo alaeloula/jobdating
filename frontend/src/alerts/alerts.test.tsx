@@ -86,7 +86,7 @@ const rows = () => screen.getAllByRole('rowheader').map((r) => r.textContent)
 const failure = () => Promise.reject(new TypeError('Réseau fictif coupé'))
 
 beforeEach(() => {
-  document.cookie = 'XSRF-TOKEN=fictif'
+  document.cookie = 'JOBDATING-XSRF=fictif'
 })
 afterEach(() => {
   cleanup()

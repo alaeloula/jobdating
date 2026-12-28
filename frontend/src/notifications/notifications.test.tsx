@@ -85,7 +85,7 @@ async function toConfirm(target = 'event_learners') {
 }
 
 beforeEach(() => {
-  document.cookie = 'XSRF-TOKEN=fictif'
+  document.cookie = 'JOBDATING-XSRF=fictif'
 })
 afterEach(() => {
   cleanup()

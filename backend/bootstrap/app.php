@@ -4,12 +4,14 @@ use App\Http\Middleware\CompaniesReadAccess;
 use App\Http\Middleware\EnsureSessionIsValid;
 use App\Http\Middleware\NoStore;
 use App\Http\Middleware\RejectHead;
+use App\Http\Middleware\VerifyCsrfCookie;
 use App\Services\Cv\CvService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Http\Exceptions\PostTooLargeException;
 use Illuminate\Http\Request;
 use Spatie\Permission\Exceptions\UnauthorizedException;
@@ -30,6 +32,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Sanctum en mode session par cookie pour l'application React (CDC 9.5).
         $middleware->statefulApi();
+
+        // Cookie CSRF au nom propre à JobDating : /sanctum/csrf-cookie passe par ce groupe, l'API par config/sanctum.php.
+        $middleware->web(replace: [ValidateCsrfToken::class => VerifyCsrfCookie::class]);
 
         // CNIE (décision 9 du 19/11/2026) : seuls les espaces sont retirés, par App\Support\Cnie ;
         // un retour à la ligne ou une tabulation est REFUSÉ, jamais supprimé en silence (revue T-12, constat 5).
