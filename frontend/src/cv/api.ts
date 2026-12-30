@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
 import type { CvState } from '../learners/api'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 export const CV_UPLOAD = 'cv.upload'
 export const CV_HISTORY = 'cv.history'
@@ -45,7 +46,7 @@ export function useCvHistory(learnerId: number, page: number) {
   })
 }
 
-const DATE = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Africa/Casablanca' })
+const DATE = moroccoFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
 
 export function formatDate(iso: string): string {
   return DATE.format(new Date(iso))

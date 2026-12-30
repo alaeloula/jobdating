@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 /**
  * « Mes passages » de l'apprenant (APP-02, T-40b) : regroupés par événement, le plus récent d'abord. Liste
@@ -30,7 +31,7 @@ export function useLearnerPassages() {
   })
 }
 
-const dateTime = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+const dateTime = moroccoFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 /** « 15/12/2026 à 10:42 », heure du Maroc quel que soit le fuseau du navigateur. */
 export function meetingTime(iso: string): string {

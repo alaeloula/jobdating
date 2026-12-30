@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
 import type { AdminMentionValue } from '../lib/AdminMention'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 /**
  * Suivi des passages par l'équipe CME (T-44 ; plan v1.2, § 3). Le serveur calcule tout (même requête que
@@ -296,9 +297,9 @@ export function deleteComment(passage: number, comment: number) {
 
 // ------------------------------------------------------------------ Affichage
 
-const DATE_TIME = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-const SHORT = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-const DAY = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', day: '2-digit', month: '2-digit' })
+const DATE_TIME = moroccoFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+const SHORT = moroccoFormat('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+const DAY = moroccoFormat('fr-FR', { day: '2-digit', month: '2-digit' })
 
 export const dateTime = (iso: string) => DATE_TIME.format(new Date(iso))
 export const shortDateTime = (iso: string) => SHORT.format(new Date(iso))

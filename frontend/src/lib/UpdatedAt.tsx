@@ -1,4 +1,6 @@
-const clock = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit' })
+import { moroccoFormat } from './moroccoTime'
+
+const clock = moroccoFormat('fr-FR', { hour: '2-digit', minute: '2-digit' })
 
 /** « Mis à jour à hh:mm » d'après l'heure de la donnée AFFICHÉE ; jamais annoncé à chaque relecture. */
 export default function UpdatedAt({ at, label = 'Mis à jour à' }: { at: number | undefined; label?: string }) {

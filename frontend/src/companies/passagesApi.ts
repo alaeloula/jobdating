@@ -3,6 +3,7 @@ import { apiRequest } from '../lib/api'
 import type { AdminMentionValue } from '../lib/AdminMention'
 import { keepConfirmed, type Evaluation } from './evaluationApi'
 import { eventLearnerKey, type EventLearnerSheet } from './learnersApi'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 /**
  * Passages de l'entreprise connectée (ENT-04, plan T-30 v1.3, § 3). Le serveur reste juge : périmètre,
@@ -90,7 +91,7 @@ export function invalidatePassageLists(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ['my-passages-summary'] })
 }
 
-const TIME = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Casablanca' })
+const TIME = moroccoFormat('fr-FR', { hour: '2-digit', minute: '2-digit' })
 
 /** Heure locale du Maroc (HH:MM). */
 export function hhmm(iso: string): string {

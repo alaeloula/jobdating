@@ -42,6 +42,7 @@ import {
   type StatsState,
   type Tab,
 } from '../stats/statsApi'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
 
@@ -505,7 +506,7 @@ function LearnersView({ state, go }: { state: StatsState; go: (p: Partial<StatsS
 
 // ------------------------------------------------------------------ Volet de détail (STAT-03)
 
-const dateTime = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+const dateTime = moroccoFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 const OUTCOME_PILL: Record<string, string> = { retenu: 'bg-emerald-100 text-emerald-800', a_l_etude: 'bg-amber-100 text-amber-800', non_retenu: 'bg-rose-100 text-rose-800' }
 
 /**

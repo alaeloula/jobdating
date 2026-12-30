@@ -13,14 +13,14 @@ import {
 import { useMe } from '../auth/queries'
 import ExportMenu from '../exports/ExportMenu'
 import { ApiError } from '../lib/api'
+import { moroccoFormat } from '../lib/moroccoTime'
 
-const dateFormat = new Intl.DateTimeFormat('fr-FR', {
+const dateFormat = moroccoFormat('fr-FR', {
   day: '2-digit',
   month: '2-digit',
   year: 'numeric',
   hour: '2-digit',
   minute: '2-digit',
-  timeZone: 'Africa/Casablanca',
 })
 
 function formatValue(value: unknown): string {

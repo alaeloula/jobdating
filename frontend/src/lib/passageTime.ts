@@ -1,3 +1,5 @@
+import { moroccoFormat } from './moroccoTime'
+
 /**
  * Heure de début d'un passage (T-43). Une heure inconnue est enregistrée à minuit avec `start_time_known: false` :
  * elle ne doit JAMAIS être montrée. Tous les écrans passent par ces deux fonctions.
@@ -11,7 +13,7 @@ export interface StartTime {
 
 export const UNKNOWN_TIME = 'Heure non renseignée'
 
-const DATE = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', day: '2-digit', month: '2-digit', year: 'numeric' })
+const DATE = moroccoFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
 
 export function timeKnown(p: StartTime): boolean {
   return p.start_time_known !== false
