@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Écran d'entretien : CV et grille défilent chacun de leur côté. Dans une fenêtre très basse, la page entière défile
+   et la décision reste fixée en haut (T-49, E-27). */
+@custom-variant colonnes (@media (min-width: 64rem) and (min-height: 501px));
+
 /* Fenêtre de fiche (T-24) : fondu du fond et apparition de la fenêtre ; désactivé si l'utilisateur
    demande moins d'animations (classes `motion-safe:`). */
 @theme {

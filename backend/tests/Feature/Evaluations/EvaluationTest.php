@@ -185,8 +185,8 @@ class EvaluationTest extends TestCase
             ->assertJsonPath('data.opportunity.label', 'Emploi fictif')
             ->assertJsonPath('data.opportunity.is_other', false)
             ->assertJsonPath('data.opportunity_other', null)
-            // Compatibilité d'une grille ouverte avant T-65 (plan § 2.5) : 0 ou 1 élément.
-            ->assertJsonPath('data.opportunities', [['id' => $this->opp['emploi']->id, 'label' => 'Emploi fictif', 'active' => true]])
+            // Ancien champ des grilles d'avant T-65, retiré par T-49.
+            ->assertJsonMissingPath('data.opportunities')
             ->assertJsonPath('data.strengths.0.label', 'Étiquette bases')
             ->assertJsonPath('data.improvements.0.active', true)
             ->assertJsonPath('data.recruiter.name', 'Recruteur Fictif')
@@ -237,7 +237,7 @@ class EvaluationTest extends TestCase
         $this->save(['outcome' => 'retenu', 'opportunity_id' => $this->opp['autre']->id, 'opportunity_other' => 'Mission fictive']);
         $this->save(['outcome' => 'non_retenu'])->assertOk()->assertJsonPath('data.opportunity', null)->assertJsonPath('data.opportunity_other', null);
         $this->save(['outcome' => 'a_l_etude', 'opportunity_id' => $this->opp['emploi']->id]);
-        $this->save(['outcome' => null])->assertOk()->assertJsonPath('data.opportunity', null)->assertJsonPath('data.opportunities', []);
+        $this->save(['outcome' => null])->assertOk()->assertJsonPath('data.opportunity', null)->assertJsonMissingPath('data.opportunities');
 
         $log = AuditLog::query()->where('action', AuditAction::EvaluationUpdated->value)->latest('id')->first();
         $this->assertSame('Emploi fictif', $log?->old_values['opportunity_id']);

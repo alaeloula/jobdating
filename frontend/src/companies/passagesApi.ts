@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
+import type { AdminMentionValue } from '../lib/AdminMention'
 import { keepConfirmed, type Evaluation } from './evaluationApi'
 import { eventLearnerKey, type EventLearnerSheet } from './learnersApi'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 /**
  * Passages de l'entreprise connectée (ENT-04, plan T-30 v1.3, § 3). Le serveur reste juge : périmètre,
@@ -13,6 +15,10 @@ export interface Passage {
   id: number
   status: PassageStatus
   started_at: string
+  /** Faux : passage ajouté par l'administration sans heure (T-43) ; passer par `lib/passageTime`. */
+  start_time_known?: boolean
+  /** « Créé / Modifié par l'administration » (T-43). */
+  admin_mention?: AdminMentionValue
   ended_at: string | null
   /** Rang parmi les rencontres non annulées (« Passage n° k ») ; null pour un passage annulé. */
   number: number | null
@@ -40,12 +46,13 @@ export async function startPassage(attempt: StartAttempt): Promise<Passage> {
   return (await apiRequest<{ data: Passage }>('/me/passages', { method: 'POST', body })).data
 }
 
-export async function finishPassage(id: number): Promise<Passage> {
-  return (await apiRequest<{ data: Passage }>(`/me/passages/${id}/finish`, { method: 'POST' })).data
+/** `learnerId` : apprenant AFFICHÉ ; le serveur refuse si l'administration l'a changé entre-temps (T-43). */
+export async function finishPassage(id: number, learnerId: number): Promise<Passage> {
+  return (await apiRequest<{ data: Passage }>(`/me/passages/${id}/finish`, { method: 'POST', body: { shown_learner_id: learnerId } })).data
 }
 
-export async function cancelPassage(id: number): Promise<Passage> {
-  return (await apiRequest<{ data: Passage }>(`/me/passages/${id}/cancel`, { method: 'POST' })).data
+export async function cancelPassage(id: number, learnerId: number): Promise<Passage> {
+  return (await apiRequest<{ data: Passage }>(`/me/passages/${id}/cancel`, { method: 'POST', body: { shown_learner_id: learnerId } })).data
 }
 
 export const passageKey = (id: number) => ['passage', id] as const
@@ -84,7 +91,7 @@ export function invalidatePassageLists(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: ['my-passages-summary'] })
 }
 
-const TIME = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Casablanca' })
+const TIME = moroccoFormat('fr-FR', { hour: '2-digit', minute: '2-digit' })
 
 /** Heure locale du Maroc (HH:MM). */
 export function hhmm(iso: string): string {

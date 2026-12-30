@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
+import type { AdminMentionValue } from '../lib/AdminMention'
 import type { PassageStatus } from './passagesApi'
 
 /**
@@ -34,6 +35,8 @@ export interface PassageRow {
   id: number
   status: Exclude<PassageStatus, 'annule'>
   started_at: string
+  start_time_known?: boolean
+  admin_mention?: AdminMentionValue
   ended_at: string | null
   /** Rang parmi toutes les rencontres non annulées du couple (décision 10). */
   number: number
@@ -45,7 +48,7 @@ export interface PassageRow {
 export interface LearnerRow {
   learner: RowLearner
   meetings: number
-  last: { id: number; started_at: string; status: Exclude<PassageStatus, 'annule'>; number: number }
+  last: { id: number; started_at: string; start_time_known?: boolean; status: Exclude<PassageStatus, 'annule'>; number: number }
 }
 
 export type PassageList = PassageContext & { tabs: { all: number; a_evaluer: number; evalue: number } } & (

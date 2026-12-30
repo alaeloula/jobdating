@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import HistoryStatus from '../lib/HistoryStatus'
 import { ApiError } from '../lib/api'
 import { useReferentialOptions, type ReferentialOption } from '../referentials/api'
 import {
@@ -391,7 +392,7 @@ export default function LearnerImportPage() {
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5">
         <h2 className="font-bold">Historique des imports</h2>
-        {history.isError && <p className="text-red-800">L’historique n’a pas pu être chargé.</p>}
+        <HistoryStatus history={history} page={historyPage} onPrevious={() => setHistoryPage((p) => p - 1)} />
         <ul className="mt-2 divide-y divide-slate-100 text-sm">
           {(history.data?.data ?? []).map((item) => (
             <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">

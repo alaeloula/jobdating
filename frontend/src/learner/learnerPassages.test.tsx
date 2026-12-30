@@ -550,3 +550,13 @@ describe('Changement de compte (règle de T-62)', () => {
     expect(screen.queryByText('Sentinelle A Fictive')).not.toBeInTheDocument()
   })
 })
+
+describe('Passage régularisé (T-43)', () => {
+  it('heure inconnue annoncée, intervention de l’administration jamais montrée', async () => {
+    const group = { ...HISTORY[0], passages: [{ ...HISTORY[0].passages[0], started_at: '2026-12-15T00:00:00+00:00', start_time_known: false, admin_mention: 'created' }] }
+    mockApi({ passages: [() => json(200, { data: [group] })] })
+    renderAt('/ma-journee/passages')
+    expect(await screen.findByText(/heure non renseignée/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/administration|00:00|01:00/)
+  })
+})

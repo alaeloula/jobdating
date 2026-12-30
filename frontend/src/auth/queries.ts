@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, apiRequest, nextSessionEpoch } from '../lib/api'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { ApiError, apiRequest, isStaleSession, nextSessionEpoch } from '../lib/api'
 import { clearClientSession, sessionTransition } from './session'
 import type { CurrentUser } from './types'
 
@@ -14,7 +14,7 @@ export const sessionExpiredQueryKey = ['auth', 'session-expired'] as const
  */
 export const loggedOutQueryKey = ['auth', 'logged-out'] as const
 
-export async function fetchMe(): Promise<CurrentUser | null> {
+export async function fetchMe(queryClient: QueryClient): Promise<CurrentUser | null> {
   try {
     const response = await apiRequest<{ data: CurrentUser }>('/me', { silent: true })
     return response.data
@@ -22,6 +22,10 @@ export async function fetchMe(): Promise<CurrentUser | null> {
     if (error instanceof ApiError && error.status === 401) {
       return null
     }
+    // Réponse partie avant un changement de compte (T-49, E-01) : l'identité déjà installée reste, sans erreur
+    // (« Le serveur ne répond pas » remplaçait l'écran du nouveau compte).
+    const installed = queryClient.getQueryData<CurrentUser | null>(meQueryKey)
+    if (isStaleSession(error) && installed !== undefined) return installed
     throw error
   }
 }
@@ -29,7 +33,7 @@ export async function fetchMe(): Promise<CurrentUser | null> {
 export function useMe() {
   return useQuery({
     queryKey: meQueryKey,
-    queryFn: fetchMe,
+    queryFn: ({ client }) => fetchMe(client),
     staleTime: Infinity,
     retry: false,
   })

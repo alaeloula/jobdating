@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { apiRequest } from '../lib/api'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 /** Conventions de partenariat (T-66 ; DECISIONS 16/12 et 21/12) : le serveur applique toutes les règles. */
 export const AGREEMENTS_KEY = ['agreements'] as const
@@ -65,8 +66,8 @@ export function formatDate(date: string): string {
   return date.split('-').reverse().join('/')
 }
 
-const dayOf = new Intl.DateTimeFormat('fr-CA', { timeZone: 'Africa/Casablanca', year: 'numeric', month: '2-digit', day: '2-digit' })
-const timeOf = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Casablanca', hour: '2-digit', minute: '2-digit' })
+const dayOf = moroccoFormat('fr-CA', { year: 'numeric', month: '2-digit', day: '2-digit' })
+const timeOf = moroccoFormat('fr-FR', { hour: '2-digit', minute: '2-digit' })
 
 /** « à 11:20 » aujourd'hui, sinon « le 25/12/2026 à 11:20 ». */
 export function formatMoment(iso: string, today: string): string {

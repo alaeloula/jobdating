@@ -23,6 +23,8 @@ final class MyPassageRowResource
             'id' => $passage->id,
             'status' => $passage->status,
             'started_at' => $passage->started_at->toIso8601String(),
+            'start_time_known' => $passage->start_time_known,
+            'admin_mention' => $passage->adminMention(),
             'ended_at' => $passage->ended_at?->toIso8601String(),
             'number' => $number,
             'learner' => self::learner($passage->learner),
@@ -38,7 +40,8 @@ final class MyPassageRowResource
         return [
             'learner' => self::learner($last->learner),
             'meetings' => $meetings,
-            'last' => ['id' => $last->id, 'started_at' => $last->started_at->toIso8601String(), 'status' => $last->status, 'number' => $lastNumber],
+            'last' => ['id' => $last->id, 'started_at' => $last->started_at->toIso8601String(),
+                'start_time_known' => $last->start_time_known, 'status' => $last->status, 'number' => $lastNumber],
         ];
     }
 

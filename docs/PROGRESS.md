@@ -1617,3 +1617,113 @@ Vérifications :
 - **Correction** : cookie CSRF nommé `JOBDATING-XSRF` (`VerifyCsrfCookie`, `bootstrap/app.php`, `config/sanctum.php`, `frontend/src/lib/api.ts`, `loadtest/charge.mjs`). Le contrôle de Laravel et l'en-tête `X-XSRF-TOKEN` ne changent pas.
 - **Tests exécutés** : 38 tests serveur de connexion (dont un nouveau, 3 fautes volontaires sur 3 détectées), 709 tests d'écran (dont un nouveau), PHPStan, Pint, types, lint ; E2E du parcours entreprise et essai avec les deux cookies ensemble. Suite serveur complète non relancée.
 - **À la mise à jour** : recharger les pages déjà ouvertes (l'ancienne page lit l'ancien nom).
+
+## 2026-12-28 — T-43 (JD-35) : régularisation d'un passage par l'administrateur
+
+Branche `feature/T-43-regularisation`, base `develop` (`a6f5ca1`). Code écrit selon `docs/tasks/PLAN-T-43.md`, revue Codex et deux contre-revues (le maximum) faites et corrigées. E2E passé. Reste : commit et PR sur accord.
+
+**Serveur**
+- Migration `2026_12_28_100000` : `start_time_known`, `created_by_admin`, `cancelled_by_admin`, `admin_updated_at`, et une colonne de plus que le plan, `learner_changed_at` (reconnaître une page ouverte avant le changement d'apprenant).
+- `PassageCorrectionService` et 7 routes `/passage-corrections` : rôle administrateur **et** permission propre à chaque action.
+- Règles de la grille extraites dans une partie commune ; celles de l'entreprise ne changent pas.
+- Chaque écriture envoie l'apprenant affiché (`shown_learner_id`) : refus s'il a été corrigé entre-temps.
+- Heure inconnue : « heure non renseignée » dans les réponses et les exports, jamais minuit.
+
+**Écrans**
+- « Suivi des passages » : « Ajouter un passage » et « Corriger ce passage », administrateur seulement. Pages de création et de correction, fenêtre « Changer l'apprenant ».
+- Entreprise : « Créé par l'administration » ou « Modifié par l'administration », et message si l'apprenant est corrigé pendant la saisie. L'apprenant ne voit jamais ces mentions.
+
+**Vérifications**
+- Backend, tests ciblés (passages, évaluations, suivi, statistiques, audit, exports, concurrence) : 244 passés. PHPStan : 0 erreur ; Pint : conforme. **Suite complète non relancée.**
+- Frontend : lint, types, build et 708 tests passés. Dernière retouche d'affichage (heure coupée au téléphone) suivie des seuls 28 tests de « Mes passages ».
+- Défauts volontaires côté serveur : 18 sur 18 détectés, après avoir renforcé un test (mention oubliée en marquant « évalué »). Aucun essai de ce type côté écran.
+- Navigateur (environnement isolé, données fictives) à 375, 820 et 1 280 px : création, heure future refusée, heure inconnue, doublon confirmé, évaluation, changement d'apprenant, annulation, entreprise prévenue pendant sa saisie (rien d'enregistré pour le mauvais apprenant), écran de l'apprenant, refus pour la CME. Aucun débordement ; sept détails d'affichage corrigés. **E2E complet non lancé.**
+
+**À savoir**
+- Un compte d'apprenant désactivé est proposé et signalé ; un compte supprimé n'est ni proposé ni accepté (hypothèse).
+- Des tests existants ont été adaptés : la grille ignore le nouveau champ technique ; les listes exactes de champs de « Mes passages » en ont deux de plus.
+- **À faire sur une base existante** : `php artisan migrate`. Pas encore fait sur la base locale.
+
+**Corrections après la revue Codex (28/12)** — constats 1 à 7 corrigés, n° 8 reporté (E-32)
+- 1 : la question « Annuler ce passage ? » de l'entreprise se ferme si l'apprenant change.
+- 2 : la tentative de création est gardée dans l'onglet ; après une réponse perdue et un rechargement, la même saisie ne crée pas de doublon.
+- 3 et 4 : apprenant contrôlé avant de répondre à un renvoi ; réponses lues sous le verrou ; un passage réaffecté n'est jamais repris par le filet des dix secondes.
+- 5 : la date du dernier changement d'apprenant est renvoyée ; une ancienne demande ne défait plus une correction plus récente.
+- 6 : grille bloquée tant que le passage n'a pas pu être relu après une annulation incertaine.
+- 7 : chaque bouton suit la permission de sa route ; inscrits lisibles avec « créer » ou « changer l'apprenant ».
+- Test ajouté : alertes et statistiques recalculées après un changement d'apprenant et une annulation.
+- Défaut créé par ces corrections, trouvé par les tests existants et corrigé : erreur 500 quand une grille entièrement vide était enregistrée.
+
+**Vérifications après corrections**
+- Backend (passages, évaluations, suivi, statistiques, alertes, exports, connexion) : 361 passés et 2 échecs au premier passage (l'erreur 500 ci-dessus, et un test à adapter). Tous les tests d'évaluation et de régularisation relancés après correction : 97 passés. PHPStan : 0 erreur ; Pint : conforme.
+- Frontend : 719 tests, types, lint et build passés.
+- Défauts volontaires : 8 sur 8 détectés côté serveur, 9 sur 9 côté écran.
+
+**Corrections après la contre-revue n° 1 (28/12)** — constats 1, 2, 4 et 6 corrigés ; 3, 5, 7 et le cas « stockage refusé » du 1 reportés (E-33 à E-35)
+- 1 et 2 : une tentative gardée par rencontre et par compte ; effacée seulement après une réponse complète ou un vrai refus (plus après une session finie ou trop de demandes).
+- 4 : la date du changement d'apprenant avance toujours d'au moins une seconde ; un aller-retour dans la même seconde est reconnu.
+- 6 : au démarrage renvoyé, première lecture simple après l'attente du passage ; page d'un passage (entreprise et administrateur) lue dans une seule transaction.
+
+**Vérifications**
+- Frontend : 724 tests, types, lint et build passés.
+- Backend : régularisation (40, dont 5 à accès simultanés), passages, « Mes passages », évaluation et suivi (hors groupe lent) relancés : aucun échec. PHPStan : 0 erreur ; Pint : conforme.
+- Défauts volontaires : 4 sur 4 détectés côté serveur, 5 sur 5 côté écran.
+
+**Corrections après la contre-revue n° 2 (28/12)** — constats 1 et 3 corrigés, n° 2 reporté (E-36)
+- 1 : une réponse qui arrive après avoir quitté le formulaire ne change plus de page, et n'efface que sa propre tentative.
+- 3 : au démarrage, l'inscription est de nouveau contrôlée avant l'état du passage : un apprenant retiré de l'événement donne bien 404.
+
+**Vérifications finales**
+- Suite backend complète : 1 190 tests, 1 188 passés et 2 échecs dans `LearnerPassagesTest`. Ce test comparait la liste exacte des champs et ignorait `start_time_known`, prévu au plan ; test adapté, ses 6 tests rapides relancés et passés. Suite complète non relancée après cette seule retouche de test.
+- Frontend : 725 tests, types, lint et build passés. PHPStan : 0 erreur ; Pint : conforme.
+- Défauts volontaires : 5 sur 5 détectés.
+- Navigateur (environnement isolé, données fictives) : parcours complet à 375, 820 et 1 280 px, sans débordement ni erreur. Second parcours : réponse perdue puis page rechargée (un seul passage), réponse tardive après avoir quitté le formulaire, annulation incertaine (grille bloquée puis rendue), question de l'entreprise fermée quand l'apprenant change.
+- E2E du parcours entreprise sur téléphone : passé (28/12).
+- Après la reprise de `develop` (cookie CSRF, carbon et commonmark) : tests de connexion et des passages, 725 tests d'écran, types, lint, build, PHPStan et Pint passés.
+
+## 2026-12-29 — T-49 (JD-51) : erreurs connues corrigées avant le JobDating
+
+Branche `fix/T-49-erreurs-connues` (base `develop` `4295ea8`), non commitée. Tri, fiche et plan validés le 29/12. Aucune migration, dépendance, route ni règle de droits modifiée.
+
+**Tri de la liste** : 8 cas corrigés, 5 fermés sans code, 23 laissés (`ERREURS_A_CORRIGER.md`).
+
+**Corrigé**
+- E-30 : un seul module donne toutes les heures du Maroc ; elles restent justes sur un navigateur ancien.
+- E-31 : un conteneur PHP arrêté pendant son démarrage s'arrête tout de suite.
+- E-01 et E-03 : réponse tardive d'un ancien compte ignorée ; nouveau lien reçu par e-mail pris en compte sur une page déjà ouverte.
+- E-16 et E-27 : ancien recruteur jamais présélectionné ; décision visible dans une fenêtre très basse et sur une tablette couchée.
+- E-04 et E-06 : « Entreprises » en cartes sur téléphone ; retour et nouvel essai après une erreur de l'historique des imports.
+- Hors liste, accord du 29/12 : ancien champ `opportunities` retiré de l'évaluation, comme prévu par le plan T-65. Celui de « Mes passages » reste (contrat définitif). Une grille ouverte avant T-65 est toujours refusée à l'enregistrement, avec demande de recharger la page.
+
+**Vérifications**
+- Frontend : 748 tests, types, lint et build passés.
+- Backend : connexion et mots de passe, 94 tests passés ; après le retrait du champ, évaluation et passages (hors groupe lent), 122 tests passés, PHPStan et Pint conformes, 173 tests d'écran relancés.
+- Défauts volontaires côté écran : 19. Deux n'étaient pas détectés (E-16) ; deux tests ajoutés, 19 sur 19 ensuite.
+- Navigateur (données fictives) : « Entreprises » à 375, 820 et 1 280 px sans débordement ; grille à 375, 720, 820, 1 180 et 1 280 px, dont 1 280 × 382 ; page de correction. Clavier de tablette **simulé** : aucun essai sur une vraie tablette.
+- Image de recette avec une base vide temporaire et l'option `init` : une tâche de 12 s se termine avant l'arrêt (aucune tâche perdue) ; `php-fpm` s'arrête proprement en 1 s. L'arrêt pendant le démarrage a été mesuré avec un démarrage simulé : 0,6 s au lieu de 15,7 s.
+- Suite backend complète et E2E du parcours entreprise non lancés.
+
+**Corrections après la revue Codex (29/12, 6 constats, verdict « À reprendre »)**
+- 1 (E-16) : dès qu'une lecture réussie des options suit l'enregistrement du choix, quelle que soit son origine (« Recharger les choix » compris), le dernier recruteur donné par le serveur l'emporte. Options en échec ou dépassées : aucun recruteur présélectionné.
+- 2 (E-03) : le succès tardif d'un ancien lien n'efface plus le formulaire ni le jeton du nouveau ; une vérification interrompue par ce changement de session est refaite.
+- 3 (E-01) : une panne réseau d'une requête de l'ancienne session n'est plus une panne du compte courant.
+- 4 (E-27) : décalage de la colonne retiré quand la fenêtre devient très basse pendant la saisie ; la barre d'actions, qui couvrait alors le commentaire, laisse aussi la place. Décision hors de l'écran quand il ne reste qu'environ 240 px visibles sur une tablette couchée : reportée, E-37.
+- 5 (E-04) : confirmation commune aux deux onglets (`lib/InlineConfirm.tsx`) : focus sur « Annuler », rendu au bouton d'origine, puis au message du résultat. Sur une colonne, le focus entre aussi dans le formulaire ouvert.
+- 6 (E-06) : « Précédent » reste disponible pendant un nouvel essai lent (`lib/HistoryStatus.tsx`, commun aux deux imports).
+- Contrôles : tests ajoutés pour les constats 1, 2, 3, 5 et 6, en échec avant la correction (sauf celui de l'onglet « Participantes », ajouté après) ; constat 4 vérifié au navigateur seulement. 759 tests frontend, types, lint et build passés. 13 défauts volontaires : un n'était pas détecté (focus dans le formulaire), test resserré, 13 sur 13 ensuite. Navigateur (données fictives, clavier simulé) : toutes les tailles précédentes, fenêtre abaissée à 490 px, confirmations au clavier à 375 et 1 280 px. Aucun fichier backend modifié depuis la revue.
+
+**Corrections après la contre-revue Codex n° 1 (29/12, 4 constats, verdict « À reprendre »)**
+- 1 (E-16) : dès qu'un recruteur est confirmé (ou refusé), toute lecture des options déjà partie est abandonnée avant la relecture, même la toute première. Une réponse plus ancienne que le choix ne compte plus.
+- 2 (« Entreprises ») : une réponse tardive ne ferme plus que le formulaire envoyé. Réinitialisation, création ou modification de A terminée pendant la saisie de B : le formulaire de B, sa saisie et le focus restent. La fiche de connexion s'affiche sous le formulaire, avec un nouveau message « Mot de passe de … réinitialisé ». Le cas de la création et de la modification a été trouvé en vérifiant le constat.
+- 3 et 4 : reportés à la demande de l'utilisateur, E-38 et E-39. Le nouveau message règle au passage le focus après une réinitialisation sur ordinateur (constat 3, en partie).
+- Contrôles : 5 tests ajoutés, dont 4 en échec avant la correction (le 5e, reclic sur « Nouvelle entreprise », ajouté après). 6 défauts volontaires, tous détectés. 764 tests frontend, types, lint et build passés. Navigateur à 375 et 1 280 px, données fictives et réponse simulée : saisie et focus gardés ; à 1 280 px, le message ajouté en haut décale le champ de 58 px, accepté. Aucun fichier backend modifié.
+
+**Corrections après la contre-revue Codex n° 2, la dernière (30/12, 6 constats, verdict « À reprendre »)**
+- 1, 2 et 5 (« Entreprises ») : une seule opération à la fois sur la page (`companies/useOneAtATime.ts`). Pendant une création, une modification, un enregistrement des profils, une réinitialisation, une désactivation ou une réactivation, les autres commandes de compte et de formulaire sont désactivées, dans les deux onglets. Les réponses ne se croisent plus, la même entreprise ne peut plus être créée deux fois de cette façon, et un refus s'affiche toujours dans le formulaire envoyé. « Réinitialisation du mot de passe de … » s'affiche pendant l'attente.
+- 1 : « Nouvelle entreprise » n'efface plus la fiche de connexion affichée. Une nouvelle fiche remplace toujours la précédente ; la liste garde « Non imprimée ».
+- 3 : la fiche s'affiche dès la réponse du serveur, sans attendre la liste.
+- 4 et 6 : reportés, E-40 et E-41.
+- Test des notifications « confirmation avec le nombre » : échec ponctuel sous charge, il vérifiait le focus trop tôt (même sujet qu'E-08) ; il attend maintenant le focus, comme le test voisin.
+- Contrôles : 9 tests en échec avant la correction. 10 défauts volontaires : un n'était pas détecté (double envoi), test resserré, 10 sur 10 ensuite. 769 tests frontend, types, lint et build passés. Navigateur à 375 et 1 280 px, base de test isolée, entreprises fictives, réponses retenues : commandes désactivées puis rendues, une seule création, fiche visible avant la liste et gardée. Aucun fichier backend modifié. Suite backend complète (30/12) : 1 190 tests passés. E2E du parcours entreprise (375 px) passé.
+
+**Sécurité : OpenSpout 5.20.2 (30/12)**. Contrôle `composer audit` de la PR en échec : deux failles publiées le 29/12 (GHSA-7g7f-p94m-g5hm et GHSA-pq3h-25qj-3r5g, gravité moyenne, mémoire épuisée par un fichier Excel piégé). Contrainte `~5.16.1` → `~5.20.2`. 116 tests d'import et d'export, PHPStan et audit passés. Chez nous, ce lecteur ne sert qu'à l'import des apprenants, réservé au personnel autorisé. **À livrer avec la prochaine mise à jour du serveur.**

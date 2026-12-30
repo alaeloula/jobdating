@@ -12,7 +12,7 @@ use Illuminate\Support\Carbon;
 /**
  * Passage : UNE occurrence de rencontre entre une entreprise et un apprenant dans un événement
  * (ENT-04, RG-PAS-01 à 12). Créé au démarrage, avec ou sans évaluation. Les heures et le statut ne
- * s'écrivent que par `PassageService` (plan T-30 v1.3).
+ * s'écrivent que par `PassageService` (plan T-30 v1.3) et `PassageCorrectionService` (administrateur, T-43).
  *
  * @property int $id
  * @property int $event_id
@@ -24,6 +24,11 @@ use Illuminate\Support\Carbon;
  * @property int $created_by
  * @property Carbon|null $cancelled_at
  * @property int|null $cancelled_by
+ * @property bool $start_time_known
+ * @property bool $created_by_admin
+ * @property bool $cancelled_by_admin
+ * @property Carbon|null $admin_updated_at
+ * @property Carbon|null $learner_changed_at
  * @property-read Event $event
  * @property-read Company $company
  * @property-read Learner $learner
@@ -51,7 +56,21 @@ class Passage extends Model implements HasAuditLabel
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'start_time_known' => 'boolean',
+            'created_by_admin' => 'boolean',
+            'cancelled_by_admin' => 'boolean',
+            'admin_updated_at' => 'datetime',
+            'learner_changed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Intervention de l'administration (RG-ADP-03) : « created », « updated » ou null. Montrée à l'entreprise et à
+     * l'équipe, JAMAIS à l'apprenant. Un passage créé puis corrigé reste « created ».
+     */
+    public function adminMention(): ?string
+    {
+        return $this->created_by_admin ? 'created' : ($this->admin_updated_at !== null ? 'updated' : null);
     }
 
     public function isCancelled(): bool

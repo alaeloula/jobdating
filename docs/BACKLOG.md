@@ -79,7 +79,7 @@ Ordre : T-60, puis T-61 (mêmes filtres et même calcul que les statistiques), p
 | T-41 (JD-33) | Notifications internes, compteur relu toutes les 60 s ; **temps réel (Reverb) reporté en T-41b** (DECISIONS 22/12) ; cible supplémentaire « **apprenants inscrits à l'événement** », envoi manuel par la CME ou l'administrateur (DECISIONS 16/12) | NOTIF-01, DECISIONS 16/12 | J |
 | T-66 (JD-53) | **Conventions de partenariat** signées le jour J : écran dédié (entreprise, date de signature, remarque), saisie administrateur, CME **et Direction**, journal d'audit, recherche par nom ; statistiques et export plus tard (DECISIONS 16/12 et 21/12) | DECISIONS 16/12 et 21/12 | J |
 | T-67 | **Écran d'évaluation allégé** (maquette `docs/maquettes/T-67-evaluation.png`) : appréciation et points cités repliés dans « Plus de détails » ; « Adéquat / Non adéquat » à la place de « Retenu / Non retenu » partout ; annulation dans le menu « … » ; décision toujours visible ; informations du recruteur facultatives. JD-54, terminée le 23/12 (PR n° 46) | ENT-05, DECISIONS 21/12 et 22/12 | J |
-| T-42 (JD-34) | Alertes automatiques des apprenants sans rencontre ; **rappels de suivi J+7, J+30, J+90** (contrat : `PLAN-T-44.md`, décision 17 ; à mettre en service avant J+7). **En revue** (23/12) | NOTIF-02, STAT-06 | J |
+| T-42 (JD-34) | Alertes automatiques des apprenants sans rencontre ; **rappels de suivi J+7, J+30, J+90** (contrat : `PLAN-T-44.md`, décision 17 ; à mettre en service avant J+7). **Terminée** le 23/12 (PR 47) | NOTIF-02, STAT-06 | J |
 | T-43 (JD-35) | Régularisation d'un passage par l'administrateur | ADM-10 | J |
 | T-01 (JD-14) | Mise en ligne sur le VPS YouCode / 1337 : Docker, HTTPS, déploiement automatique depuis `main`, sauvegardes hors VPS. **À commencer au plus tôt, en parallèle** (dépend d'ARCH-01) ; au plus tard avant la recette | ARCHITECTURE 9, ARCH-01 | J |
 | T-63 (JD-43) | Reprise des **passages historiques**. **Bloquée tant que REP-01 à REP-04 ne sont pas tranchés** (DECISIONS) et que l'export de l'ancienne application n'est pas fourni ; sans T-16, elle devra reprendre elle-même les entreprises (DECISIONS 25/11) | CDC 8.8, REP-01 à 04 | A |
@@ -93,3 +93,9 @@ Ordre : T-60, puis T-61 (mêmes filtres et même calcul que les statistiques), p
 | T-51 (JD-37) | Test de charge (224 apprenants, 7 CME, entreprises) | EXI-PERF-05 | J |
 | T-52 (JD-38) | Sauvegarde et restauration testées | EXI-FIA-02 | J |
 | T-53 (JD-39) | Répétition générale | — | J |
+
+## Après le JobDating de janvier 2027 (proposition)
+
+| # | Tâche | Références | Prio |
+|---|---|---|---|
+| T-68 (JD-55) | **Assistant IA de l'administrateur**, lecture seule : 1. bilan automatique sans IA ; 2. essai avec l'offre gratuite de Gemini sur données fictives ; 3. même test avec Claude Haiku 5.5, puis choix de l'IA payante. Chiffres calculés par le serveur, aucun nom d'apprenant envoyé. **À décider** : accord du responsable des données, compte et budget, date | Demande du 29/12, absente du CDC ; RG-STAT-01 à RG-STAT-08, EXI-DATA-01, EXI-DATA-03 | A |

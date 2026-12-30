@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
@@ -373,7 +373,7 @@ describe('Menu et écran « Apprenants »', () => {
     const api = mockApi({
       'GET /me/passages/summary': () => json(200, summary()),
       'GET /me/passages/5': () => json(200, { data: { id: 5, status: 'a_evaluer', started_at: T1, ended_at: null, number: 1, can_write: true, learner: { ...learner(5), email: null, school_class: ref(1, 'Classe'), promotion: ref(1, 'Promo'), meetings: 1, competences: [], cv: null }, evaluation: null } }),
-      'PATCH /me/passages/5/evaluation': () => json(200, { data: { outcome: 'retenu', level_technical: null, level_communication: null, level_motivation: null, level_fit: null, comment: null, opportunities: [], strengths: [], improvements: [], followup_requested: false, recruiter: null, updated_at: T1 }, saved_at: T1, replayed: false }),
+      'PATCH /me/passages/5/evaluation': () => json(200, { data: { outcome: 'retenu', level_technical: null, level_communication: null, level_motivation: null, level_fit: null, comment: null, opportunity: null, opportunity_other: null, strengths: [], improvements: [], followup_requested: false, recruiter: null, updated_at: T1 }, saved_at: T1, replayed: false }),
       'GET /me/evaluation-options': () => json(200, { data: { opportunities: [], strengths: [], improvements: [], recruiters: [], last_recruiter_id: null } }),
     })
     renderAt({ pathname: '/entreprise/entretien/5', state: { listUrl: '/entreprise/passages' } })
@@ -569,5 +569,23 @@ describe('export de « Mes passages » (T-61)', () => {
       '/api/v1/me/passages/export?status=evalue&campus_id=1&outcome=retenu&view=learners&format=xlsx&current_event_id=1',
       '/api/v1/me/passages/export?status=evalue&campus_id=1&outcome=retenu&view=learners&format=csv&current_event_id=1',
     ])
+  })
+})
+
+describe('Passages régularisés par l’administration (T-43)', () => {
+  it('mention et « Heure non renseignée » dans la liste et la vue par apprenant', async () => {
+    setDesktop(true)
+    const unknown = { started_at: '2026-12-15T00:00:00+00:00', start_time_known: false }
+    mockApi({
+      'GET /me/passages': (url) =>
+        json(200, url.includes('view=learners') ? list([{ learner: learner(5), meetings: 1, last: { id: 5, status: 'a_evaluer', number: 1, ...unknown } }], { view: 'learners' } as Partial<PassageList>) : list([row(5, { ...unknown, admin_mention: 'created' }), row(6)])),
+    })
+    renderAt('/entreprise/passages')
+    expect(await screen.findByText('Créé par l’administration')).toBeInTheDocument()
+    expect(screen.getAllByText(/Heure non renseignée/).length).toBeGreaterThan(0)
+    expect(document.body.textContent).not.toMatch(/00:00|01:00/)
+    cleanup()
+    renderAt({ pathname: '/entreprise/passages', search: '?view=learners' })
+    expect(await screen.findByText(/dernier : heure non renseignée/)).toBeInTheDocument()
   })
 })

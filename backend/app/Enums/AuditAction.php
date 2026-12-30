@@ -86,6 +86,9 @@ enum AuditAction: string
     case PassageStarted = 'passage.started';
     case PassageFinished = 'passage.finished';
     case PassageCancelled = 'passage.cancelled';
+    // Régularisation par l'administrateur (ADM-10, T-43).
+    case PassageCreatedByAdmin = 'passage.created_by_admin';
+    case PassageLearnerChanged = 'passage.learner_changed';
     // Évaluations (ENT-05, T-31) : une ligne par sauvegarde qui change quelque chose (RG-EVA-06).
     case EvaluationUpdated = 'evaluation.updated';
 
@@ -138,7 +141,8 @@ enum AuditAction: string
             self::ProgramItemDeleted => AuditCategory::Evenements,
             self::AgreementCreated, self::AgreementUpdated, self::AgreementDeleted => AuditCategory::Entreprises,
             self::NotificationSent, self::AlertSettingsUpdated => AuditCategory::Notifications,
-            self::PassageStarted, self::PassageFinished, self::PassageCancelled, self::EvaluationUpdated,
+            self::PassageStarted, self::PassageFinished, self::PassageCancelled, self::PassageCreatedByAdmin,
+            self::PassageLearnerChanged, self::EvaluationUpdated,
             self::FollowUpStatusChanged, self::FollowUpCommentAdded, self::FollowUpCommentUpdated,
             self::FollowUpCommentDeleted => AuditCategory::Passages,
             self::ReferentialCreated, self::ReferentialUpdated, self::ReferentialDeactivated,
@@ -214,6 +218,8 @@ enum AuditAction: string
             self::PassageStarted => 'Entretien démarré (passage créé)',
             self::PassageFinished => 'Entretien terminé',
             self::PassageCancelled => 'Passage annulé',
+            self::PassageCreatedByAdmin => 'Passage créé par l’administration',
+            self::PassageLearnerChanged => 'Apprenant du passage changé',
             self::EvaluationUpdated => 'Évaluation enregistrée',
             self::FollowUpStatusChanged => 'Statut de suivi modifié',
             self::FollowUpCommentAdded => 'Commentaire de suivi ajouté',

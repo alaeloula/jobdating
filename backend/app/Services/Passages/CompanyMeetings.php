@@ -30,7 +30,7 @@ final class CompanyMeetings
     /**
      * Dernière rencontre non annulée, ou null.
      *
-     * @return array{id: int, started_at: string, status: string}|null
+     * @return array{id: int, started_at: string, start_time_known: bool, status: string}|null
      */
     public static function last(int $eventId, int $companyId, int $learnerId): ?array
     {
@@ -41,6 +41,7 @@ final class CompanyMeetings
         return $passage === null ? null : [
             'id' => $passage->id,
             'started_at' => $passage->started_at->toIso8601String(),
+            'start_time_known' => $passage->start_time_known,
             'status' => $passage->status,
         ];
     }

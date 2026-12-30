@@ -87,6 +87,45 @@ async function chooseFile() {
 }
 
 describe('Import des entreprises', () => {
+  it('historique, nouvel essai lent : « Précédent » reste disponible (revue T-49, constat 6)', async () => {
+    let tries = 0
+    mockApi((call) => {
+      if (call.url === '/api/v1/company-imports?page=2') return (tries += 1) === 1 ? json(503, { message: 'x' }) : new Promise<Response>(() => undefined)
+      if (call.url === '/api/v1/company-imports') return json(200, { data: [report({ filename: 'recent.xlsx' })], meta: { current_page: 1, last_page: 2 } })
+      return undefined
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Suivant' }, { timeout: 5000 }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByText('Chargement de l’historique…')).toBeInTheDocument()
+    expect(tries).toBe(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Précédent' }))
+    expect(await screen.findByText('recent.xlsx')).toBeInTheDocument()
+    expect(screen.queryByText('Chargement de l’historique…')).not.toBeInTheDocument()
+  })
+
+  it('historique, page suivante en erreur : « Précédent » et « Réessayer » restent utilisables (T-49, E-06)', async () => {
+    let broken = true
+    mockApi((call) => {
+      if (call.url === '/api/v1/company-imports?page=2') return broken ? json(503, { message: 'x' }) : json(200, { data: [report({ id: 2, filename: 'ancien.xlsx' })], meta: { current_page: 2, last_page: 2 } })
+      if (call.url === '/api/v1/company-imports') return json(200, { data: [report({ filename: 'recent.xlsx' })], meta: { current_page: 1, last_page: 2 } })
+      return undefined
+    })
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Suivant' }))
+    expect(await screen.findByText('L’historique n’a pas pu être chargé.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Précédent' }))
+    expect(await screen.findByText('recent.xlsx')).toBeInTheDocument()
+    expect(screen.queryByText('L’historique n’a pas pu être chargé.')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Suivant' }))
+    await screen.findByText('L’historique n’a pas pu être chargé.')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Réessayer' })).toBeEnabled())
+    broken = false
+    fireEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+    expect(await screen.findByText('ancien.xlsx')).toBeInTheDocument()
+    expect(screen.getByText('Page 2 sur 2')).toBeInTheDocument()
+  })
+
   it('erreur d’aperçu, nouvel essai, confirmation avec la même clé après une erreur réseau', async () => {
     let previews = 0
     let confirms = 0

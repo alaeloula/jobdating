@@ -158,8 +158,9 @@ export interface SaveResponse {
   replayed: boolean
 }
 
-export function saveEvaluation(passageId: number, saveId: string, changes: Partial<GridValues>): Promise<SaveResponse> {
-  return apiRequest<SaveResponse>(`/me/passages/${passageId}/evaluation`, { method: 'PATCH', body: { ...changes, save_id: saveId } })
+/** `learnerId` : apprenant AFFICHÉ ; le serveur refuse si l'administration l'a changé entre-temps (T-43). */
+export function saveEvaluation(passageId: number, saveId: string, changes: Partial<GridValues>, learnerId: number): Promise<SaveResponse> {
+  return apiRequest<SaveResponse>(`/me/passages/${passageId}/evaluation`, { method: 'PATCH', body: { ...changes, save_id: saveId, shown_learner_id: learnerId } })
 }
 
 export async function addRecruiter(body: { name: string; email: string; phone: string; job_title: string }): Promise<Recruiter> {

@@ -34,6 +34,7 @@ use App\Http\Controllers\MyPassageController;
 use App\Http\Controllers\MyPassageListController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PartnershipAgreementController;
+use App\Http\Controllers\PassageCorrectionController;
 use App\Http\Controllers\ReferentialController;
 use App\Http\Controllers\StaffAccountController;
 use App\Http\Controllers\StatsController;
@@ -302,6 +303,25 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
                     ->where(['passage' => $passageId, 'comment' => $passageId])->name('follow-ups.comments.destroy');
             });
         });
+
+    // Régularisation d'un passage (ADM-10, T-43 ; DECISIONS 28/12) : ADMINISTRATEUR seulement ET la permission de chaque
+    // action. Le rôle est indispensable : l'entreprise a aussi `passages.create`, pour ses propres routes.
+    Route::middleware('role:administrateur')->prefix('passage-corrections')->group(function () use ($passageId) {
+        // Inscrits proposés à la création ET au changement d'apprenant : l'une des deux permissions suffit.
+        Route::get('/options', [PassageCorrectionController::class, 'options'])
+            ->middleware('permission:'.Permission::PassagesCreate->value.'|'.Permission::PassagesChangeLearner->value)->name('passage-corrections.options');
+        Route::post('/', [PassageCorrectionController::class, 'store'])
+            ->middleware('permission:'.Permission::PassagesCreate->value)->name('passage-corrections.store');
+        Route::middleware('permission:'.Permission::EvaluationsUpdate->value)->group(function () use ($passageId) {
+            Route::get('/{id}', [PassageCorrectionController::class, 'show'])->where('id', $passageId)->name('passage-corrections.show');
+            Route::patch('/{id}/evaluation', [PassageCorrectionController::class, 'evaluation'])->where('id', $passageId)->name('passage-corrections.evaluation');
+            Route::post('/{id}/finish', [PassageCorrectionController::class, 'finish'])->where('id', $passageId)->name('passage-corrections.finish');
+        });
+        Route::patch('/{id}/learner', [PassageCorrectionController::class, 'learner'])->where('id', $passageId)
+            ->middleware('permission:'.Permission::PassagesChangeLearner->value)->name('passage-corrections.learner');
+        Route::post('/{id}/cancel', [PassageCorrectionController::class, 'cancel'])->where('id', $passageId)
+            ->middleware('permission:'.Permission::PassagesCancel->value)->name('passage-corrections.cancel');
+    });
 
     // Alertes (NOTIF-02, STAT-06 ; T-42, DECISIONS 23/12) : lecture pour les trois rôles de pilotage.
     Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::DashboardGlobal->value])->prefix('alerts')->group(function () {

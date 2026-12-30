@@ -88,6 +88,18 @@ bash /opt/jobdating/deploy/acces-interne.sh fermer
 - Prévenir le responsable : Docker ouvre les ports 80 et 443 **sans passer par le pare-feu** du serveur.
 - Le script refuse la production. **À fermer avant la bascule** (§ 7).
 
+**Domaine derrière le relais de l'établissement**, recette seulement (Cloudflare → relais → port 80 du serveur) :
+
+```bash
+bash /opt/jobdating/deploy/acces-domaine.sh ouvrir <domaine> <adresse IP du serveur> <adresse IP du relais>
+bash /opt/jobdating/deploy/acces-domaine.sh fermer
+```
+
+- Fermer d'abord l'accès interne (`acces-interne.sh fermer`) : un seul accès à la fois.
+- Adresse du relais : ouvrir le domaine dans un navigateur, puis `docker logs --since 10m jobdating-recette-web-1 | grep ' 444 '`.
+- Seul le relais obtient une réponse. Le script règle l'adresse du site et les cookies sécurisés, contrôle l'application, et remet tout comme avant en cas d'échec.
+- Le trajet relais → serveur n'est pas chiffré : à valider avec le responsable avant la production.
+
 **Domaine public.** Le responsable crée un tunnel Cloudflare vers `http://127.0.0.1:8080`. Avant d'ouvrir, à faire **valider par lui** :
 - seul son `cloudflared` peut joindre le port 8080. Sinon, toute personne ayant un compte sur la machine peut annoncer une fausse adresse de visiteur et contourner la limite d'essais de connexion. **Il indique par quel moyen il l'isole**, puis on le vérifie depuis un compte local non autorisé : la commande doit **échouer** (toute réponse, même une erreur, veut dire que le port est ouvert à tous) :
   ```bash
