@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
 import { currentSessionEpoch } from '../lib/api'
@@ -74,6 +75,16 @@ function LocationProbe() {
   return <output data-testid="location">{`${location.pathname}${location.search}${location.hash}`}</output>
 }
 
+/** Lien collé dans l'adresse d'un onglet déjà ouvert : même document, seul le fragment change. */
+let openInSameTab: (path: string) => void = () => undefined
+function SameTab() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    openInSameTab = (path) => act(() => void navigate(path))
+  })
+  return null
+}
+
 function renderAt(path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -81,6 +92,7 @@ function renderAt(path: string) {
       <MemoryRouter initialEntries={[path]}>
         <AppRoutes />
         <LocationProbe />
+        <SameTab />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -397,5 +409,139 @@ describe('Mon profil', () => {
     })
     expect(cacheContainsSecret(queryClient)).toBe(false)
     expect(screen.queryByText(/ferme les sessions/)).not.toBeInTheDocument()
+  })
+})
+
+describe('Nouveau lien ouvert sur une page déjà affichée (T-49, E-03)', () => {
+  const NEW = 'B'.repeat(64)
+  const PAGES = [
+    ['/activation', '/api/v1/activation'],
+    ['/reinitialiser', '/api/v1/password/reset'],
+  ] as const
+  const checks = (calls: Call[], api: string) => calls.filter((c) => c.url === `${api}/check`).map((c) => c.body?.token)
+
+  it.each(PAGES)('%s sans lien, puis nouveau lien : vérifié, et retiré de l’adresse', async (page, api) => {
+    const calls = mockApi(() => null, (call) => (call.url === `${api}/check` ? json(200, { data: { first_name: 'Samira' } }) : undefined))
+    renderAt(page)
+    expect(await screen.findByText('Ouvrez à nouveau le lien reçu par e-mail.')).toBeInTheDocument()
+    openInSameTab(`${page}#${NEW}`)
+    expect(await screen.findByLabelText('Nouveau mot de passe')).toBeInTheDocument()
+    expect(checks(calls, api)).toEqual([NEW])
+    expect(screen.getByTestId('location')).toHaveTextContent(new RegExp(`^${page}$`))
+  })
+
+  it.each(PAGES)('%s avec un lien expiré, puis nouveau lien : formulaire affiché', async (page, api) => {
+    const calls = mockApi(() => null, (call) => (call.url === `${api}/check` ? (call.body?.token === NEW ? json(200, { data: {} }) : json(410, { message: 'x', code: 'link_invalid' })) : undefined))
+    renderAt(`${page}#${TOKEN}`)
+    expect(await screen.findByText('Ce lien n’est plus valable. Il a expiré ou a déjà été utilisé.')).toBeInTheDocument()
+    openInSameTab(`${page}#${NEW}`)
+    expect(await screen.findByLabelText('Nouveau mot de passe')).toBeInTheDocument()
+    // Le même lien rouvert est vérifié de nouveau.
+    openInSameTab(`${page}#${NEW}`)
+    await waitFor(() => expect(checks(calls, api)).toEqual([TOKEN, NEW, NEW]))
+    expect(await screen.findByLabelText('Nouveau mot de passe')).toBeInTheDocument()
+  })
+
+  it.each(PAGES)('%s : la réponse tardive de l’ancien lien est ignorée ; le mot de passe déjà tapé est effacé', async (page, api) => {
+    const late: ((r: Response) => void)[] = []
+    mockApi(() => null, () => undefined)
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== `${api}/check`) return base(input, init)
+      return new Promise<Response>((r) => late.push(r))
+    })
+    renderAt(`${page}#${TOKEN}`)
+    await waitFor(() => expect(late).toHaveLength(1))
+    openInSameTab(`${page}#${NEW}`)
+    await waitFor(() => expect(late).toHaveLength(2))
+    late[1](json(200, { data: {} }))
+    await fillNewPassword()
+    late[0](json(410, { message: 'x', code: 'link_invalid' }))
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(screen.getByLabelText('Nouveau mot de passe')).toHaveValue(PASSWORD)
+
+    openInSameTab(`${page}#${TOKEN}`)
+    await waitFor(() => expect(late).toHaveLength(3))
+    late[2](json(200, { data: {} }))
+    expect(await screen.findByLabelText('Nouveau mot de passe')).toHaveValue('')
+  })
+
+  it.each(PAGES)('%s : refus tardif d’un envoi fait avec l’ancien lien → le nouveau reste valable', async (page, api) => {
+    let refuse: (r: Response) => void = () => undefined
+    mockApi(() => null, (call) => (call.url === `${api}/check` ? json(200, { data: {} }) : undefined))
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (String(input) === api ? new Promise<Response>((r) => (refuse = r)) : base(input, init)))
+    renderAt(`${page}#${TOKEN}`)
+    await fillNewPassword()
+    fireEvent.click(screen.getByRole('button', { name: page === '/activation' ? 'Activer mon compte' : 'Enregistrer' }))
+    await screen.findByRole('button', { name: page === '/activation' ? 'Activation…' : 'Enregistrement…' })
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    openInSameTab(`${page}#${NEW}`)
+    expect(await screen.findByLabelText('Nouveau mot de passe')).toHaveValue('')
+    refuse(json(410, { message: 'x', code: 'link_invalid' }))
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(screen.getByLabelText('Nouveau mot de passe')).toBeInTheDocument()
+  })
+
+  const SUBMIT = { '/activation': ['Activer mon compte', 'Activation…'], '/reinitialiser': ['Enregistrer', 'Enregistrement…'] }
+  /** Envoi du premier lien retenu, puis nouveau lien ouvert dans le même onglet. */
+  async function submitThenOpen(page: '/activation' | '/reinitialiser', api: string, check: (call: Call) => Response | Promise<Response>) {
+    let accept: (r: Response) => void = () => undefined
+    let session: CurrentUser | null = null
+    const calls = mockApi(() => session, (call) => (call.url === '/api/v1/logout' ? new Response(null, { status: 204 }) : undefined))
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
+      if (String(input) === api) return new Promise<Response>((r) => (accept = r))
+      if (String(input) === `${api}/check`) {
+        const call = { method: 'POST', url: String(input), body }
+        calls.push(call)
+        return Promise.resolve(check(call))
+      }
+      return base(input, init)
+    })
+    renderAt(`${page}#${TOKEN}`)
+    await fillNewPassword()
+    fireEvent.click(screen.getByRole('button', { name: SUBMIT[page][0] }))
+    await screen.findByRole('button', { name: SUBMIT[page][1] })
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    openInSameTab(`${page}#${NEW}`)
+    const succeed = async () => {
+      session = page === '/activation' ? user('cme', 'Ancienne') : null
+      await act(async () => {
+        accept(page === '/activation' ? json(200, { data: session }) : json(200, { message: 'Mot de passe enregistré.' }))
+        await new Promise((r) => setTimeout(r, 30))
+      })
+    }
+    return { calls, succeed, refuse: () => act(async () => accept(json(410, { message: 'x', code: 'link_invalid' }))) }
+  }
+
+  it.each(PAGES)('%s : succès tardif de l’ancien lien → le formulaire du nouveau et sa saisie restent (revue T-49, constat 2)', async (page, api) => {
+    const { succeed, refuse } = await submitThenOpen(page, api, () => json(200, { data: {} }))
+    await waitFor(() => expect(screen.getByLabelText('Nouveau mot de passe')).toHaveValue(''))
+    await fillNewPassword()
+    await succeed()
+    expect(screen.getByTestId('location')).toHaveTextContent(new RegExp(`^${page}$`))
+    expect(screen.getByLabelText('Nouveau mot de passe')).toHaveValue(PASSWORD)
+    // Le jeton du nouveau lien est toujours là : l'envoi part avec lui.
+    fireEvent.click(screen.getByRole('button', { name: SUBMIT[page][0] }))
+    expect(await screen.findByRole('button', { name: SUBMIT[page][1] })).toBeInTheDocument()
+    await act(async () => new Promise((r) => setTimeout(r, 30)))
+    // Envoi terminé : les changements de session passent un par un, un envoi en attente bloquerait le test suivant.
+    await refuse()
+    expect(await screen.findByText(/^Ce lien n’est plus valable/)).toBeInTheDocument()
+  })
+
+  it.each(PAGES)('%s : nouveau lien en cours de vérification pendant le succès de l’ancien → vérifié de nouveau, sans erreur', async (page, api) => {
+    let release: (r: Response) => void = () => undefined
+    let held = true
+    const { calls, succeed } = await submitThenOpen(page, api, (call) => (call.body?.token === NEW && held ? new Promise<Response>((r) => (release = r)) : json(200, { data: {} })))
+    await waitFor(() => expect(checks(calls, api)).toEqual([TOKEN, NEW]))
+    await succeed()
+    held = false
+    await act(async () => release(json(200, { data: {} })))
+    expect(await screen.findByLabelText('Nouveau mot de passe')).toHaveValue('')
+    expect(checks(calls, api)).toEqual([TOKEN, NEW, NEW])
+    expect(screen.getByTestId('location')).toHaveTextContent(new RegExp(`^${page}$`))
   })
 })

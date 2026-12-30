@@ -2,14 +2,16 @@ import { useState } from 'react'
 import { useReferentialOptions } from '../referentials/api'
 import { recruiterContacts, recruiterJob, recruiterName } from '../lib/recruiter'
 import { ApiError } from '../lib/api'
+import type { RunOne } from './useOneAtATime'
 import { PROFILES_WARNING_TEXT, PROFILES_WARNING_TITLE, useCompanyMutations, type Company, type RefValue } from './api'
 
 /**
  * Profils recherchés (RG-ENTR-08, décisions du 16/11 et du 19/11) : administrateur et CME.
  * Choix parmi les valeurs actives ; une valeur déjà associée puis désactivée reste affichée et
  * cochée (« inactive ») tant qu'elle n'est pas décochée. Recruteurs en consultation (T-31).
+ * L'enregistrement passe par `run` : une seule écriture à la fois sur la page (`busy`).
  */
-export default function ProfilesPanel({ company, onClose }: { company: Company; onClose: () => void }) {
+export default function ProfilesPanel({ company, busy, run, onClose }: { company: Company; busy: boolean; run: RunOne; onClose: () => void }) {
   const filieres = useReferentialOptions('filieres')
   const competences = useReferentialOptions('competences')
   const { profiles } = useCompanyMutations()
@@ -27,19 +29,16 @@ export default function ProfilesPanel({ company, onClose }: { company: Company; 
   const toggle = (list: number[], set: (ids: number[]) => void, id: number) =>
     set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
 
-  const save = () => {
+  const save = async () => {
     setNotice(null)
     setError(null)
-    profiles.mutate(
-      { id: company.id, filiere_ids: filiereIds, competence_ids: competenceIds },
-      {
-        onSuccess: () => setNotice('Profils recherchés enregistrés.'),
-        onError: (e) => {
-          const fields = e instanceof ApiError ? Object.values(e.errors).flat() : []
-          setError(fields[0] ?? (e instanceof ApiError ? e.message : 'Une erreur est survenue.'))
-        },
-      },
-    )
+    try {
+      await profiles.mutateAsync({ id: company.id, filiere_ids: filiereIds, competence_ids: competenceIds })
+      setNotice('Profils recherchés enregistrés.')
+    } catch (e) {
+      const fields = e instanceof ApiError ? Object.values(e.errors).flat() : []
+      setError(fields[0] ?? (e instanceof ApiError ? e.message : 'Une erreur est survenue.'))
+    }
   }
 
   const group = (legend: string, values: RefValue[], selected: number[], set: (ids: number[]) => void) => (
@@ -81,10 +80,10 @@ export default function ProfilesPanel({ company, onClose }: { company: Company; 
       {group('Filières recherchées', merge(filieres.data, company.filieres), filiereIds, setFiliereIds)}
       {group('Compétences recherchées', merge(competences.data, company.competences), competenceIds, setCompetenceIds)}
       <div className="flex gap-2">
-        <button type="button" onClick={save} disabled={profiles.isPending} className="rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white disabled:opacity-60">
+        <button type="button" onClick={() => void run(save)} disabled={busy} className="rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white disabled:opacity-60">
           {profiles.isPending ? 'Enregistrement…' : 'Enregistrer les profils'}
         </button>
-        <button type="button" onClick={onClose} className="rounded-xl border border-slate-300 px-4 py-2 font-semibold">
+        <button type="button" onClick={onClose} disabled={profiles.isPending} className="rounded-xl border border-slate-300 px-4 py-2 font-semibold disabled:opacity-50">
           Fermer
         </button>
       </div>

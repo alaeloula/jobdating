@@ -14,17 +14,22 @@ import {
   PublicShell,
 } from '../passwords/components'
 import { buttonClass, errorMessage, newPasswordSchema, type NewPasswordForm } from '../passwords/form'
-import { useLinkToken } from '../passwords/useLinkToken'
+import { useLinkToken, type LinkToken } from '../passwords/useLinkToken'
 
 /**
  * Nouveau mot de passe (AUTH-03, lien de 60 min à usage unique). Toutes les sessions du compte
  * sont fermées ; retour à l'écran de connexion (pas de connexion automatique).
  */
 export default function ResetPasswordPage() {
+  const link = useLinkToken('/password/reset/check')
+  // Nouveau lien ouvert sur la page déjà affichée : formulaire vide, sans message de l'ancien (T-49, E-03).
+  return <ResetPasswordForm key={link.id} link={link} />
+}
+
+function ResetPasswordForm({ link }: { link: LinkToken }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { data: currentUser } = useMe()
-  const link = useLinkToken('/password/reset/check')
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
 
@@ -37,11 +42,11 @@ export default function ResetPasswordPage() {
   } = useForm<NewPasswordForm>({ resolver: zodResolver(newPasswordSchema) })
 
   const onSubmit = handleSubmit(async (values) => {
-    if (!link.token) return
+    const token = link.token
+    if (!token) return
     setSubmitError(null)
     setPending(true)
     try {
-      const token = link.token
       // Changement de session à la file (contre-revue 2 du code T-62, constat 1).
       const response = await sessionTransition(async () => {
         if (currentUser) await logoutOtherAccount(queryClient)
@@ -56,13 +61,15 @@ export default function ResetPasswordPage() {
         clearClientSession(queryClient, null, true)
         return reply
       })
+      // Succès tardif d'un ancien lien : la session est à jour, le nouveau formulaire et son lien restent (revue T-49, constat 2).
+      if (!link.isCurrent(link.id)) return
       link.clear()
       reset()
       const state: LoginLocationState = { notice: response.message }
       navigate('/login', { replace: true, state })
     } catch (error) {
       if (error instanceof ApiError && error.status === 410) {
-        link.invalidate()
+        link.invalidate(token)
       } else if (error instanceof ApiError && Object.keys(error.errors).length > 0) {
         for (const field of ['password', 'password_confirmation'] as const) {
           const message = error.errors[field]?.[0]

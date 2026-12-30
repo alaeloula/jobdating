@@ -41,8 +41,6 @@ class EvaluationResource extends JsonResource
             // Choix unique (T-65) ; `is_other` décide de l'affichage du texte, le libellé reste administrable.
             'opportunity' => $e->opportunity === null ? null : $item($e->opportunity) + ['is_other' => $e->opportunity->isOther()],
             'opportunity_other' => $e->opportunity_other,
-            // COMPATIBILITÉ d'une grille ouverte avant T-65 (plan § 2.5) : 0 ou 1 élément ; retiré par T-49.
-            'opportunities' => $e->opportunity === null ? [] : [$item($e->opportunity)],
             'strengths' => $tags(EvaluationTagType::Strength),
             'improvements' => $tags(EvaluationTagType::Improvement),
             'followup_requested' => $e->followup_requested,

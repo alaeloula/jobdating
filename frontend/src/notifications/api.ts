@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteD
 import { formatMoment } from '../agreements/api'
 import type { RoleName } from '../auth/types'
 import { apiRequest } from '../lib/api'
+import { moroccoFormat } from '../lib/moroccoTime'
 
 /** Notifications internes (NOTIF-01, T-41 ; DECISIONS 16/12 et 22/12) : le serveur applique toutes les règles. */
 export const TITLE_MAX = 120
@@ -199,7 +200,7 @@ export function restoreFocus(used: Element | null, target: HTMLElement | null | 
 
 export const people = (count: number) => `${count} ${count > 1 ? 'personnes' : 'personne'}`
 
-const dayOf = new Intl.DateTimeFormat('fr-CA', { timeZone: 'Africa/Casablanca', year: 'numeric', month: '2-digit', day: '2-digit' })
+const dayOf = moroccoFormat('fr-CA', { year: 'numeric', month: '2-digit', day: '2-digit' })
 
 /** « à 11:20 » aujourd'hui, sinon « le 25/12/2026 à 11:20 » (heure du Maroc). */
 export const sentAt = (iso: string) => formatMoment(iso, dayOf.format(new Date()))

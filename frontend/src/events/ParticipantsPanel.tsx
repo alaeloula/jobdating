@@ -13,6 +13,9 @@ import {
   type Participant,
   type ParticipantFilter,
 } from './api'
+import { CARD_TABLE } from '../lib/cardTable'
+import InlineConfirm from '../lib/InlineConfirm'
+import { revealMessage } from '../lib/reveal'
 
 const button = 'min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50'
 
@@ -20,7 +23,7 @@ const button = 'min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm
  * Entreprises participantes d'un événement (ADM-07, maquette admin-03, sans l'import par fichier).
  * Le retrait n'est proposé qu'à une entreprise sans passage (RG-PAR-04).
  */
-export default function ParticipantsPanel({ onReset }: { onReset: (company: Pick<Participant, 'id' | 'name'>, eventId: number) => void }) {
+export default function ParticipantsPanel({ onReset, resetDisabled = false }: { onReset: (company: Pick<Participant, 'id' | 'name'>, eventId: number) => void; resetDisabled?: boolean }) {
   const events = useEvents()
   const refresh = useRefreshEvents()
   const [chosenId, setChosenId] = useState<number | null>(null)
@@ -167,12 +170,12 @@ export default function ParticipantsPanel({ onReset }: { onReset: (company: Pick
 
       {readOnly && <p className="rounded-lg border border-slate-300 bg-slate-50 px-4 py-2 text-slate-700">Événement archivé : lecture seule.</p>}
       {notice && (
-        <p role="status" className="rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-green-800">
+        <p key={notice} ref={revealMessage} tabIndex={-1} role="status" className="rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-green-800">
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-red-800">
+        <p key={error} ref={revealMessage} tabIndex={-1} role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-red-800">
           {error}
         </p>
       )}
@@ -218,22 +221,21 @@ export default function ParticipantsPanel({ onReset }: { onReset: (company: Pick
       )}
 
       {confirming && (
-        <div role="alertdialog" aria-label="Confirmer le retrait" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
-          <p>Retirer {confirming.name} de {event.full_name} ? Son compte est conservé.</p>
-          <div className="mt-3 flex gap-2">
-            <button type="button" disabled={busy} onClick={() => remove(confirming)} className="rounded-lg bg-amber-600 px-3 py-2 font-semibold text-white disabled:opacity-50">
-              Confirmer le retrait
-            </button>
-            <button type="button" className={button} onClick={() => setConfirming(null)}>
-              Annuler
-            </button>
-          </div>
-        </div>
+        <InlineConfirm
+          key={confirming.id}
+          label="Confirmer le retrait"
+          confirmLabel="Confirmer le retrait"
+          disabled={busy}
+          onConfirm={() => remove(confirming)}
+          onCancel={() => setConfirming(null)}
+        >
+          Retirer {confirming.name} de {event.full_name} ? Son compte est conservé.
+        </InlineConfirm>
       )}
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-slate-600">
+      <div className={CARD_TABLE.box}>
+        <table className={CARD_TABLE.table}>
+          <thead className={CARD_TABLE.head}>
             <tr>
               <th className="px-4 py-3">Entreprise</th>
               <th className="px-4 py-3">Emplacement</th>
@@ -241,17 +243,17 @@ export default function ParticipantsPanel({ onReset }: { onReset: (company: Pick
               <th className="px-4 py-3">Actions</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className={CARD_TABLE.body}>
             {participants.isPending && (
-              <tr>
-                <td colSpan={4} className="px-4 py-6 text-slate-600">
+              <tr className={CARD_TABLE.row}>
+                <td colSpan={4} className="px-4 py-6 text-slate-600 max-md:block max-md:p-0">
                   Chargement…
                 </td>
               </tr>
             )}
             {participants.isError && (
-              <tr>
-                <td colSpan={4} className="px-4 py-6">
+              <tr className={CARD_TABLE.row}>
+                <td colSpan={4} className="px-4 py-6 max-md:block max-md:p-0">
                   <p role="alert" className="text-red-800">
                     Les participantes n’ont pas pu être chargées.
                   </p>
@@ -262,21 +264,21 @@ export default function ParticipantsPanel({ onReset }: { onReset: (company: Pick
               </tr>
             )}
             {participants.isSuccess && rows.length === 0 && (
-              <tr>
-                <td colSpan={4} className="px-4 py-6 text-slate-600">
+              <tr className={CARD_TABLE.row}>
+                <td colSpan={4} className="px-4 py-6 text-slate-600 max-md:block max-md:p-0">
                   Aucune entreprise.
                 </td>
               </tr>
             )}
             {!participants.isError &&
               rows.map((c) => (
-                <tr key={c.id} className="border-t border-slate-100 align-top">
-                  <td className="px-4 py-3">
+                <tr key={c.id} className={CARD_TABLE.row}>
+                  <td className={CARD_TABLE.cell}>
                     <p className="font-semibold">{c.name}</p>
                     <p className="text-slate-500">{c.sector ?? 'Secteur non renseigné'}</p>
                     {c.status === 'desactive' && <p className="text-xs font-semibold text-slate-500">Désactivée</p>}
                   </td>
-                  <td className="px-4 py-3">
+                  <td data-label="Emplacement :" className={`${CARD_TABLE.cell} ${editing === c.id ? '' : CARD_TABLE.labelled}`}>
                     {editing === c.id ? (
                       <LocationEditor
                         key={`${event.id}-${c.id}-${c.floor}-${c.table_label}`}
@@ -295,8 +297,8 @@ export default function ParticipantsPanel({ onReset }: { onReset: (company: Pick
                       (placementLabel(c.floor, c.table_label) ?? <span className="text-orange-700">À renseigner</span>)
                     )}
                   </td>
-                  <td className="px-4 py-3 font-mono">{c.username}</td>
-                  <td className="px-4 py-3">
+                  <td data-label="Nom d’utilisateur :" className={`${CARD_TABLE.cell} ${CARD_TABLE.labelled} font-mono`}>{c.username}</td>
+                  <td className={CARD_TABLE.actions}>
                     <div className="flex flex-wrap gap-2">
                       {!readOnly && (
                         <button type="button" className={button} onClick={() => setEditing(editing === c.id ? null : c.id)}>
@@ -304,7 +306,7 @@ export default function ParticipantsPanel({ onReset }: { onReset: (company: Pick
                         </button>
                       )}
                       {c.status === 'actif' && (
-                        <button type="button" className={button} onClick={() => onReset(c, event.id)}>
+                        <button type="button" className={button} disabled={resetDisabled} onClick={() => onReset(c, event.id)}>
                           Réinitialiser le mot de passe
                         </button>
                       )}

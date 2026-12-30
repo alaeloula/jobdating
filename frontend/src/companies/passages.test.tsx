@@ -373,7 +373,7 @@ describe('Menu et écran « Apprenants »', () => {
     const api = mockApi({
       'GET /me/passages/summary': () => json(200, summary()),
       'GET /me/passages/5': () => json(200, { data: { id: 5, status: 'a_evaluer', started_at: T1, ended_at: null, number: 1, can_write: true, learner: { ...learner(5), email: null, school_class: ref(1, 'Classe'), promotion: ref(1, 'Promo'), meetings: 1, competences: [], cv: null }, evaluation: null } }),
-      'PATCH /me/passages/5/evaluation': () => json(200, { data: { outcome: 'retenu', level_technical: null, level_communication: null, level_motivation: null, level_fit: null, comment: null, opportunities: [], strengths: [], improvements: [], followup_requested: false, recruiter: null, updated_at: T1 }, saved_at: T1, replayed: false }),
+      'PATCH /me/passages/5/evaluation': () => json(200, { data: { outcome: 'retenu', level_technical: null, level_communication: null, level_motivation: null, level_fit: null, comment: null, opportunity: null, opportunity_other: null, strengths: [], improvements: [], followup_requested: false, recruiter: null, updated_at: T1 }, saved_at: T1, replayed: false }),
       'GET /me/evaluation-options': () => json(200, { data: { opportunities: [], strengths: [], improvements: [], recruiters: [], last_recruiter_id: null } }),
     })
     renderAt({ pathname: '/entreprise/entretien/5', state: { listUrl: '/entreprise/passages' } })

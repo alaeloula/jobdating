@@ -5,8 +5,9 @@ import { cvFileName } from '../cv/pdf'
 import { ApiError } from '../lib/api'
 import { eventLearnerKey, useEventLearner, type EventLearnerSheet } from './learnersApi'
 import { AlertGlyph, Avatar, CalendarGlyph, CapGlyph, CheckGlyph, CopyGlyph, EmptyState, FileGlyph, MailGlyph, PinGlyph, SparkGlyph, UsersGlyph } from './ui'
+import { moroccoFormat } from '../lib/moroccoTime'
 
-const DATE = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'Africa/Casablanca' })
+const DATE = moroccoFormat('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' })
 
 export type SheetLayout = 'dialog' | 'page'
 

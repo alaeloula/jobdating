@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useBlocker, useLocation, useNavigate, useParams } from 'react-router'
 import { CvCard } from '../companies/CompanyLearnerSheet'
 import EvaluationGrid from '../companies/EvaluationGrid'
-import { EMPTY_LABELS, evaluationOptionsKey, labelsOf, mergeLabels, saveEvaluation, useEvaluationOptions, valuesOf, type SavedLabels } from '../companies/evaluationApi'
+import { EMPTY_LABELS, evaluationOptionsKey, labelsOf, mergeLabels, saveEvaluation, useEvaluationOptions, valuesOf, type EvaluationOptions, type SavedLabels } from '../companies/evaluationApi'
 import { ActionButton, LeaveDialog, MoreActions } from '../companies/interviewParts'
 import { useEvaluationAutosave, type FlushResult, type Versions } from '../companies/useEvaluationAutosave'
 import { cancelPassage, finishPassage, hhmm, invalidateAfterPassage, invalidatePassageLists, listUrlFrom, passageKey, usePassage, type Passage } from '../companies/passagesApi'
@@ -371,6 +371,26 @@ function Body({
       }
     })
   }
+  /**
+   * Recruteur choisi sur cet écran (T-49, E-16). `reads` : nombre de lectures réussies des options quand le serveur
+   * l'a confirmé. Dès la lecture réussie suivante, quelle que soit son origine, la préférence du serveur l'emporte :
+   * elle peut venir d'un choix plus récent fait ailleurs (revue T-49, constat 1).
+   */
+  const recentRecruiter = useRef<{ id: number; reads: number | null } | null>(null)
+  /** Options en cours de relecture ou connues comme dépassées : leur « dernier recruteur » n'est jamais proposé. */
+  const suggestRecruiter = () => {
+    const state = queryClient.getQueryState<EvaluationOptions>(evaluationOptionsKey)
+    const recent = recentRecruiter.current
+    if (recent && (recent.reads === null || (state?.dataUpdateCount ?? 0) <= recent.reads)) return recent.id
+    const fresh = state?.fetchStatus === 'idle' && state.status === 'success' && !state.isInvalidated
+    return fresh ? (state.data?.last_recruiter_id ?? null) : null
+  }
+  /**
+   * Relit les options. Toute lecture déjà partie est d'abord abandonnée : `invalidateQueries` garderait la toute
+   * première, dont la réponse serait plus ancienne que ce choix (contre-revue T-49, constat 1).
+   */
+  const rereadOptions = () =>
+    void queryClient.cancelQueries({ queryKey: evaluationOptionsKey }).then(() => queryClient.invalidateQueries({ queryKey: evaluationOptionsKey }))
   const autosaveRef = useRef<ReturnType<typeof useEvaluationAutosave> | null>(null)
   const autosave = useEvaluationAutosave({
     save: (saveId, changes) => saveEvaluation(p.id, saveId, changes, l.id),
@@ -386,17 +406,22 @@ function Body({
       setLabels((book) => mergeLabels(book, labelsOf(evaluation)))
       // Recruteur choisi et confirmé : le dernier recruteur a pu changer côté serveur (décision 13). Les options
       // sont RELUES (contre-revue 1, constat 2) plutôt que déduites de la réponse, qui peut être plus ancienne
-      // qu'une préférence déjà relue ou rejouée (`replayed`) (contre-revue 2, constat 2). Fenêtre de la
-      // relecture : E-16.
+      // qu'une préférence déjà relue ou rejouée (`replayed`) (contre-revue 2, constat 2). Le choix fait ici reste
+      // proposé jusqu'à une relecture RÉUSSIE (T-49, E-16).
       const chosen = sent.recruiter_id ?? null
-      if (chosen !== null && evaluation?.recruiter?.id === chosen) void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })
+      if (chosen !== null && evaluation?.recruiter?.id === chosen) {
+        const recent = recentRecruiter.current
+        if (recent?.id === chosen && recent.reads === null) recent.reads = queryClient.getQueryState(evaluationOptionsKey)?.dataUpdateCount ?? 0
+        rereadOptions()
+      }
       queryClient.setQueryData<Passage>(passageKey(p.id), (old) => (old ? { ...old, evaluation } : old))
       onSaveAccepted()
       // « Mes passages » et résumé (T-33) : suite envisagée affichée dans la liste. La grille n'en dépend pas.
       invalidatePassageLists(queryClient)
     },
     onRejected: (since) => {
-      void queryClient.invalidateQueries({ queryKey: evaluationOptionsKey })
+      recentRecruiter.current = null
+      rereadOptions()
       reread(since)
     },
     // « Autre » reconnue par le serveur (`is_other`), d'après le carnet des libellés (options comprises).
@@ -615,8 +640,8 @@ function Body({
             </div>
           </div>
 
-          <div ref={container} className="lg:flex lg:h-[calc(100vh-11.5rem)] lg:min-h-[32rem] lg:gap-0" style={{ ['--cv' as string]: `${cvWidth}%` }}>
-            <div className={`relative min-w-0 lg:block lg:h-full lg:w-[var(--cv)] lg:shrink-0 lg:overflow-y-auto lg:pr-2 ${mobileView === 'cv' ? 'block' : 'hidden'}`}>
+          <div ref={container} className="lg:flex lg:gap-0 colonnes:h-[calc(100vh-11.5rem)] colonnes:min-h-[32rem]" style={{ ['--cv' as string]: `${cvWidth}%` }}>
+            <div className={`relative min-w-0 lg:block lg:w-[var(--cv)] lg:shrink-0 lg:pr-2 colonnes:h-full colonnes:overflow-y-auto ${mobileView === 'cv' ? 'block' : 'hidden'}`}>
               <CvCard learner={l} onOutdated={() => void queryClient.invalidateQueries({ queryKey: passageKey(p.id) })} />
             </div>
             <div
@@ -636,7 +661,7 @@ function Body({
             >
               <span className="h-12 w-1 rounded-full bg-slate-300 transition group-hover:bg-indigo-400 group-focus-visible:bg-indigo-600" />
             </div>
-            <div className={`relative min-w-0 flex-1 space-y-3 lg:block lg:h-full lg:overflow-y-auto lg:pl-2 ${mobileView === 'grille' ? 'block' : 'hidden'}`}>
+            <div className={`relative min-w-0 flex-1 space-y-3 lg:block lg:pl-2 colonnes:h-full colonnes:overflow-y-auto ${mobileView === 'grille' ? 'block' : 'hidden'}`}>
               <EvaluationGrid
                 values={values}
                 errors={editable ? autosave.errors : {}}
@@ -648,7 +673,11 @@ function Body({
                 savedRecruiter={p.evaluation?.recruiter ?? null}
                 status={autosave.status}
                 disabled={!editable || pending || autosave.status === 'closed'}
-                set={autosave.set}
+                set={(field, value) => {
+                  if (field === 'recruiter_id' && value !== null) recentRecruiter.current = { id: value as number, reads: null }
+                  autosave.set(field, value)
+                }}
+                suggestRecruiter={suggestRecruiter}
                 setComment={autosave.setComment}
                 setOther={autosave.setOther}
                 resync={editable ? autosave.resync : null}
@@ -659,7 +688,7 @@ function Body({
               {writable && (
                 // Au-dessus de la navigation du téléphone ; dès que le menu est à gauche (tablette), dans la colonne.
                 // Écran très bas (clavier du téléphone ouvert, téléphone couché) : à sa place dans la page, pour laisser voir le champ.
-                <div className="fixed inset-x-0 bottom-16 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur max-md:in-data-clavier:static max-md:[@media(max-height:500px)]:static md:sticky md:bottom-0 md:rounded-2xl md:border md:shadow-sm">
+                <div className="fixed inset-x-0 bottom-16 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur max-md:in-data-clavier:static max-md:[@media(max-height:500px)]:static md:in-data-clavier:[@media(max-height:500px)]:static md:sticky md:bottom-0 md:rounded-2xl md:border md:shadow-sm">
                   {confirming ? (
                     <div
                       role="alertdialog"

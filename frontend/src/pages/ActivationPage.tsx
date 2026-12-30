@@ -15,17 +15,22 @@ import {
   PublicShell,
 } from '../passwords/components'
 import { buttonClass, errorMessage, newPasswordSchema, type NewPasswordForm } from '../passwords/form'
-import { useLinkToken } from '../passwords/useLinkToken'
+import { useLinkToken, type LinkToken } from '../passwords/useLinkToken'
 
 /**
  * Activer mon compte (AUTH-02) : comptes CME, Direction et administrateur. Le lien (48 h, usage
  * unique) permet de choisir son mot de passe puis ouvre la session (connexion automatique).
  */
 export default function ActivationPage() {
+  const link = useLinkToken('/activation/check')
+  // Nouveau lien ouvert sur la page déjà affichée : formulaire vide, sans message de l'ancien (T-49, E-03).
+  return <ActivationForm key={link.id} link={link} />
+}
+
+function ActivationForm({ link }: { link: LinkToken }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { data: currentUser } = useMe()
-  const link = useLinkToken('/activation/check')
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
 
@@ -38,11 +43,11 @@ export default function ActivationPage() {
   } = useForm<NewPasswordForm>({ resolver: zodResolver(newPasswordSchema) })
 
   const onSubmit = handleSubmit(async (values) => {
-    if (!link.token) return
+    const token = link.token
+    if (!token) return
     setSubmitError(null)
     setPending(true)
     try {
-      const token = link.token
       // Changement de session à la file, jusqu'à l'identité installée (contre-revue 2 du code T-62, constat 1).
       const user = await sessionTransition(async () => {
         // Décision B : un autre compte connecté ici est d'abord déconnecté (le serveur le fait aussi).
@@ -58,12 +63,14 @@ export default function ActivationPage() {
         clearClientSession(queryClient, response.data, false)
         return response.data
       })
+      // Succès tardif d'un ancien lien : la session est à jour, le nouveau formulaire et son lien restent (revue T-49, constat 2).
+      if (!link.isCurrent(link.id)) return
       link.clear()
       reset()
       navigate(user.home, { replace: true })
     } catch (error) {
       if (error instanceof ApiError && error.status === 410) {
-        link.invalidate()
+        link.invalidate(token)
       } else if (error instanceof ApiError && Object.keys(error.errors).length > 0) {
         // Erreur récupérable : le lien reste en mémoire pour corriger et réessayer.
         for (const field of ['password', 'password_confirmation'] as const) {
