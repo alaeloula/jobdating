@@ -333,7 +333,7 @@ function Body({
       )}
 
       {editable && (
-        <div className="fixed inset-x-0 bottom-0 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur max-md:in-data-clavier:static max-md:[@media(max-height:500px)]:static md:sticky md:bottom-0 md:rounded-2xl md:border md:shadow-sm">
+        <div className="fixed inset-x-0 bottom-0 z-20 space-y-2 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur max-md:in-data-clavier:static max-md:[@media(max-height:500px)]:static md:in-data-clavier:[@media(max-height:500px)]:static md:sticky md:bottom-0 md:rounded-2xl md:border md:shadow-sm">
           {confirming ? (
             <div
               role="alertdialog"

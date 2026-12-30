@@ -2162,6 +2162,178 @@ describe('Opportunité à choix unique (T-65)', () => {
     expect(api.patches().slice(before).some((p) => p.recruiter_id === 32)).toBe(false)
   })
 
+  // T-49, E-16 : relecture des options retenue, l'ancien dernier recruteur (31) est encore en mémoire.
+  it('interrupteur coupé puis rallumé PENDANT la relecture des options : le recruteur qui vient d’être choisi est reproposé', async () => {
+    const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }))
+    renderAt()
+    await screen.findByRole('radio', { name: /Second Fictif/ })
+    const base = globalThis.fetch
+    const late: (() => void)[] = []
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/me/evaluation-options') ? new Promise<Response>((r) => late.push(() => r(base(input, init) as never))) : base(input, init),
+    )
+    fireEvent.click(screen.getByRole('radio', { name: /Second Fictif/ }))
+    await waitFor(() => expect(late).toHaveLength(1))
+    expect(cachedLast()).toBe(31)
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested).toBe(false))
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: /Second Fictif/ })).toBeChecked()
+    await waitFor(() => expect(srv.state.recruiter?.id).toBe(32))
+    expect(api.patches().some((p) => p.recruiter_id === 31)).toBe(false)
+    await act(async () => late.forEach((send) => send()))
+    await waitFor(() => expect(cachedLast()).toBe(32))
+  })
+
+  it('interrupteur rallumé avant même la confirmation du choix : l’ancien recruteur n’est jamais reproposé', async () => {
+    const held = deferred()
+    const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }), held)
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: /Second Fictif/ }))
+    await waitFor(() => expect(srv.held?.recruiter?.id).toBe(32))
+    fireEvent.click(followupSwitch())
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: /Second Fictif/ })).toBeChecked()
+    await act(async () => held.resolve(json(200, { data: srv.held, saved_at: 'x', replayed: false })))
+    await waitFor(() => expect(cachedLast()).toBe(32))
+    expect(api.patches().some((p) => p.recruiter_id === 31)).toBe(false)
+    expect(screen.getByRole('radio', { name: /Second Fictif/ })).toBeChecked()
+  })
+
+  it('toute première lecture des options lente, B choisi et confirmé avant elle : l’ancienne réponse C ne compte plus (contre-revue T-49, constat 1)', async () => {
+    const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: B }))
+    const base = globalThis.fetch
+    let late: (r: Response) => void = () => undefined
+    let reads = 0
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/me/evaluation-options') || (reads += 1) > 1) return base(input, init)
+      return new Promise<Response>((r) => (late = r))
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: 'Recruteur non précisé' }))
+    await waitFor(() => expect(srv.state.recruiter).toBeNull())
+    fireEvent.click(screen.getByRole('radio', { name: /Second Fictif/ }))
+    await waitFor(() => expect(srv.state.recruiter?.id).toBe(32))
+    await waitFor(() => expect(reads).toBe(2))
+    // Réponse partie avant le choix de B : elle donne encore C.
+    await act(async () => {
+      late(json(200, { data: { ...OPTIONS, recruiters: [OPTIONS.recruiters[0], B, C], last_recruiter_id: 33 } }))
+      await new Promise((r) => setTimeout(r, 30))
+    })
+    expect(cachedLast()).toBe(32)
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested).toBe(false))
+    const before = api.patches().length
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: /Second Fictif/ })).toBeChecked()
+    await waitFor(() => expect(srv.state.recruiter?.id).toBe(32))
+    expect(api.patches().slice(before).some((p) => p.recruiter_id === 33)).toBe(false)
+  })
+
+  it('relecture des options en cours sans choix fait ici : aucun recruteur présélectionné', async () => {
+    const { srv } = recruiterServer(evaluation())
+    renderAt()
+    await screen.findByRole('switch', { name: 'Je souhaite revoir cet apprenant' })
+    await waitFor(() => expect(cachedLast()).toBe(31))
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('/me/evaluation-options') ? new Promise<Response>(() => undefined) : base(input, init)))
+    act(() => void lastClient.invalidateQueries({ queryKey: ['evaluation-options'] }))
+    await waitFor(() => expect(lastClient.isFetching({ queryKey: ['evaluation-options'] })).toBe(1))
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: 'Recruteur non précisé' })).toBeChecked()
+    await waitFor(() => expect(srv.state.followup_requested).toBe(true))
+    expect(srv.state.recruiter).toBeNull()
+  })
+
+  it('relecture des options en échec après le choix : le recruteur qui vient d’être choisi reste proposé', async () => {
+    const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }))
+    renderAt()
+    await screen.findByRole('radio', { name: /Second Fictif/ })
+    const base = globalThis.fetch
+    let failures = 0
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/me/evaluation-options')) return base(input, init)
+      failures += 1
+      return Promise.resolve(json(503, { message: 'x' }))
+    })
+    fireEvent.click(screen.getByRole('radio', { name: /Second Fictif/ }))
+    await waitFor(() => expect(failures).toBeGreaterThan(0))
+    await waitFor(() => expect(lastClient.isFetching({ queryKey: ['evaluation-options'] })).toBe(0))
+    expect(cachedLast()).toBe(31)
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested).toBe(false))
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: /Second Fictif/ })).toBeChecked()
+    await waitFor(() => expect(srv.state.recruiter?.id).toBe(32))
+    expect(api.patches().some((p) => p.recruiter_id === 31)).toBe(false)
+  })
+
+  it('choix B enregistré, relecture en échec, puis « Recharger les choix » rapporte C choisi ailleurs : C est proposé (revue T-49, constat 1)', async () => {
+    const { api, srv } = recruiterServer(evaluation({ followup_requested: true, recruiter: OPTIONS.recruiters[0] }))
+    renderAt()
+    await screen.findByRole('radio', { name: /Second Fictif/ })
+    const base = globalThis.fetch
+    let broken = true
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      broken && String(input).endsWith('/me/evaluation-options') ? Promise.resolve(json(503, { message: 'x' })) : base(input, init),
+    )
+    fireEvent.click(screen.getByRole('radio', { name: /Second Fictif/ }))
+    const reload = await screen.findByRole('button', { name: 'Recharger les choix' })
+    expect(srv.state.recruiter?.id).toBe(32)
+    // Un autre recruteur choisit C sur un autre passage, puis la relecture demandée réussit.
+    srv.last = 33
+    broken = false
+    fireEvent.click(reload)
+    await waitFor(() => expect(cachedLast()).toBe(33))
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(srv.state.followup_requested).toBe(false))
+    const before = api.patches().length
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: /Troisième Fictif/ })).toBeChecked()
+    await waitFor(() => expect(srv.state.recruiter?.id).toBe(33))
+    expect(api.patches().slice(before).some((p) => p.recruiter_id === 32)).toBe(false)
+  })
+
+  it('options connues comme dépassées (relecture en échec, sans choix fait ici) : aucun recruteur présélectionné', async () => {
+    const { srv } = recruiterServer(evaluation())
+    renderAt()
+    await screen.findByRole('switch', { name: 'Je souhaite revoir cet apprenant' })
+    await waitFor(() => expect(cachedLast()).toBe(31))
+    const base = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (String(input).endsWith('/me/evaluation-options') ? Promise.resolve(json(503, { message: 'x' })) : base(input, init)))
+    await act(async () => lastClient.invalidateQueries({ queryKey: ['evaluation-options'] }))
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: 'Recruteur non précisé' })).toBeChecked()
+    await waitFor(() => expect(srv.state.followup_requested).toBe(true))
+    expect(srv.state.recruiter).toBeNull()
+  })
+
+  it('choix refusé par le serveur (recruteur désactivé) : le dernier recruteur valable est de nouveau proposé', async () => {
+    let crew = [OPTIONS.recruiters[0], B]
+    let state = evaluation({ followup_requested: true })
+    mockApi({
+      'GET /me/evaluation-options': () => json(200, { data: { ...OPTIONS, recruiters: crew, last_recruiter_id: 31 } }),
+      'GET /me/passages/7': () => json(200, { data: passage({ evaluation: state }) }),
+      'PATCH /me/passages/7/evaluation': (body) => {
+        if (body?.recruiter_id === 32) {
+          crew = [OPTIONS.recruiters[0]]
+          return json(422, { message: 'Refus.', errors: { recruiter_id: ['Recruteur désactivé.'] } })
+        }
+        state = applyBody(state, body ?? {})
+        return json(200, { data: state, saved_at: 'x', replayed: false })
+      },
+    })
+    renderAt()
+    fireEvent.click(await screen.findByRole('radio', { name: /Second Fictif/ }))
+    await waitFor(() => expect(screen.queryByRole('radio', { name: /Second Fictif/ })).not.toBeInTheDocument())
+    await waitFor(() => expect(lastClient.isFetching()).toBe(0))
+    fireEvent.click(followupSwitch())
+    await waitFor(() => expect(state.followup_requested).toBe(false))
+    fireEvent.click(followupSwitch())
+    expect(screen.getByRole('radio', { name: /Recruteur Fictif/ })).toBeChecked()
+    await waitFor(() => expect(state.recruiter?.id).toBe(31))
+  })
+
   /** Lot « effacement + étiquette » refusé sur l'étiquette pendant qu'on revient à la suite ou à l'interrupteur. */
   function refusedLot(start: Evaluation, routes: Record<string, Handler> = {}) {
     const first = deferred()

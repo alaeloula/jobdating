@@ -67,6 +67,8 @@ export interface GridProps {
   readOnly?: boolean
   set: <K extends GridField>(field: K, value: GridValues[K]) => void
   setComment: (text: string) => void
+  /** Recruteur proposé quand « Je souhaite revoir cet apprenant » est activé ; sans elle, le dernier recruteur des options. */
+  suggestRecruiter?: () => number | null
   /** Faux pour l'administrateur (T-43) : il choisit un recruteur existant, sans en ajouter. */
   canAddRecruiter?: boolean
   /** Texte de l'opportunité « Autre » (T-65). */
@@ -180,7 +182,7 @@ export default function EvaluationGrid(props: GridProps) {
   return (
     <div ref={root} role="group" aria-label="Grille d’évaluation (tous les champs sont facultatifs)" className="space-y-3">
       {/* Fixe sous les onglets « CV | Évaluation » du téléphone, en haut de la colonne sur ordinateur. */}
-      <div ref={decision} className="sticky top-[calc(var(--haut-visible,0px)+3.25rem)] z-10 bg-slate-100 pb-1 in-data-clavier:top-(--haut-visible) lg:top-0">
+      <div ref={decision} className="sticky top-[calc(var(--haut-visible,0px)+3.25rem)] z-10 bg-slate-100 pb-1 in-data-clavier:top-(--haut-visible) lg:top-[var(--haut-colonne,var(--haut-visible,0px))] lg:in-data-clavier:top-[var(--haut-colonne,var(--haut-visible,0px))]">
         <section aria-labelledby="titre-suite" className="rounded-2xl bg-white p-3 shadow-sm ring-1 ring-slate-200 sm:p-4">
           <div className="mb-2 flex items-center justify-between gap-2">
             <h3 id="titre-suite" className="font-bold text-slate-900">
@@ -537,7 +539,7 @@ function LevelBar({ criterion, value, error, onChange }: { criterion: (typeof CR
 
 // ------------------------------------------------------------------ Rubrique 6
 
-function Followup({ values, errors, options, set, disabled, savedRecruiter, readOnly, canAddRecruiter = true }: GridProps) {
+function Followup({ values, errors, options, set, disabled, savedRecruiter, readOnly, suggestRecruiter, canAddRecruiter = true }: GridProps) {
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
   // Recruteurs connus de l'écran (quatrième vérification T-31, constat 3) : créés, doublons rendus,
@@ -577,9 +579,8 @@ function Followup({ values, errors, options, set, disabled, savedRecruiter, read
     const next = !values.followup_requested
     set('followup_requested', next)
     // Dernier recruteur choisi proposé à l'activation (décision 13).
-    if (next && values.recruiter_id === null && options?.last_recruiter_id && recruiters.some((r) => r.id === options.last_recruiter_id)) {
-      set('recruiter_id', options.last_recruiter_id)
-    }
+    const suggested = suggestRecruiter ? suggestRecruiter() : (options?.last_recruiter_id ?? null)
+    if (next && values.recruiter_id === null && suggested !== null && recruiters.some((r) => r.id === suggested)) set('recruiter_id', suggested)
   }
 
   return (
