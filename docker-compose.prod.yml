@@ -53,6 +53,9 @@ services:
   php:
     <<: *php
     command: ["php-fpm"]
+    # Pendant le démarrage (caches Laravel), le premier processus du conteneur ignorerait le signal d'arrêt et
+    # Docker attendrait tout le délai : un processus init (tini) le transmet toujours (T-49, E-31).
+    init: true
     stop_signal: SIGQUIT
     stop_grace_period: 60s
     healthcheck:
@@ -66,6 +69,7 @@ services:
   worker-default:
     <<: *php
     command: ["php", "artisan", "queue:work", "database", "--queue=default", "--tries=3", "--max-time=3600"]
+    init: true
     # SIGTERM : le worker finit la tâche en cours, puis s'arrête (l'image fpm définit SIGQUIT par défaut).
     stop_signal: SIGTERM
     stop_grace_period: 2m
@@ -75,6 +79,7 @@ services:
     <<: *php
     # Délai de la tâche 600 s, relivraison après 900 s (config/queue.php, T-13).
     command: ["php", "artisan", "queue:work", "database-imports", "--queue=imports", "--timeout=660"]
+    init: true
     stop_signal: SIGTERM
     stop_grace_period: 11m
     mem_limit: 384m
