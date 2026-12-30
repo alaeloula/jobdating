@@ -173,6 +173,8 @@ export async function apiRequest<T>(path: string, options: ApiRequestOptions = {
     })
   } catch (error) {
     if (signal?.aborted) throw error
+    // Panne d'une requête de la session précédente : pas une panne du compte courant (revue T-49, constat 3).
+    if (epoch !== sessionEpoch) throw staleSessionError()
     throw new ApiError(0, NETWORK_ERROR_MESSAGE, { code: 'network_error' })
   }
 

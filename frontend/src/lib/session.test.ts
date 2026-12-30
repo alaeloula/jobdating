@@ -4,8 +4,9 @@ import { createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router'
 import { ApiEventsListener } from '../auth/guards'
-import { meQueryKey, useLogin } from '../auth/queries'
+import { meQueryKey, useLogin, useMe } from '../auth/queries'
 import { clearClientSession } from '../auth/session'
+import type { CurrentUser } from '../auth/types'
 import { fetchCvPdf } from '../cv/pdf'
 import { downloadExport } from '../exports/download'
 import { ApiError, apiRequest, currentSessionEpoch, isStaleSession, onApiEvent } from './api'
@@ -290,5 +291,26 @@ describe('numéro de session', () => {
     expect(queryClient.getQueryData(['stats', '/stats/overview'])).toBeUndefined()
     expect(queryClient.getQueryData(['auth', 'me'])).toBeNull()
     expect(currentSessionEpoch()).toBe(before + 1)
+  })
+
+  it.each([
+    ['ancien compte', () => json(200, { data: { id: 2, first_name: 'Ancien' } })],
+    ['session fermée', () => json(401, { message: 'x', code: 'unauthenticated' })],
+    ['réseau coupé', () => Promise.reject(new TypeError('Failed to fetch')) as unknown as Response],
+  ])('E-01 : première lecture de l’identité arrivée après un changement de compte (%s) → nouveau compte gardé, sans erreur', async (_, late) => {
+    const me = held()
+    vi.stubGlobal('fetch', vi.fn(() => me.promise))
+    const queryClient = new QueryClient()
+    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client: queryClient }, children)
+    const { result } = renderHook(() => useMe(), { wrapper })
+    const next = { id: 1, first_name: 'Nouveau' } as unknown as CurrentUser
+    act(() => clearClientSession(queryClient, next, false))
+    await act(async () => {
+      me.resolve(late())
+      await new Promise((r) => setTimeout(r, 20))
+    })
+    expect(result.current.data).toEqual(next)
+    expect(result.current.isError).toBe(false)
+    expect(result.current.fetchStatus).toBe('idle')
   })
 })
