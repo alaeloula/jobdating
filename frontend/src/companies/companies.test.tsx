@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
@@ -87,6 +87,47 @@ function cacheHas(queryClient: QueryClient, secret: string): boolean {
 }
 
 describe('Entreprises', () => {
+  it.each([
+    ['téléphone', false, 1],
+    ['ordinateur', true, 0],
+  ])('%s : le formulaire ouvert sous la liste est amené à l’écran seulement sur une colonne (T-49, E-04)', async (_, wide, times) => {
+    const scroll = vi.fn()
+    vi.stubGlobal('matchMedia', () => ({ matches: wide, addEventListener: () => undefined, removeEventListener: () => undefined }))
+    Element.prototype.scrollIntoView = scroll
+    mockApi(ADMIN, [company(4, 'Beta'), company(5, 'Gamma')], () => undefined)
+    renderAt('/entreprises')
+    const edit = await screen.findAllByRole('button', { name: 'Modifier' })
+    fireEvent.click(edit[0])
+    expect(await screen.findByDisplayValue('Beta')).toBeInTheDocument()
+    expect(scroll).toHaveBeenCalledTimes(times)
+    // Une colonne : le focus entre dans le formulaire, Tab ne repart pas de la liste (revue T-49, constat 5).
+    const focused = document.activeElement as HTMLElement
+    expect(focused !== document.body && focused.contains(screen.getByDisplayValue('Beta'))).toBe(!wide)
+    fireEvent.click(edit[1])
+    expect(await screen.findByDisplayValue('Gamma')).toBeInTheDocument()
+    expect(scroll).toHaveBeenCalledTimes(times * 2)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Désactiver' })[0])
+    expect(await screen.findByRole('alertdialog', { name: 'Confirmation' })).toBeInTheDocument()
+    expect(scroll).toHaveBeenCalledTimes(times * 3)
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it('confirmation : focus sur « Annuler », puis rendu au bouton ; après l’action, focus sur le message (revue T-49, constat 5)', async () => {
+    mockApi(ADMIN, [company(4, 'Beta'), company(5, 'Gamma')], (call) => (call.url === '/api/v1/companies/5/deactivate' ? json(200, { data: company(5, 'Gamma') }) : undefined))
+    renderAt('/entreprises')
+    const trigger = (await screen.findAllByRole('button', { name: 'Désactiver' }))[1]
+    trigger.focus()
+    fireEvent.click(trigger)
+    const cancel = within(await screen.findByRole('alertdialog', { name: 'Confirmation' })).getByRole('button', { name: 'Annuler' })
+    expect(cancel).toHaveFocus()
+    fireEvent.click(cancel)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    fireEvent.click(trigger)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmer' }))
+    expect(await screen.findByText(/^Gamma désactivée/)).toHaveFocus()
+  })
+
   it('crée une entreprise : nom d’utilisateur proposé, fiche affichée une fois, impression confirmée, rien dans le cache', async () => {
     const created = company(9, 'Acme Maroc', { username: 'acme-maroc' })
     const calls = mockApi(ADMIN, [], (call) => {
@@ -143,6 +184,124 @@ describe('Entreprises', () => {
   })
 
   // Revue Codex T-11, constat 2 : une nouvelle fiche ne reprend pas l'état de la précédente.
+  it('réinitialisation tardive de A pendant la modification de B : la fiche de A s’affiche, la saisie et le focus de B restent (contre-revue T-49, constat 2)', async () => {
+    let finish: (r: Response) => void = () => undefined
+    const scroll = vi.fn()
+    mockApi(ADMIN, [company(4, 'Beta'), company(5, 'Gamma')], (call) =>
+      call.url === '/api/v1/companies/4/reset-password' ? (new Promise<Response>((r) => (finish = r)) as unknown as Response) : undefined,
+    )
+    renderAt('/entreprises')
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Modifier' }))[1])
+    const name = await screen.findByDisplayValue('Gamma')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Réinitialiser le mot de passe' })[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmer' }))
+    expect(await screen.findByText('Réinitialisation du mot de passe de Beta…')).toBeInTheDocument()
+    // Une seule opération à la fois : la saisie continue, l'envoi attend la fin de la réinitialisation.
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled()
+    name.focus()
+    fireEvent.change(name, { target: { value: 'Gamma renommée' } })
+    Element.prototype.scrollIntoView = scroll
+    await act(async () => finish(json(200, { data: company(4, 'Beta'), credentials: { username: 'beta', password: PASSWORD, version: 2 } })))
+    expect(await screen.findByText(PASSWORD)).toBeInTheDocument()
+    expect(screen.getByText(/^Mot de passe de Beta réinitialisé/)).toBeInTheDocument()
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(screen.getByDisplayValue('Gamma renommée')).toBe(name)
+    expect(name).toHaveFocus()
+    expect(scroll).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeEnabled()
+    expect(screen.queryByText('Réinitialisation du mot de passe de Beta…')).not.toBeInTheDocument()
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  /** Commandes de la page qui ouvrent un formulaire ou lancent une opération. */
+  const COMMANDS = ['Nouvelle entreprise', 'Modifier', 'Profils recherchés', 'Réinitialiser le mot de passe', 'Désactiver', 'Réactiver']
+  const commands = () => COMMANDS.flatMap((label) => screen.getAllByRole('button', { name: label }))
+  const LIST = [company(4, 'Beta'), company(5, 'Gamma'), company(6, 'Delta', { status: 'desactive' })]
+
+  it.each([
+    ['création', 'Nouvelle entreprise', /^\/api\/v1\/companies$/, 'Créer l’entreprise', 'Nom de l’entreprise'],
+    ['modification', 'Modifier', /^\/api\/v1\/companies\/4$/, 'Enregistrer', 'Nom de l’entreprise'],
+    ['profils recherchés', 'Profils recherchés', /\/companies\/4\/profiles$/, 'Enregistrer les profils', 'JAVA – Java'],
+  ])('%s en cours : aucune autre opération possible, un seul envoi, le refus reste visible (contre-revue 2 T-49, constats 2 et 5)', async (_, open, url, submit, field) => {
+    let finish: (r: Response) => void = () => undefined
+    let sent = 0
+    mockApi(ADMIN, LIST, (call) => {
+      if (call.method === 'GET' || !url.test(call.url)) return undefined
+      sent += 1
+      return new Promise<Response>((r) => (finish = r)) as unknown as Response
+    })
+    renderAt('/entreprises')
+    await screen.findAllByRole('button', { name: 'Modifier' })
+    fireEvent.click(screen.getAllByRole('button', { name: open })[0])
+    const input = await screen.findByLabelText(field)
+    // Une confirmation déjà ouverte ne contourne pas la règle.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Désactiver' })[1])
+    fireEvent.click(screen.getByRole('button', { name: submit }))
+    await waitFor(() => expect(sent).toBe(1))
+    commands().forEach((b) => expect(b).toBeDisabled())
+    expect(screen.getByRole('button', { name: 'Confirmer' })).toBeDisabled()
+    if (field === 'JAVA – Java') expect(screen.getByRole('button', { name: 'Fermer' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrement…' }))
+    const form = input.closest('form')
+    if (form) fireEvent.submit(form)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(sent).toBe(1)
+
+    await act(async () => finish(json(422, { message: 'Données invalides.', errors: { name: ['Ce nom est refusé.'] } })))
+    expect(await screen.findByText('Ce nom est refusé.')).toBeInTheDocument()
+    expect(screen.getByLabelText(field)).toBe(input)
+    commands().forEach((b) => expect(b).toBeEnabled())
+    expect(screen.getByRole('button', { name: submit })).toBeEnabled()
+  })
+
+  it.each([
+    ['Réinitialiser le mot de passe', 'Réinitialisation du mot de passe de Beta…', 409],
+    ['Désactiver', 'Désactivation de Beta…', 409],
+  ])('« %s » en cours : aucune autre opération possible, puis tout redevient disponible (contre-revue 2 T-49, constat 1)', async (label, text, status) => {
+    let finish: (r: Response) => void = () => undefined
+    const calls = mockApi(ADMIN, LIST, (call) => (call.method === 'POST' ? (new Promise<Response>((r) => (finish = r)) as unknown as Response) : undefined))
+    renderAt('/entreprises')
+    fireEvent.click((await screen.findAllByRole('button', { name: label }))[0])
+    const confirm = screen.getByRole('button', { name: 'Confirmer' })
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    commands().forEach((b) => expect(b).toBeDisabled())
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1))
+    await act(async () => finish(json(status, { message: 'Refus du serveur.' })))
+    expect(await screen.findByText('Refus du serveur.')).toBeInTheDocument()
+    commands().forEach((b) => expect(b).toBeEnabled())
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+  })
+
+  it.each([
+    ['création', 201],
+    ['réinitialisation', 200],
+  ])('%s : la fiche s’affiche sans attendre la liste, et reste après « Nouvelle entreprise » (contre-revue 2 T-49, constats 1 et 3)', async (kind, status) => {
+    let written = false
+    mockApi(ADMIN, LIST, (call) => {
+      if (call.method === 'POST') {
+        written = true
+        return json(status, { data: company(4, 'Beta'), credentials: { username: 'beta', password: PASSWORD, version: 2, url: 'x' } })
+      }
+      // La liste relue après l'écriture ne répond jamais.
+      return written && /^\/api\/v1\/companies(\?|$)/.test(call.url) ? (new Promise<Response>(() => undefined) as unknown as Response) : undefined
+    })
+    renderAt('/entreprises')
+    if (kind === 'création') {
+      fireEvent.click(await screen.findByRole('button', { name: 'Nouvelle entreprise' }))
+      fireEvent.submit((await screen.findByLabelText('Nom de l’entreprise')).closest('form') as HTMLFormElement)
+    } else {
+      fireEvent.click((await screen.findAllByRole('button', { name: 'Réinitialiser le mot de passe' }))[0])
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmer' }))
+    }
+    expect(await screen.findByTestId('sheet-password')).toHaveTextContent(PASSWORD)
+    expect(screen.queryByLabelText('Nom de l’entreprise')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Nouvelle entreprise' }))
+    expect(await screen.findByLabelText('Nom de l’entreprise')).toBeInTheDocument()
+    expect(screen.getByTestId('sheet-password')).toHaveTextContent(PASSWORD)
+  })
+
   it('deux réinitialisations sans fermer la fiche : la nouvelle fiche est à confirmer', async () => {
     let version = 1
     mockApi(ADMIN, [company(4, 'Beta')], (call) => {

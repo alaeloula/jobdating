@@ -4,8 +4,12 @@ import { useMe } from '../auth/queries'
 import ParticipantsPanel from '../events/ParticipantsPanel'
 import { useRefreshEvents } from '../events/api'
 import { ApiError } from '../lib/api'
+import { CARD_TABLE } from '../lib/cardTable'
+import InlineConfirm from '../lib/InlineConfirm'
+import { revealMessage, revealPanel } from '../lib/reveal'
 import CompanyForm from '../companies/CompanyForm'
 import CredentialsSheet from '../companies/CredentialsSheet'
+import { useOneAtATime } from '../companies/useOneAtATime'
 import ProfilesPanel from '../companies/ProfilesPanel'
 import { resetCompanyPassword, useCompanies, useCompanyMutations, type Company, type CompanyFilters, type Credentials } from '../companies/api'
 import { CompanyAvatar, ProfileBadges } from '../companies/CompanyBadges'
@@ -15,7 +19,9 @@ const COMPANIES_MANAGE = 'companies.manage'
 const PARTICIPANTS_MANAGE = 'participants.manage'
 const button = 'min-h-9 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold hover:bg-slate-50 disabled:opacity-50'
 
-type Panel ={ kind: 'new' } | { kind: 'edit'; company: Company } | { kind: 'profiles'; company: Company } | null
+type Panel = { kind: 'new' } | { kind: 'edit'; company: Company } | { kind: 'profiles'; company: Company } | null
+/** Un formulaire par clé : la même clé garde la saisie. */
+const panelKey = (panel: NonNullable<Panel>) => (panel.kind === 'new' ? 'new' : `${panel.kind}-${panel.company.id}`)
 type Pending = { kind: 'reset' | 'deactivate'; company: Pick<Company, 'id' | 'name'>; eventId?: number } | null
 
 /**
@@ -44,6 +50,7 @@ function CompaniesManagement() {
   const { action, refresh } = useCompanyMutations()
   const [panel, setPanel] = useState<Panel>(null)
   const [pending, setPending] = useState<Pending>(null)
+  const { busy, label: busyLabel, run } = useOneAtATime()
   const [sheet, setSheet] = useState<{ company: Company; credentials: Credentials } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,21 +64,29 @@ function CompaniesManagement() {
     setError(e instanceof ApiError ? e.message : 'Une erreur est survenue. Réessayez dans quelques instants.')
   }
 
-  const confirm = async () => {
-    if (!pending) return
-    const { kind, company, eventId } = pending
+  const confirm = async ({ kind, company, eventId }: NonNullable<Pending>) => {
     setPending(null)
     try {
       if (kind === 'reset') {
         const reset = await resetCompanyPassword(company.id, eventId)
-        setPanel(null)
+        // Un formulaire ouvert reste, avec sa saisie : la fiche s'affiche dessous, sans attendre la liste.
         setSheet({ company: reset.data, credentials: reset.credentials })
-        await refresh()
-        if (canParticipants) await refreshEvents()
+        say(`Mot de passe de ${reset.data.name} réinitialisé. Imprimez sa fiche de connexion.`)
+        void refresh()
+        if (canParticipants) void refreshEvents()
       } else {
         await action.mutateAsync({ id: company.id, name: 'deactivate' })
         say(`${company.name} désactivée : ses recruteurs sont déconnectés.`)
       }
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  const reactivate = async (company: Company) => {
+    try {
+      await action.mutateAsync({ id: company.id, name: 'reactivate' })
+      say(`${company.name} réactivée.`)
     } catch (e) {
       fail(e)
     }
@@ -94,11 +109,10 @@ function CompaniesManagement() {
             </Link>
             <button
               type="button"
-              onClick={() => {
-                setSheet(null)
-                setPanel({ kind: 'new' })
-              }}
-              className="rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white hover:bg-indigo-700"
+              disabled={busy}
+              // Une fiche affichée reste : son mot de passe ne serait plus jamais montré (contre-revue 2 T-49, constat 1).
+              onClick={() => setPanel({ kind: 'new' })}
+              className="rounded-xl bg-indigo-600 px-4 py-2 font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
             >
               Nouvelle entreprise
             </button>
@@ -107,31 +121,33 @@ function CompaniesManagement() {
       </div>
 
       {notice && (
-        <p role="status" className="rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-green-800">
+        <p key={notice} ref={revealMessage} tabIndex={-1} role="status" className="rounded-lg border border-green-300 bg-green-50 px-4 py-2 text-green-800">
           {notice}
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-red-800">
+        <p key={error} ref={revealMessage} tabIndex={-1} role="alert" className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-red-800">
           {error}
         </p>
       )}
+      {busyLabel && (
+        <p role="status" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-slate-700">
+          {busyLabel}
+        </p>
+      )}
       {pending && (
-        <div role="alertdialog" aria-label="Confirmation" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
-          <p>
-            {pending.kind === 'reset'
-              ? `Réinitialiser le mot de passe de ${pending.company.name} ? Une nouvelle fiche sera à imprimer ; l’ancien mot de passe ne fonctionnera plus et ses recruteurs seront déconnectés.`
-              : `Désactiver ${pending.company.name} ? Ses recruteurs ne pourront plus se connecter.`}
-          </p>
-          <div className="mt-3 flex gap-2">
-            <button type="button" onClick={() => void confirm()} className="rounded-lg bg-amber-600 px-3 py-2 font-semibold text-white">
-              Confirmer
-            </button>
-            <button type="button" onClick={() => setPending(null)} className={button}>
-              Annuler
-            </button>
-          </div>
-        </div>
+        <InlineConfirm
+          key={`${pending.kind}-${pending.company.id}`}
+          label="Confirmation"
+          confirmLabel="Confirmer"
+          disabled={busy}
+          onConfirm={() => void run(() => confirm(pending), pending.kind === 'reset' ? `Réinitialisation du mot de passe de ${pending.company.name}…` : `Désactivation de ${pending.company.name}…`)}
+          onCancel={() => setPending(null)}
+        >
+          {pending.kind === 'reset'
+            ? `Réinitialiser le mot de passe de ${pending.company.name} ? Une nouvelle fiche sera à imprimer ; l’ancien mot de passe ne fonctionnera plus et ses recruteurs seront déconnectés.`
+            : `Désactiver ${pending.company.name} ? Ses recruteurs ne pourront plus se connecter.`}
+        </InlineConfirm>
       )}
 
       {canParticipants && (
@@ -150,8 +166,8 @@ function CompaniesManagement() {
       )}
 
       {/* Colonne de droite seulement quand un formulaire ou une fiche est ouvert : la liste prend sinon toute la largeur. */}
-      <div className={`grid gap-4 ${panel || sheet ? 'lg:grid-cols-[minmax(0,1fr)_24rem]' : ''}`}>
-        {showParticipants && <ParticipantsPanel onReset={(company, eventId) => setPending({ kind: 'reset', company, eventId })} />}
+      <div className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${panel || sheet ? 'lg:grid-cols-[minmax(0,1fr)_24rem]' : ''}`}>
+        {showParticipants && <ParticipantsPanel resetDisabled={busy} onReset={(company, eventId) => setPending({ kind: 'reset', company, eventId })} />}
         <section className={`space-y-3 ${showParticipants ? 'hidden' : ''}`}>
           <div className="flex flex-wrap gap-2">
             <input
@@ -181,9 +197,9 @@ function CompaniesManagement() {
             ))}
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-slate-600">
+          <div className={CARD_TABLE.box}>
+            <table className={CARD_TABLE.table}>
+              <thead className={CARD_TABLE.head}>
                 <tr>
                   <th className="px-4 py-3">Entreprise</th>
                   <th className="px-4 py-3">Nom d’utilisateur</th>
@@ -193,17 +209,17 @@ function CompaniesManagement() {
                   </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className={CARD_TABLE.body}>
                 {companies.isPending && (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-slate-500">
+                  <tr className={CARD_TABLE.row}>
+                    <td colSpan={4} className="px-4 py-6 text-slate-500 max-md:block max-md:p-0">
                       Chargement…
                     </td>
                   </tr>
                 )}
                 {companies.isError && !companies.data && (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6">
+                  <tr className={CARD_TABLE.row}>
+                    <td colSpan={4} className="px-4 py-6 max-md:block max-md:p-0">
                       <p role="alert" className="text-red-800">
                         La liste des entreprises n’a pas pu être chargée.
                       </p>
@@ -214,15 +230,15 @@ function CompaniesManagement() {
                   </tr>
                 )}
                 {companies.isSuccess && rows.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-slate-500">
+                  <tr className={CARD_TABLE.row}>
+                    <td colSpan={4} className="px-4 py-6 text-slate-500 max-md:block max-md:p-0">
                       Aucune entreprise.
                     </td>
                   </tr>
                 )}
                 {rows.map((c) => (
-                  <tr key={c.id} className="border-t border-slate-100 align-top">
-                    <td className="px-4 py-3">
+                  <tr key={c.id} className={CARD_TABLE.row}>
+                    <td className={CARD_TABLE.cell}>
                       <div className="flex items-start gap-3">
                         <CompanyAvatar company={c} />
                         <div className="min-w-0">
@@ -233,24 +249,24 @@ function CompaniesManagement() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono">{c.username}</td>
-                    <td className="px-4 py-3">{c.credentials_printed ? 'Imprimée' : <span className="text-orange-700">Non imprimée</span>}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap justify-end gap-2">
+                    <td data-label="Nom d’utilisateur :" className={`${CARD_TABLE.cell} ${CARD_TABLE.labelled} font-mono`}>{c.username}</td>
+                    <td data-label="Fiche :" className={`${CARD_TABLE.cell} ${CARD_TABLE.labelled}`}>{c.credentials_printed ? 'Imprimée' : <span className="text-orange-700">Non imprimée</span>}</td>
+                    <td className={CARD_TABLE.actions}>
+                      <div className="flex flex-wrap gap-2 md:justify-end">
                         {canManage && (
-                          <button type="button" className={button} onClick={() => setPanel({ kind: 'edit', company: c })}>
+                          <button type="button" className={button} disabled={busy} onClick={() => setPanel({ kind: 'edit', company: c })}>
                             Modifier
                           </button>
                         )}
-                        <button type="button" className={button} onClick={() => setPanel({ kind: 'profiles', company: c })}>
+                        <button type="button" className={button} disabled={busy} onClick={() => setPanel({ kind: 'profiles', company: c })}>
                           Profils recherchés
                         </button>
                         {canManage && c.status === 'actif' && (
                           <>
-                            <button type="button" className={button} onClick={() => setPending({ kind: 'reset', company: c })}>
+                            <button type="button" className={button} disabled={busy} onClick={() => setPending({ kind: 'reset', company: c })}>
                               Réinitialiser le mot de passe
                             </button>
-                            <button type="button" className={button} onClick={() => setPending({ kind: 'deactivate', company: c })}>
+                            <button type="button" className={button} disabled={busy} onClick={() => setPending({ kind: 'deactivate', company: c })}>
                               Désactiver
                             </button>
                           </>
@@ -259,7 +275,8 @@ function CompaniesManagement() {
                           <button
                             type="button"
                             className={button}
-                            onClick={() => action.mutate({ id: c.id, name: 'reactivate' }, { onSuccess: () => say(`${c.name} réactivée.`), onError: fail })}
+                            disabled={busy}
+                            onClick={() => void run(() => reactivate(c), `Réactivation de ${c.name}…`)}
                           >
                             Réactiver
                           </button>
@@ -287,42 +304,56 @@ function CompaniesManagement() {
           )}
         </section>
 
+        {/*
+          Sous la liste sur téléphone : amené à l'écran à chaque ouverture, sinon « Modifier » semble sans effet.
+          Deux blocs séparés, formulaire en premier : une fiche qui arrive ne le recrée pas et ne le décale pas.
+        */}
         <div className="space-y-4">
+          {panel && (
+            <div key={panelKey(panel)} ref={revealPanel} tabIndex={-1} className="scroll-mt-20 outline-none">
+              {panel.kind === 'new' && (
+                <CompanyForm
+                  company={null}
+                  busy={busy}
+                  run={run}
+                  onCreated={(company, credentials) => {
+                    setPanel(null)
+                    setSheet({ company, credentials })
+                    if (canParticipants) void refreshEvents()
+                    say(`Entreprise ${company.name} créée. Imprimez sa fiche de connexion.`)
+                  }}
+                  onDone={say}
+                />
+              )}
+              {panel.kind === 'edit' && (
+                <CompanyForm
+                  key={panel.company.id}
+                  company={panel.company}
+                  busy={busy}
+                  run={run}
+                  onCreated={() => undefined}
+                  onDone={(text) => {
+                    setPanel(null)
+                    say(text)
+                  }}
+                />
+              )}
+              {panel.kind === 'profiles' && <ProfilesPanel key={panel.company.id} company={panel.company} busy={busy} run={run} onClose={() => setPanel(null)} />}
+            </div>
+          )}
           {sheet && (
-            <CredentialsSheet
-              // Une nouvelle version des identifiants repart d'un état vierge (revue Codex T-11, constat 2).
-              key={`${sheet.company.id}-${sheet.credentials.version}`}
-              companyId={sheet.company.id}
-              companyName={sheet.company.name}
-              credentials={sheet.credentials}
-              onPrinted={() => void (canParticipants ? refreshEvents() : refresh())}
-              onClose={() => setSheet(null)}
-            />
+            <div key={`fiche-${sheet.company.id}-${sheet.credentials.version}`} ref={revealPanel} tabIndex={-1} className="scroll-mt-20 outline-none">
+              <CredentialsSheet
+                // Une nouvelle version des identifiants repart d'un état vierge (revue Codex T-11, constat 2).
+                key={`${sheet.company.id}-${sheet.credentials.version}`}
+                companyId={sheet.company.id}
+                companyName={sheet.company.name}
+                credentials={sheet.credentials}
+                onPrinted={() => void (canParticipants ? refreshEvents() : refresh())}
+                onClose={() => setSheet(null)}
+              />
+            </div>
           )}
-          {panel?.kind === 'new' && (
-            <CompanyForm
-              company={null}
-              onCreated={(company, credentials) => {
-                setPanel(null)
-                setSheet({ company, credentials })
-                if (canParticipants) void refreshEvents()
-                say(`Entreprise ${company.name} créée. Imprimez sa fiche de connexion.`)
-              }}
-              onDone={say}
-            />
-          )}
-          {panel?.kind === 'edit' && (
-            <CompanyForm
-              key={panel.company.id}
-              company={panel.company}
-              onCreated={() => undefined}
-              onDone={(text) => {
-                setPanel(null)
-                say(text)
-              }}
-            />
-          )}
-          {panel?.kind === 'profiles' && <ProfilesPanel key={panel.company.id} company={panel.company} onClose={() => setPanel(null)} />}
         </div>
       </div>
     </div>

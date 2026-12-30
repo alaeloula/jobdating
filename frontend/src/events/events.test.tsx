@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
@@ -231,6 +231,22 @@ describe('Entreprises participantes', () => {
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual(['/api/v1/events/1/companies/1'])
   })
 
+  it('confirmation du retrait : focus sur « Annuler », puis rendu au bouton ; après le retrait, focus sur le message (revue T-49, constat 5)', async () => {
+    participantsApi([participant(1, 'Alpha'), participant(3, 'Delta')], (call) => (call.method === 'DELETE' ? new Response(null, { status: 204 }) : undefined))
+    renderAt('/entreprises')
+    const trigger = (await screen.findAllByRole('button', { name: 'Retirer' }))[1]
+    trigger.focus()
+    fireEvent.click(trigger)
+    const cancel = within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Annuler' })
+    expect(cancel).toHaveFocus()
+    fireEvent.click(cancel)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }))
+    expect(await screen.findByText('Delta est retirée de l’événement.')).toHaveFocus()
+  })
+
   it('ajout en masse : rapport des ajouts', async () => {
     const calls = participantsApi([], (call) => {
       if (call.url === '/api/v1/events/1/available-companies') return json(200, { data: [{ id: 7, name: 'Gamma', sector: null }] })
@@ -342,6 +358,22 @@ describe('Entreprises participantes', () => {
     expect(screen.getByLabelText(/Delta/)).toBeChecked()
     expect(screen.getByRole('button', { name: 'Ajouter 1 entreprise(s)' })).toBeEnabled()
     expect(screen.queryByText(/1 entreprise\(s\) ajoutée/)).not.toBeInTheDocument()
+  })
+
+  it('réinitialisation en cours depuis l’événement : les autres attendent (contre-revue 2 T-49, constat 1)', async () => {
+    let finish: (r: Response) => void = () => undefined
+    participantsApi([participant(1, 'Alpha'), participant(2, 'Beta')], (call) =>
+      call.url === '/api/v1/companies/1/reset-password' ? (new Promise<Response>((r) => (finish = r)) as unknown as Response) : undefined,
+    )
+    renderAt('/entreprises')
+    const resets = await screen.findAllByRole('button', { name: 'Réinitialiser le mot de passe' })
+    fireEvent.click(resets[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer' }))
+    expect(await screen.findByText('Réinitialisation du mot de passe de Alpha…')).toBeInTheDocument()
+    resets.forEach((b) => expect(b).toBeDisabled())
+    await act(async () => finish(json(409, { message: 'Refus du serveur.' })))
+    expect(await screen.findByText('Refus du serveur.')).toBeInTheDocument()
+    resets.forEach((b) => expect(b).toBeEnabled())
   })
 
   it('réinitialisation depuis l’événement : la fiche reçoit cet événement', async () => {

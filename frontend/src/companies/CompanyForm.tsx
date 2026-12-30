@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import { useEventOptions } from '../events/api'
 import { useReferentialOptions } from '../referentials/api'
 import { ApiError } from '../lib/api'
+import type { RunOne } from './useOneAtATime'
 import { createCompany, removeLogo, replaceLogo, suggestUsername, useCompanyMutations, type Company, type Credentials } from './api'
 
 const input = 'mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2'
@@ -14,13 +15,18 @@ type Errors = Record<string, string[]>
  * (RG-ENTR-03) : le courant est présélectionné ; étage et table restent facultatifs.
  * À la création, le nom d'utilisateur est proposé à partir du nom et reste modifiable ; le
  * mot de passe est généré par le serveur et renvoyé une seule fois (onCreated).
+ * Les écritures passent par `run` : une seule à la fois sur la page (`busy`).
  */
 export default function CompanyForm({
   company,
+  busy,
+  run,
   onCreated,
   onDone,
 }: {
   company: Company | null
+  busy: boolean
+  run: RunOne
   onCreated: (company: Company, credentials: Credentials) => void
   onDone: (message: string) => void
 }) {
@@ -72,8 +78,7 @@ export default function CompanyForm({
     contact_email: values.contact_email.trim() || null,
   })
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
+  const submit = async () => {
     setErrors({})
     setMessage(null)
     setPending(true)
@@ -85,8 +90,9 @@ export default function CompanyForm({
         })
         if (logo) form.append('logo', logo)
         const created = await createCompany(form)
-        await refresh()
+        // Mot de passe renvoyé une seule fois : affiché sans attendre la liste (contre-revue 2 T-49, constat 3).
         onCreated(created.data, created.credentials)
+        void refresh()
       } else {
         await update.mutateAsync({ id: company.id, body: fields() })
         if (logo) await replaceLogo(company.id, logo)
@@ -97,6 +103,16 @@ export default function CompanyForm({
       fail(e)
     } finally {
       setPending(false)
+    }
+  }
+
+  const dropLogo = async (id: number) => {
+    try {
+      await removeLogo(id)
+      await refresh()
+      onDone('Logo supprimé.')
+    } catch (e) {
+      fail(e)
     }
   }
 
@@ -133,7 +149,14 @@ export default function CompanyForm({
           {message}
         </p>
       )}
-      <form onSubmit={(e) => void submit(e)} noValidate className="mt-4 space-y-4">
+      <form
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault()
+          void run(submit)
+        }}
+        noValidate
+        className="mt-4 space-y-4"
+      >
         {text('name', 'Nom de l’entreprise')}
         {!company && (
           <div>
@@ -222,8 +245,9 @@ export default function CompanyForm({
           {company?.has_logo && (
             <button
               type="button"
-              className="mt-2 text-sm font-semibold text-red-700 underline"
-              onClick={() => void removeLogo(company.id).then(() => refresh()).then(() => onDone('Logo supprimé.')).catch(fail)}
+              disabled={busy}
+              className="mt-2 text-sm font-semibold text-red-700 underline disabled:opacity-50"
+              onClick={() => void run(() => dropLogo(company.id))}
             >
               Supprimer le logo actuel
             </button>
@@ -236,7 +260,7 @@ export default function CompanyForm({
             <p className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-600">Mot de passe : généré automatiquement à la validation.</p>
           </>
         )}
-        <button type="submit" disabled={pending || (!company && noEvent)} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-bold text-white hover:bg-indigo-700 disabled:opacity-60">
+        <button type="submit" disabled={busy || (!company && noEvent)} className="w-full rounded-xl bg-indigo-600 px-4 py-3 font-bold text-white hover:bg-indigo-700 disabled:opacity-60">
           {pending ? 'Enregistrement…' : company ? 'Enregistrer' : 'Créer l’entreprise'}
         </button>
       </form>
