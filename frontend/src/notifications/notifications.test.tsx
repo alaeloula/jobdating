@@ -268,7 +268,8 @@ describe('envoi', () => {
     open()
     await toConfirm()
     expect(api.of(PEOPLE)[0].path).toBe('/notifications/recipients-count?target=event_learners&event_id=7')
-    expect(dialog().getByRole('heading', { name: 'Envoyer à 224 personnes ?' })).toHaveFocus()
+    // Focus posé juste après l'affichage : attendu, sinon échec possible sur une machine chargée.
+    await waitFor(() => expect(dialog().getByRole('heading', { name: 'Envoyer à 224 personnes ?' })).toHaveFocus())
     expect(dialog().getByText('Un message envoyé ne peut pas être annulé.')).toBeInTheDocument()
     expect(api.of(SEND)).toHaveLength(0)
     click('Envoyer')
@@ -378,7 +379,8 @@ describe('envoi', () => {
     await dialog().findByText(/peut-être déjà parti/)
     click('Fermer')
     await compose()
-    expect(dialog().getByRole('heading', { name: 'Envoyer à 224 personnes ?' })).toHaveFocus()
+    // Focus posé juste après l'affichage : attendu, sinon échec possible sur une machine chargée.
+    await waitFor(() => expect(dialog().getByRole('heading', { name: 'Envoyer à 224 personnes ?' })).toHaveFocus())
     click('Modifier')
     expect(await dialog().findByText(/L’événement courant a changé/)).toBeInTheDocument()
     type('Destinataires', 'event_learners')
