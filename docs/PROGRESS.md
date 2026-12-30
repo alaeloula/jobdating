@@ -1680,3 +1680,48 @@ Branche `feature/T-43-regularisation`, base `develop` (`a6f5ca1`). Code écrit s
 - Navigateur (environnement isolé, données fictives) : parcours complet à 375, 820 et 1 280 px, sans débordement ni erreur. Second parcours : réponse perdue puis page rechargée (un seul passage), réponse tardive après avoir quitté le formulaire, annulation incertaine (grille bloquée puis rendue), question de l'entreprise fermée quand l'apprenant change.
 - E2E du parcours entreprise sur téléphone : passé (28/12).
 - Après la reprise de `develop` (cookie CSRF, carbon et commonmark) : tests de connexion et des passages, 725 tests d'écran, types, lint, build, PHPStan et Pint passés.
+
+## 2026-12-29 — T-49 (JD-51) : erreurs connues corrigées avant le JobDating
+
+Branche `fix/T-49-erreurs-connues` (base `develop` `4295ea8`), non commitée. Tri, fiche et plan validés le 29/12. Aucune migration, dépendance, route ni règle de droits modifiée.
+
+**Tri de la liste** : 8 cas corrigés, 5 fermés sans code, 23 laissés (`ERREURS_A_CORRIGER.md`).
+
+**Corrigé**
+- E-30 : un seul module donne toutes les heures du Maroc ; elles restent justes sur un navigateur ancien.
+- E-31 : un conteneur PHP arrêté pendant son démarrage s'arrête tout de suite.
+- E-01 et E-03 : réponse tardive d'un ancien compte ignorée ; nouveau lien reçu par e-mail pris en compte sur une page déjà ouverte.
+- E-16 et E-27 : ancien recruteur jamais présélectionné ; décision visible dans une fenêtre très basse et sur une tablette couchée.
+- E-04 et E-06 : « Entreprises » en cartes sur téléphone ; retour et nouvel essai après une erreur de l'historique des imports.
+- Hors liste, accord du 29/12 : ancien champ `opportunities` retiré de l'évaluation, comme prévu par le plan T-65. Celui de « Mes passages » reste (contrat définitif). Une grille ouverte avant T-65 est toujours refusée à l'enregistrement, avec demande de recharger la page.
+
+**Vérifications**
+- Frontend : 748 tests, types, lint et build passés.
+- Backend : connexion et mots de passe, 94 tests passés ; après le retrait du champ, évaluation et passages (hors groupe lent), 122 tests passés, PHPStan et Pint conformes, 173 tests d'écran relancés.
+- Défauts volontaires côté écran : 19. Deux n'étaient pas détectés (E-16) ; deux tests ajoutés, 19 sur 19 ensuite.
+- Navigateur (données fictives) : « Entreprises » à 375, 820 et 1 280 px sans débordement ; grille à 375, 720, 820, 1 180 et 1 280 px, dont 1 280 × 382 ; page de correction. Clavier de tablette **simulé** : aucun essai sur une vraie tablette.
+- Image de recette avec une base vide temporaire et l'option `init` : une tâche de 12 s se termine avant l'arrêt (aucune tâche perdue) ; `php-fpm` s'arrête proprement en 1 s. L'arrêt pendant le démarrage a été mesuré avec un démarrage simulé : 0,6 s au lieu de 15,7 s.
+- Suite backend complète et E2E du parcours entreprise non lancés.
+
+**Corrections après la revue Codex (29/12, 6 constats, verdict « À reprendre »)**
+- 1 (E-16) : dès qu'une lecture réussie des options suit l'enregistrement du choix, quelle que soit son origine (« Recharger les choix » compris), le dernier recruteur donné par le serveur l'emporte. Options en échec ou dépassées : aucun recruteur présélectionné.
+- 2 (E-03) : le succès tardif d'un ancien lien n'efface plus le formulaire ni le jeton du nouveau ; une vérification interrompue par ce changement de session est refaite.
+- 3 (E-01) : une panne réseau d'une requête de l'ancienne session n'est plus une panne du compte courant.
+- 4 (E-27) : décalage de la colonne retiré quand la fenêtre devient très basse pendant la saisie ; la barre d'actions, qui couvrait alors le commentaire, laisse aussi la place. Décision hors de l'écran quand il ne reste qu'environ 240 px visibles sur une tablette couchée : reportée, E-37.
+- 5 (E-04) : confirmation commune aux deux onglets (`lib/InlineConfirm.tsx`) : focus sur « Annuler », rendu au bouton d'origine, puis au message du résultat. Sur une colonne, le focus entre aussi dans le formulaire ouvert.
+- 6 (E-06) : « Précédent » reste disponible pendant un nouvel essai lent (`lib/HistoryStatus.tsx`, commun aux deux imports).
+- Contrôles : tests ajoutés pour les constats 1, 2, 3, 5 et 6, en échec avant la correction (sauf celui de l'onglet « Participantes », ajouté après) ; constat 4 vérifié au navigateur seulement. 759 tests frontend, types, lint et build passés. 13 défauts volontaires : un n'était pas détecté (focus dans le formulaire), test resserré, 13 sur 13 ensuite. Navigateur (données fictives, clavier simulé) : toutes les tailles précédentes, fenêtre abaissée à 490 px, confirmations au clavier à 375 et 1 280 px. Aucun fichier backend modifié depuis la revue.
+
+**Corrections après la contre-revue Codex n° 1 (29/12, 4 constats, verdict « À reprendre »)**
+- 1 (E-16) : dès qu'un recruteur est confirmé (ou refusé), toute lecture des options déjà partie est abandonnée avant la relecture, même la toute première. Une réponse plus ancienne que le choix ne compte plus.
+- 2 (« Entreprises ») : une réponse tardive ne ferme plus que le formulaire envoyé. Réinitialisation, création ou modification de A terminée pendant la saisie de B : le formulaire de B, sa saisie et le focus restent. La fiche de connexion s'affiche sous le formulaire, avec un nouveau message « Mot de passe de … réinitialisé ». Le cas de la création et de la modification a été trouvé en vérifiant le constat.
+- 3 et 4 : reportés à la demande de l'utilisateur, E-38 et E-39. Le nouveau message règle au passage le focus après une réinitialisation sur ordinateur (constat 3, en partie).
+- Contrôles : 5 tests ajoutés, dont 4 en échec avant la correction (le 5e, reclic sur « Nouvelle entreprise », ajouté après). 6 défauts volontaires, tous détectés. 764 tests frontend, types, lint et build passés. Navigateur à 375 et 1 280 px, données fictives et réponse simulée : saisie et focus gardés ; à 1 280 px, le message ajouté en haut décale le champ de 58 px, accepté. Aucun fichier backend modifié.
+
+**Corrections après la contre-revue Codex n° 2, la dernière (30/12, 6 constats, verdict « À reprendre »)**
+- 1, 2 et 5 (« Entreprises ») : une seule opération à la fois sur la page (`companies/useOneAtATime.ts`). Pendant une création, une modification, un enregistrement des profils, une réinitialisation, une désactivation ou une réactivation, les autres commandes de compte et de formulaire sont désactivées, dans les deux onglets. Les réponses ne se croisent plus, la même entreprise ne peut plus être créée deux fois de cette façon, et un refus s'affiche toujours dans le formulaire envoyé. « Réinitialisation du mot de passe de … » s'affiche pendant l'attente.
+- 1 : « Nouvelle entreprise » n'efface plus la fiche de connexion affichée. Une nouvelle fiche remplace toujours la précédente ; la liste garde « Non imprimée ».
+- 3 : la fiche s'affiche dès la réponse du serveur, sans attendre la liste.
+- 4 et 6 : reportés, E-40 et E-41.
+- Test des notifications « confirmation avec le nombre » : échec ponctuel sous charge, il vérifiait le focus trop tôt (même sujet qu'E-08) ; il attend maintenant le focus, comme le test voisin.
+- Contrôles : 9 tests en échec avant la correction. 10 défauts volontaires : un n'était pas détecté (double envoi), test resserré, 10 sur 10 ensuite. 769 tests frontend, types, lint et build passés. Navigateur à 375 et 1 280 px, base de test isolée, entreprises fictives, réponses retenues : commandes désactivées puis rendues, une seule création, fiche visible avant la liste et gardée. Aucun fichier backend modifié. Suite backend complète (30/12) : 1 190 tests passés. E2E du parcours entreprise (375 px) passé.

@@ -93,3 +93,9 @@ Ordre : T-60, puis T-61 (mêmes filtres et même calcul que les statistiques), p
 | T-51 (JD-37) | Test de charge (224 apprenants, 7 CME, entreprises) | EXI-PERF-05 | J |
 | T-52 (JD-38) | Sauvegarde et restauration testées | EXI-FIA-02 | J |
 | T-53 (JD-39) | Répétition générale | — | J |
+
+## Après le JobDating de janvier 2027 (proposition)
+
+| # | Tâche | Références | Prio |
+|---|---|---|---|
+| T-68 (JD-55) | **Assistant IA de l'administrateur**, lecture seule : 1. bilan automatique sans IA ; 2. essai avec l'offre gratuite de Gemini sur données fictives ; 3. même test avec Claude Haiku 5.5, puis choix de l'IA payante. Chiffres calculés par le serveur, aucun nom d'apprenant envoyé. **À décider** : accord du responsable des données, compte et budget, date | Demande du 29/12, absente du CDC ; RG-STAT-01 à RG-STAT-08, EXI-DATA-01, EXI-DATA-03 | A |
