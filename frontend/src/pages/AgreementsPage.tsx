@@ -1,22 +1,26 @@
-import { useState } from 'react'
-import Workspace, { type Notice } from '../agreements/Workspace'
-import { formatDate, progress, useAgreements, type Agreements } from '../agreements/api'
+import AgreementList from '../agreements/AgreementList'
+import { formatDate, percentOf, rowsOf, useAgreements } from '../agreements/api'
+import FailureMessage from '../agreements/FailureMessage'
 import { primary } from '../agreements/styles'
-import { AlertGlyph, CheckGlyph, EmptyState, HandshakeGlyph } from '../companies/ui'
+import { tickKey, useTicks } from '../agreements/useTicks'
+import { AlertGlyph, EmptyState, HandshakeGlyph } from '../companies/ui'
 import { ApiError } from '../lib/api'
 import { outcomeOf, useAutoRefresh } from '../lib/autoRefresh'
 import UpdatedAt from '../lib/UpdatedAt'
 
 /**
- * Conventions de partenariat (T-66 ; DECISIONS 16/12 et 21/12) : administrateur, CME et Direction. Liste et
- * formulaire côte à côte sur ordinateur ; formulaire par-dessus la liste sur téléphone.
+ * Conventions de partenariat (T-66, T-69 ; DECISIONS 21/12 et 30/12) : administrateur, CME et Direction.
+ * Une case « Convention signée » par entreprise de l'événement.
  */
 export default function AgreementsPage() {
   const query = useAgreements()
   useAutoRefresh({ refresh: async () => outcomeOf([await query.refetch()]), enabled: true })
   const data = query.data
-  // Au niveau de la page : le message reste quand l'événement affiché change.
-  const [notice, setNotice] = useState<Notice | null>(null)
+  const ticks = useTicks()
+  const event = data?.event
+  const rows = data ? rowsOf(data) : []
+  // Même état que les cases : le total change dès le clic.
+  const signed = event ? rows.filter((r) => ticks.pending[tickKey(event.id, r.company.id)] ?? r.agreement !== null).length : 0
 
   return (
     <section className="space-y-5">
@@ -35,8 +39,11 @@ export default function AgreementsPage() {
           </h1>
           <UpdatedAt at={query.dataUpdatedAt} />
         </div>
-        {data?.event && <Progress data={data} />}
+        {data?.event && rows.length > 0 && <Progress signed={signed} total={rows.length} />}
       </header>
+
+      {/* Sans liste affichée, un refus n'a pas de ligne : il reste visible ici. */}
+      {!event && Object.values(ticks.failures).map((f) => <FailureMessage key={f.key} failure={f} eventId={undefined} onClose={() => ticks.dismiss(f.key)} />)}
 
       {query.isPending && (
         <div role="status" aria-label="Chargement…" className="space-y-3">
@@ -66,25 +73,16 @@ export default function AgreementsPage() {
       )}
       {data && !data.event && (
         <EmptyState icon={<HandshakeGlyph className="h-6 w-6" />} title="Aucun événement">
-          <p className="text-sm text-slate-600">Les conventions s’ajoutent une fois l’événement créé par l’administrateur.</p>
+          <p className="text-sm text-slate-600">Les conventions se cochent une fois l’événement créé par l’administrateur.</p>
         </EmptyState>
       )}
-      {notice && (
-        <p role={notice.tone === 'ok' ? 'status' : 'alert'} className={`flex items-center gap-2 rounded-xl px-4 py-3 text-sm ring-1 motion-safe:animate-pop-in ${notice.tone === 'ok' ? 'bg-emerald-50 text-emerald-900 ring-emerald-200' : 'bg-red-50 text-red-800 ring-red-200'}`}>
-          {notice.tone === 'ok' ? <CheckGlyph className="h-4 w-4 shrink-0" /> : <AlertGlyph className="h-4 w-4 shrink-0" />}
-          <span className="min-w-0 [overflow-wrap:anywhere]">
-            {notice.event && notice.event.id !== data?.event?.id && `${notice.event.name} : `}
-            {notice.text}
-          </span>
-        </p>
-      )}
-      {data?.event && <Workspace data={data} event={data.event} setNotice={setNotice} />}
+      {data?.event && <AgreementList event={data.event} rows={rows} today={data.today} ticks={ticks} />}
     </section>
   )
 }
 
-function Progress({ data }: { data: Agreements }) {
-  const { signed, total, percent } = progress(data)
+function Progress({ signed, total }: { signed: number; total: number }) {
+  const percent = percentOf(signed, total)
   const text = `${signed} ${signed > 1 ? 'signées' : 'signée'} sur ${total} ${total > 1 ? 'entreprises' : 'entreprise'}`
   return (
     <div className="w-full sm:w-80 lg:w-[26rem]">
