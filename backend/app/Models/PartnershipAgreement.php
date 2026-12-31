@@ -8,8 +8,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
- * Convention de partenariat signée par une entreprise pour un événement (T-66 ; DECISIONS 16/12 et 21/12).
- * Jamais visible par l'entreprise ni par l'apprenant ; la remarque n'entre jamais dans le journal d'audit.
+ * Convention de partenariat signée par une entreprise pour un événement (T-66 ; DECISIONS 21/12 et 30/12).
+ * Jamais visible par l'entreprise ni par l'apprenant. `remark`, `revision`, `updated_by*` et `corrected_at` :
+ * anciennes saisies (avant T-69), gardées en base, ni lues ni écrites.
  *
  * @property int $id
  * @property int $event_id
@@ -27,8 +28,6 @@ use Illuminate\Support\Carbon;
  */
 class PartnershipAgreement extends Model implements HasAuditLabel
 {
-    public const REMARK_MAX = 500;
-
     protected $guarded = ['*'];
 
     protected function casts(): array

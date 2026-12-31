@@ -13,12 +13,12 @@ use App\Services\Events\EventRuleException;
 use App\Services\FollowUps\FollowUpCommentService;
 use Closure;
 use Illuminate\Database\QueryException;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Conventions de partenariat (T-66 ; DECISIONS 16/12 et 21/12). Rôles et permission vérifiés par les routes.
+ * Conventions de partenariat : une case à cocher par entreprise (T-66, puis T-69 ; DECISIONS 21/12 et 30/12).
+ * Rôles et permission vérifiés par les routes.
  *
  * Écritures : événement courant et non archivé, relu sous verrou ; ordre des verrous : événement, puis convention.
  */
@@ -35,16 +35,22 @@ class PartnershipAgreementService
      */
     public function overview(): array
     {
+        // Une seule vue de la base : signée puis retirée entre deux lectures, une entreprise manquerait dans les deux listes.
+        return DB::transaction(fn (): array => $this->read());
+    }
+
+    /** @return array<string, mixed> */
+    private function read(): array
+    {
         $event = Event::query()->current()->first() ?? Event::query()->orderByDesc('date')->orderByDesc('id')->first();
         if ($event === null) {
-            return ['event' => null, 'today' => Event::today(), 'default_date' => Event::today(), 'companies' => [], 'data' => []];
+            return ['event' => null, 'today' => Event::today(), 'companies' => [], 'data' => []];
         }
 
-        $agreements = PartnershipAgreement::query()->with('company:id,name,logo_path')->where('event_id', $event->id)
-            ->orderByDesc('signed_on')->orderByDesc('id')->get();
+        $agreements = PartnershipAgreement::query()->with('company:id,name,logo_path')->where('event_id', $event->id)->orderBy('id')->get();
         $companies = Company::query()
             ->whereIn('id', EventCompany::query()->where('event_id', $event->id)->select('company_id'))
-            ->orderBy('name')->orderBy('id')->get(['id', 'name']);
+            ->orderBy('name')->orderBy('id')->get(['id', 'name', 'logo_path']);
 
         return [
             'event' => [
@@ -54,11 +60,16 @@ class PartnershipAgreementService
                 'editable' => $event->is_current && ! $event->isArchived(),
             ],
             'today' => Event::today(),
-            // Jour de l'événement une fois arrivé ; avant, aujourd'hui (la date n'est jamais future).
-            'default_date' => min($event->date->toDateString(), Event::today()),
-            'companies' => $companies->map(fn (Company $c) => ['id' => $c->id, 'name' => $c->name])->values()->all(),
+            'companies' => $companies->map(fn (Company $c) => self::company($c))->values()->all(),
+            // Une entreprise retirée depuis garde sa convention : elle n'est alors que dans cette liste.
             'data' => $agreements->map(fn (PartnershipAgreement $a) => self::present($a))->values()->all(),
         ];
+    }
+
+    /** @return array{id: int, name: string, has_logo: bool} rien du compte de l'entreprise */
+    private static function company(Company $company): array
+    {
+        return ['id' => $company->id, 'name' => $company->name, 'has_logo' => $company->logo_path !== null];
     }
 
     /** @return array<string, mixed> */
@@ -66,32 +77,33 @@ class PartnershipAgreementService
     {
         return [
             'id' => $agreement->id,
-            'company' => ['id' => $agreement->company_id, 'name' => $agreement->company->name, 'has_logo' => $agreement->company->logo_path !== null],
-            'signed_on' => $agreement->signed_on->toDateString(),
-            'remark' => $agreement->remark,
-            'revision' => $agreement->revision,
+            'company' => self::company($agreement->company),
             'created_by' => $agreement->created_by_label,
             'created_at' => $agreement->created_at->toIso8601String(),
-            'corrected_by' => $agreement->updated_by_label,
-            'corrected_at' => $agreement->corrected_at?->toIso8601String(),
         ];
     }
 
-    public function create(int $eventId, int $companyId, string $signedOn, ?string $remark, User $actor): PartnershipAgreement
+    /**
+     * Case cochée. Déjà cochée par quelqu'un d'autre (ou premier envoi dont la réponse s'est perdue) : la convention
+     * existante est rendue telle quelle, sans nouvelle ligne d'audit. `wasRecentlyCreated` distingue les deux cas.
+     */
+    public function sign(int $eventId, int $companyId, User $actor): PartnershipAgreement
     {
-        return $this->guarded(fn () => DB::transaction(function () use ($eventId, $companyId, $signedOn, $remark, $actor): PartnershipAgreement {
+        return $this->guarded(fn () => DB::transaction(function () use ($eventId, $companyId, $actor): PartnershipAgreement {
             $event = $this->lockWritable($eventId);
+            // Lecture verrouillante : voit la convention validée pendant l'attente du verrou de l'événement.
+            $existing = PartnershipAgreement::query()->where('event_id', $event->id)->where('company_id', $companyId)->lockForUpdate()->first();
+            if ($existing !== null) {
+                return $existing;
+            }
             if (! EventCompany::query()->where('event_id', $event->id)->where('company_id', $companyId)->exists()) {
                 throw ValidationException::withMessages(['company_id' => 'Cette entreprise ne participe pas à l’événement.']);
             }
-            $this->assertDate($signedOn);
 
             $agreement = PartnershipAgreement::query()->forceCreate([
                 'event_id' => $event->id,
                 'company_id' => $companyId,
-                'signed_on' => $signedOn,
-                'remark' => $remark,
-                'revision' => 1,
+                'signed_on' => Event::today(), // jour où la case est cochée (DECISIONS 30/12)
                 'created_by' => $actor->id,
                 'created_by_label' => FollowUpCommentService::authorLabel($actor),
             ]);
@@ -101,56 +113,22 @@ class PartnershipAgreementService
         }, self::ATTEMPTS));
     }
 
-    public function update(int $id, int $revision, string $signedOn, ?string $remark, User $actor): PartnershipAgreement
+    /** Case décochée. L'identifiant suffit : une convention recochée entre-temps en a un autre et n'est pas touchée. */
+    public function unsign(int $id, User $actor): void
     {
-        return $this->guarded(fn () => DB::transaction(function () use ($id, $revision, $signedOn, $remark, $actor): PartnershipAgreement {
-            [$agreement, $event] = $this->lockAgreement($id, $revision);
-            $this->assertDate($signedOn);
-            $before = $this->snapshot($agreement, $event);
-            $agreement->forceFill(['signed_on' => $signedOn, 'remark' => $remark]);
-            if (! $agreement->isDirty()) {
-                return $agreement; // aucun changement : ni « corrigée », ni audit
-            }
-            $remarkChanged = $agreement->isDirty('remark');
-            $agreement->forceFill([
-                'revision' => $agreement->revision + 1,
-                'updated_by' => $actor->id,
-                'updated_by_label' => FollowUpCommentService::authorLabel($actor),
-                'corrected_at' => now(),
-            ])->save();
-            $this->audit->record(AuditAction::AgreementUpdated, $agreement, $before,
-                $this->snapshot($agreement, $event) + ($remarkChanged ? ['remarque' => 'modifiée'] : []), $actor);
-
-            return $agreement;
-        }, self::ATTEMPTS));
-    }
-
-    public function delete(int $id, int $revision, User $actor): void
-    {
-        $this->guarded(fn () => DB::transaction(function () use ($id, $revision, $actor): void {
-            [$agreement, $event] = $this->lockAgreement($id, $revision);
+        $this->guarded(fn () => DB::transaction(function () use ($id, $actor): void {
+            // L'événement d'une convention ne change jamais : lecture simple, verrou de l'événement, puis de la convention.
+            $event = $this->lockWritable((int) PartnershipAgreement::query()->whereKey($id)->valueOrFail('event_id'));
+            $agreement = PartnershipAgreement::query()->whereKey($id)->lockForUpdate()->firstOrFail();
             $this->audit->record(AuditAction::AgreementDeleted, $agreement, $this->snapshot($agreement, $event), actor: $actor);
             $agreement->delete();
         }, self::ATTEMPTS));
     }
 
-    /** @return array{evenement: string, date_signature: string} jamais la remarque */
+    /** @return array{evenement: string, date_signature: string} jamais l'ancienne remarque */
     private function snapshot(PartnershipAgreement $agreement, Event $event): array
     {
         return ['evenement' => $event->fullName(), 'date_signature' => $agreement->signed_on->toDateString()];
-    }
-
-    /** @return array{PartnershipAgreement, Event} */
-    private function lockAgreement(int $id, int $revision): array
-    {
-        // L'événement d'une convention ne change jamais : lecture simple, verrou de l'événement, puis de la convention.
-        $event = $this->lockWritable((int) PartnershipAgreement::query()->whereKey($id)->valueOrFail('event_id'));
-        $agreement = PartnershipAgreement::query()->whereKey($id)->lockForUpdate()->firstOrFail();
-        if ($agreement->revision !== $revision) {
-            throw new EventRuleException('agreement_changed', 'Cette convention a été modifiée entre-temps : vérifiez la version actuelle.');
-        }
-
-        return [$agreement, $event];
     }
 
     private function lockWritable(int $eventId): Event
@@ -166,13 +144,6 @@ class PartnershipAgreementService
         return $event;
     }
 
-    private function assertDate(string $signedOn): void
-    {
-        if ($signedOn > Event::today()) {
-            throw ValidationException::withMessages(['signed_on' => 'La date de signature ne peut pas être dans le futur.']);
-        }
-    }
-
     /**
      * @template T
      *
@@ -183,11 +154,6 @@ class PartnershipAgreementService
     {
         try {
             return $operation();
-        } catch (UniqueConstraintViolationException $e) {
-            if (str_contains($e->getMessage(), 'partnership_agreements_event_company_unique')) {
-                throw new EventRuleException('agreement_exists', 'Une convention existe déjà pour cette entreprise.');
-            }
-            throw $e;
         } catch (QueryException $e) {
             if (in_array((int) ($e->errorInfo[1] ?? 0), [1213, 1205], true)) {
                 throw EventRuleException::busy();

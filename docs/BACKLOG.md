@@ -99,3 +99,4 @@ Ordre : T-60, puis T-61 (mêmes filtres et même calcul que les statistiques), p
 | # | Tâche | Références | Prio |
 |---|---|---|---|
 | T-68 (JD-55) | **Assistant IA de l'administrateur**, lecture seule : 1. bilan automatique sans IA ; 2. essai avec l'offre gratuite de Gemini sur données fictives ; 3. même test avec Claude Haiku 5.5, puis choix de l'IA payante. Chiffres calculés par le serveur, aucun nom d'apprenant envoyé. **À décider** : accord du responsable des données, compte et budget, date | Demande du 29/12, absente du CDC ; RG-STAT-01 à RG-STAT-08, EXI-DATA-01, EXI-DATA-03 | A |
+| T-69 (JD-56) | **Conventions : une simple case à cocher** par entreprise sur la page « Conventions », avec l'auteur et l'heure ; plus de date ni de remarque à saisir | DECISIONS 30/12 (retour des CME) ; remplace en partie T-66 | J |

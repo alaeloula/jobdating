@@ -1727,3 +1727,41 @@ Branche `fix/T-49-erreurs-connues` (base `develop` `4295ea8`), non commitée. Tr
 - Contrôles : 9 tests en échec avant la correction. 10 défauts volontaires : un n'était pas détecté (double envoi), test resserré, 10 sur 10 ensuite. 769 tests frontend, types, lint et build passés. Navigateur à 375 et 1 280 px, base de test isolée, entreprises fictives, réponses retenues : commandes désactivées puis rendues, une seule création, fiche visible avant la liste et gardée. Aucun fichier backend modifié. Suite backend complète (30/12) : 1 190 tests passés. E2E du parcours entreprise (375 px) passé.
 
 **Sécurité : OpenSpout 5.20.2 (30/12)**. Contrôle `composer audit` de la PR en échec : deux failles publiées le 29/12 (GHSA-7g7f-p94m-g5hm et GHSA-pq3h-25qj-3r5g, gravité moyenne, mémoire épuisée par un fichier Excel piégé). Contrainte `~5.16.1` → `~5.20.2`. 116 tests d'import et d'export, PHPStan et audit passés. Chez nous, ce lecteur ne sert qu'à l'import des apprenants, réservé au personnel autorisé. **À livrer avec la prochaine mise à jour du serveur.**
+
+## 2026-12-30 — T-69 (JD-56) : conventions, une simple case à cocher (PR ouverte, fusion à faire)
+
+- **Demande des CME (30/12)** : une case par entreprise, rien d'autre à saisir. Fiche et décision validées par l'utilisateur, sans attendre la Direction.
+- **Écran « Conventions »** : toutes les entreprises de l'événement, par ordre alphabétique. Cocher enregistre tout de suite et montre qui et quand ; décocher demande une confirmation. Total et recherche gardés. Le formulaire, les brouillons et la correction sont retirés (`AgreementForm`, `Workspace`, `KeptDrafts`, `drafts`). Une entreprise retirée de l'événement garde sa convention, avec une mention.
+- **Plusieurs cases à la suite** : les envois partent l'un après l'autre et la liste est relue à la fin. En cas de refus ou de panne, la liste est relue, la case revient à son état réel et le message nomme l'entreprise.
+- **Serveur** : `POST /conventions` ne demande plus que l'événement et l'entreprise ; date du jour (heure du Maroc) mise par le serveur. Déjà cochée : convention existante rendue (200), sans nouvelle ligne d'audit. Route de correction retirée. Décocher vise l'identifiant affiché, jamais une convention recochée depuis. Droits et permission inchangés.
+- **Données** : aucune migration. Les dates et remarques déjà saisies restent en base, sans être affichées.
+- **Contrôles** : 19 tests backend des conventions passés, dont 4 avec deux connexions simultanées ; 185 tests des droits ; Pint et PHPStan. Frontend : 758 tests, types, lint et build. Défauts volontaires : 6 sur 6 détectés côté serveur, 11 sur 12 côté écran (deux tests ajoutés pour y arriver ; le 12e est une seconde protection contre le double clic, déjà bloqué par l'affichage). Navigateur à 375, 820 et 1 280 px sur la base de test isolée, entreprises fictives : coche, attente, confirmation au clavier, panne réseau, recherche, rechargement ; aucun débordement.
+
+**Corrections après la revue Codex (30/12, 7 constats, verdict « À reprendre »)**
+- 1 : la file des envois vit hors de la page (`agreements/useTicks.ts`), pour une session. Si on quitte la page puis qu'on y revient, la case montre « Enregistrement… » et refuse un second envoi ; un refus reçu entre-temps est affiché au retour. Après un changement de compte, rien de l'ancien compte n'est affiché ni envoyé.
+- 2 : non corrigé, accord de l'utilisateur, noté E-42. **À l'installation, demander de recharger la page.**
+- 3 : le serveur lit l'événement, les conventions et les entreprises dans une seule vue de la base (transaction).
+- 4 : sans réponse et sans relecture, le message dit « Enregistrement non confirmé ». Toute relecture du même événement règle ensuite les messages. Si une convention décochée a été recochée, l'annonce le dit. Chaque message peut être fermé, et le focus va à la case de l'entreprise.
+- 5 : les refus restent visibles même sans événement.
+- 6 : une recherche ferme la confirmation. Corrigé aussi pour une confirmation ouverte quand l'événement passe en lecture seule (trouvé en vérifiant le constat).
+- 7 : le total suit les cases dès le clic.
+- Contrôles : 13 tests ajoutés (12 à l'écran, 1 côté serveur) ; les 8 premiers de l'écran étaient en échec avant correction. Défauts volontaires : le défaut serveur est détecté ; côté écran, 18 sur 20 (4 tests ajoutés pour y arriver) ; les 2 restants ne changent rien pour l'utilisateur (seconde protection contre le double clic, message réglé aussitôt par la relecture). 770 tests frontend, 20 tests backend des conventions, types, lint, build, Pint et PHPStan passés. Navigateur à 375 et 1 280 px, base isolée et données fictives : aller-retour pendant un envoi, réponse perdue puis « Réessayer », total immédiat.
+
+**Corrections après la contre-revue Codex n° 1 (30/12, 5 constats, verdict « À reprendre »)** — les 5 sont corrigés, à l'écran seulement
+- 1 : après chaque écriture à vérifier, une lecture neuve part toujours ; celle déjà en route est abandonnée. Hors connexion, cette lecture échoue au lieu d'attendre : le message reste « Enregistrement non confirmé » (`agreements/useTicks.ts`).
+- 2 : un refus d'accès (403) reçu après avoir quitté la page ne ramène plus à l'accueil. La fin de session (401) ramène toujours à la connexion (`callApi`, `agreements/api.ts`).
+- 3 : l'annonce d'une suppression suit la liste relue (« recochée par … »).
+- 4 : une confirmation devenue impossible est oubliée et ne revient pas.
+- 5 : après « Fermer », le focus va à la case du même événement si elle est utilisable, sinon au titre (`agreements/focus.ts`).
+- Trouvé en relisant : la fin d'une ancienne file aurait mis en erreur la liste du compte suivant. Protégé et testé.
+- Contrôles : 8 tests ajoutés, dont 7 en échec sans la correction (le 8e protège la fin de session, déjà bonne). 14 défauts volontaires : 13 détectés tout de suite, le 14e après l'ajout du dernier test. 778 tests frontend, types, lint et build passés. Côté serveur, rien n'a changé depuis les 20 tests des conventions. Navigateur à 375 et 1 280 px, vrai serveur, base isolée et données fictives : coupure du réseau, recoche par une autre session, focus au clavier, droit retiré pendant l'envoi (contrôle fait avant la dernière protection, vérifiée par son test).
+
+**Corrections après la contre-revue Codex n° 2, la dernière (30/12, 4 constats, verdict « À reprendre »)** — constats 1 et 2 corrigés, 3 et 4 notés (E-43, E-44), accord de l'utilisateur
+- 1 : après une réponse perdue ou une erreur 5xx, le message reste « Enregistrement non confirmé » tant que la liste ne montre pas le résultat : le serveur travaille peut-être encore. Il disparaît seul quand la liste le montre ; sinon on peut le fermer ou recocher (jamais de doublon). « Non enregistré » est réservé aux refus du serveur (`agreements/useTicks.ts`).
+- 2 : une lecture abandonnée est vraiment annulée et son refus d'accès est ignoré (`agreements/useTicks.ts`, `agreements/api.ts`). Un refus actuel ramène toujours à l'accueil.
+- Contrôles : 4 tests ajoutés, dont 3 en échec avant correction ; un test qui décrivait l'ancien message adapté. 9 défauts volontaires sur 9 détectés (le dernier après avoir rendu le faux serveur des tests plus fidèle : un appel déjà annulé ne part pas). 782 tests frontend, types, lint et build passés. Navigateur à 375 et 1 280 px, vrai serveur, base isolée et données fictives : les scénarios des deux contre-revues passent 3 fois de suite. Lors d'un premier passage, la page de connexion (non modifiée par T-69) est restée bloquée une fois ; non reproduit en 15 connexions, cause inconnue.
+
+- Suite backend complète, lancée après les dernières corrections : **1 192 tests passés**, aucun échec, aucun test oublié.
+- E2E du parcours entreprise (31/12) : passé.
+- **Sécurité, openspout 5.21.0** (31/12) : l'audit de la CI refuse la 5.20.2 (GHSA-2fvc-2hc6-3v92, publiée le jour même : fichier Excel piégé très lent à lire). Seule cette bibliothèque est mise à jour, aucun code modifié.
+- **Reste à faire** : fusion de la PR, puis installation sur la recette (demander de recharger la page, E-42).
