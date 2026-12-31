@@ -1,25 +1,26 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AppRoutes from '../AppRoutes'
 import type { CurrentUser } from '../auth/types'
-import { formatMoment, matchesName, progress, withAgreement, type Agreement, type Agreements } from './api'
+import { nextSessionEpoch } from '../lib/api'
+import { formatMoment, matchesName, percentOf, rowsOf, withAgreement, type Agreement, type Agreements } from './api'
 
-/** Écran « Conventions » (T-66 ; DECISIONS 16/12 et 21/12). Données fictives uniquement. */
+/** Écran « Conventions » : une case par entreprise (T-66, T-69 ; DECISIONS 21/12 et 30/12). Données fictives uniquement. */
 const user = (role: CurrentUser['role'], permissions = ['conventions.manage']): CurrentUser => ({
   id: 1, first_name: 'Compte', last_name: 'Fictif', email: 'compte@example.test', username: null, role, role_label: role, permissions, home: role === 'entreprise' ? '/entreprise' : '/pilotage',
 })
 
+const NAMES = ['', 'Acmé Fictive', 'Nova Démo', 'Orion Fictif', 'Vega Démo']
+const company = (id: number) => ({ id, name: NAMES[id] ?? `Société ${id}`, has_logo: false })
 const agreement = (id: number, companyId: number, extra: Partial<Agreement> = {}): Agreement => ({
-  id, company: { id: companyId, name: ['', 'Acmé Fictive', 'Nova Démo', 'Orion Fictif'][companyId] ?? `Société ${companyId}`, has_logo: false },
-  signed_on: '2026-12-25', remark: null, revision: 1, created_by: 'Cme Fictive', created_at: '2026-12-25T11:20:00+00:00', corrected_by: null, corrected_at: null, ...extra,
+  id, company: company(companyId), created_by: 'Cme Fictive', created_at: '2026-12-25T11:20:00+00:00', ...extra,
 })
-
+const event = { id: 1, name: 'JobDating 2026/2027', date: '2026-12-25', editable: true }
+const eventB = { id: 2, name: 'JobDating 2027/2028', date: '2027-12-20', editable: true }
 const overview = (extra: Partial<Agreements> = {}): Agreements => ({
-  event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-25', editable: true }, today: '2026-12-25', default_date: '2026-12-25',
-  companies: [{ id: 1, name: 'Acmé Fictive' }, { id: 2, name: 'Nova Démo' }, { id: 3, name: 'Orion Fictif' }, { id: 4, name: 'Vega Démo' }],
-  data: [agreement(11, 1, { remark: 'Quatre places' })], ...extra,
+  event, today: '2026-12-25', companies: [1, 2, 3, 4].map(company), data: [agreement(11, 1)], ...extra,
 })
 
 const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -31,6 +32,8 @@ type Handler = (call: Call, n: number) => Response | Promise<Response>
 function mockApi(routes: Record<string, Handler>, me: CurrentUser = user('cme')) {
   const calls: Call[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    // Comme un vrai navigateur : rien ne part avec un signal déjà annulé.
+    if (init?.signal?.aborted) throw new DOMException('Annulé', 'AbortError')
     const url = String(input)
     if (url.startsWith('/sanctum')) return json(204)
     if (url === '/api/v1/me') return json(200, { data: me })
@@ -41,61 +44,82 @@ function mockApi(routes: Record<string, Handler>, me: CurrentUser = user('cme'))
     return handler(call, calls.filter((c) => c.key === call.key).length)
   }))
   const of = (key: string) => calls.filter((c) => c.key === key)
-  return { count: (key: string) => of(key).length, last: (key: string) => of(key).at(-1)?.body }
+  return { count: (key: string) => of(key).length, bodies: (key: string) => of(key).map((c) => c.body) }
 }
 
-let wide = true
 function open(entry = '/conventions') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
   const router = createMemoryRouter([{ path: '*', element: <AppRoutes /> }], { initialEntries: [entry] })
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
   return router
 }
-const company = () => screen.getByLabelText<HTMLSelectElement>('Entreprise')
-const date = () => screen.getByLabelText<HTMLInputElement>('Date de signature')
-const remark = () => screen.getByLabelText<HTMLTextAreaElement>('Remarque (facultative)')
-const saveButton = () => screen.getByRole('button', { name: 'Enregistrer' })
-const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } })
+const box = (id: number) => screen.getByRole<HTMLInputElement>('checkbox', { name: `Convention signée : ${NAMES[id]}` })
+const line = (id: number) => box(id).closest('li') as HTMLElement
+const ready = () => screen.findByRole('checkbox', { name: 'Convention signée : Acmé Fictive' })
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
-const list = () => within(screen.getByRole('list', { name: 'Conventions signées' }))
+const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } })
+/** Réponse retenue jusqu'à `answer`. */
+const held = () => {
+  let answer: (r: Response) => void = () => undefined
+  const promise = new Promise<Response>((r) => { answer = r })
+  return { promise, answer: (r: Response) => act(async () => answer(r)) }
+}
+/** Serveur simulé qui garde l'état : la relecture rend ce qui a été écrit. */
+function server(initial = overview()) {
+  let state = initial
+  let id = 20
+  return {
+    set: (next: Agreements) => { state = next },
+    read: () => json(200, state),
+    sign: (call: Call) => {
+      const created = agreement(++id, (call.body as { company_id: number }).company_id)
+      state = { ...state, data: [...state.data, created] }
+      return json(201, { data: created })
+    },
+    unsign: (gone: number) => {
+      state = { ...state, data: state.data.filter((a) => a.id !== gone) }
+      return json(204)
+    },
+  }
+}
 
 beforeEach(() => {
-  wide = true
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: wide, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }))
   document.cookie = 'JOBDATING-XSRF=fictif'
 })
 afterEach(() => {
   cleanup()
+  onlineManager.setOnline(true)
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('calculs des conventions', () => {
-  it('avancement, ordre, recherche sans accent et moment', () => {
-    expect(progress(overview())).toEqual({ signed: 1, total: 4, percent: 25 })
-    // Entreprise retirée depuis : comptée des deux côtés, jamais plus de 100 %.
-    expect(progress(overview({ companies: [], data: [agreement(1, 9)] }))).toEqual({ signed: 1, total: 1, percent: 100 })
-    const many = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, name: `S${i}` }))
-    expect(progress(overview({ companies: many, data: many.slice(1).map((c) => agreement(c.id, c.id)) })).percent).toBe(99)
-    expect(progress(overview({ companies: [], data: [] })).percent).toBe(0)
-    expect(withAgreement(overview(), agreement(12, 2, { signed_on: '2026-12-24' })).data.map((a) => a.id)).toEqual([11, 12])
-    expect(withAgreement(overview(), agreement(12, 2)).data.map((a) => a.id)).toEqual([12, 11])
+  it('lignes, avancement, recherche sans accent et moment', () => {
+    const rows = rowsOf(overview({ companies: [company(4), company(2)], data: [agreement(11, 3), agreement(12, 4)] }))
+    // Entreprise retirée depuis : gardée à sa place, signalée.
+    expect(rows.map((r) => [r.company.name, r.agreement?.id ?? null, r.withdrawn])).toEqual([['Nova Démo', null, false], ['Orion Fictif', 11, true], ['Vega Démo', 12, false]])
+    expect([percentOf(2, 3), percentOf(299, 300), percentOf(3, 3), percentOf(0, 0)]).toEqual([67, 99, 100, 0])
+    expect(rowsOf(overview({ companies: [{ ...company(2), name: 'Zeta' }, { ...company(1), name: 'Étoile' }, { ...company(3), name: 'Fanal' }], data: [] })).map((r) => r.company.name)).toEqual(['Étoile', 'Fanal', 'Zeta'])
     expect(matchesName('Acmé Fictive', ' acme ')).toBe(true)
     expect(formatMoment('2026-12-25T11:20:00+00:00', '2026-12-25')).toBe('à 11:20')
     expect(formatMoment('2026-12-24T09:15:00+00:00', '2026-12-25')).toBe('le 24/12/2026 à 09:15')
   })
+
+  it('une réponse tardive ne remplace pas une convention plus récente', () => {
+    expect(withAgreement(overview(), agreement(12, 2)).data.map((a) => a.id)).toEqual([11, 12])
+    expect(withAgreement(overview(), agreement(9, 1)).data.map((a) => a.id)).toEqual([11])
+    expect(withAgreement(overview(), agreement(15, 1)).data.map((a) => a.id)).toEqual([15])
+  })
 })
 
 describe('écran « Conventions »', () => {
-  it('menu et écran pour les trois rôles ; jamais pour l’entreprise', async () => {
+  it('menu et cases pour les trois rôles ; jamais pour l’entreprise', async () => {
     for (const role of ['administrateur', 'cme', 'direction'] as const) {
       mockApi({ 'GET /conventions': () => json(200, overview()) }, user(role))
       open()
       expect(await screen.findByRole('link', { name: 'Conventions' })).toBeInTheDocument()
-      expect(await screen.findByRole('button', { name: 'Corriger la convention de Acmé Fictive' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Supprimer la convention de Acmé Fictive' })).toBeInTheDocument()
-      expect(saveButton()).toBeInTheDocument()
+      expect(await ready()).toBeEnabled()
       cleanup()
     }
     const api = mockApi({}, user('entreprise', []))
@@ -104,300 +128,708 @@ describe('écran « Conventions »', () => {
     expect(api.count('GET /conventions')).toBe(0)
   })
 
-  it('liste, avancement, auteur et correction', async () => {
-    mockApi({ 'GET /conventions': () => json(200, overview({ data: [agreement(11, 1, { remark: 'Quatre places', corrected_by: 'Direction Fictive', corrected_at: '2026-12-26T09:50:00+00:00' })] })) })
+  it('toutes les entreprises, cochées ou non, avec l’auteur ; plus de date ni de remarque à saisir', async () => {
+    mockApi({ 'GET /conventions': () => json(200, overview()) })
     open()
-    expect(await screen.findByText('1 signée sur 4 entreprises')).toBeInTheDocument()
+    await ready()
+    expect(screen.getAllByRole('checkbox').map((b) => (b as HTMLInputElement).checked)).toEqual([true, false, false, false])
+    expect(box(1)).toHaveAccessibleDescription('Cochée par Cme Fictive, à 11:20')
+    expect(screen.getByText('1 signée sur 4 entreprises')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Conventions signées' })).toHaveAttribute('aria-valuenow', '25')
-    expect(list().getByText('Quatre places')).toBeInTheDocument()
-    expect(list().getByText('Saisie par Cme Fictive à 11:20, corrigée par Direction Fictive le 26/12/2026 à 09:50')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Date|Remarque/)).not.toBeInTheDocument()
   })
 
-  it('ajout : date proposée, ligne visible tout de suite, formulaire prêt pour la suivante', async () => {
-    let data = overview()
-    const api = mockApi({
-      'GET /conventions': () => json(200, data),
-      'POST /conventions': () => {
-        data = withAgreement(data, agreement(12, 2, { remark: 'Stage' }))
-        return json(201, { data: data.data[0] })
-      },
-    })
+  it('cocher : enregistré tout de suite, total à jour, liste relue', async () => {
+    const back = server()
+    const write = held()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': async (call) => { await write.promise; return back.sign(call) } })
     open()
-    await screen.findByLabelText('Entreprise')
-    expect(date().value).toBe('2026-12-25')
-    expect(saveButton()).toBeDisabled()
-    type(screen.getByRole('searchbox'), 'acme')
-    type(company(), '2')
-    type(remark(), '  Stage  ')
-    click('Enregistrer')
-    expect(await screen.findByText('Convention de Nova Démo ajoutée.')).toBeInTheDocument()
-    expect(api.last('POST /conventions')).toEqual({ event_id: 1, company_id: 2, signed_on: '2026-12-25', remark: 'Stage' })
-    expect(list().getByText('Nova Démo')).toBeInTheDocument()
-    expect([company().value, remark().value]).toEqual(['', ''])
-    await waitFor(() => expect(company()).toHaveFocus())
+    await ready()
+    fireEvent.click(box(2))
+    expect(box(2)).toBeChecked()
+    expect(box(2)).toBeEnabled()
+    expect(line(2)).toHaveTextContent('Enregistrement…')
+    // Double clic pendant l'attente : un seul envoi, la case ne change pas.
+    fireEvent.click(box(2))
+    expect(box(2)).toBeChecked()
+    await write.answer(json(200))
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par Cme Fictive, à 11:20'))
+    expect(screen.getByText('2 signées sur 4 entreprises')).toBeInTheDocument()
+    expect(screen.getByText('Convention de Nova Démo enregistrée.')).toBeInTheDocument()
+    expect(api.bodies('POST /conventions')).toEqual([{ event_id: 1, company_id: 2 }])
     await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
+    expect(box(2)).toBeChecked()
   })
 
-  it('un double envoi ne part qu’une fois', async () => {
-    let answer: (r: Response) => void = () => undefined
-    const api = mockApi({ 'GET /conventions': () => json(200, overview()), 'POST /conventions': () => new Promise<Response>((r) => { answer = r }) })
+  it('deux clics dans le même instant : un seul envoi', async () => {
+    const back = server()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': (call) => back.sign(call) })
     open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    const form = saveButton().closest('form') as HTMLFormElement
-    // Deux envois AVANT le nouvel affichage : le bouton n'est pas encore désactivé.
+    await ready()
     act(() => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      box(2).click()
+      box(2).click()
     })
-    await waitFor(() => expect(saveButton()).toBeDisabled())
+    await screen.findByText('2 signées sur 4 entreprises')
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
     expect(api.count('POST /conventions')).toBe(1)
-    await act(async () => answer(json(201, { data: agreement(12, 2) })))
-    expect(await screen.findByText('Convention de Nova Démo ajoutée.')).toBeInTheDocument()
   })
 
-  it('entreprise déjà signée : enregistrement bloqué, correction proposée avec la remarque tapée', async () => {
-    mockApi({ 'GET /conventions': () => json(200, overview()) })
+  it('plusieurs entreprises à la suite : envois l’un après l’autre, une seule relecture à la fin', async () => {
+    const back = server()
+    const first = held()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': async (call, n) => { if (n === 1) await first.promise; return back.sign(call) } })
     open()
-    await screen.findByLabelText('Entreprise')
-    expect(screen.getByRole('option', { name: 'Acmé Fictive (déjà signée)' })).toBeInTheDocument()
-    type(remark(), 'Contact RH')
-    type(company(), '1')
-    expect(screen.getByText('Une convention existe déjà pour cette entreprise.')).toBeInTheDocument()
-    expect(saveButton()).toBeDisabled()
-    click('Modifier la convention')
-    expect(screen.getByRole('region', { name: 'Corriger la convention' })).toBeInTheDocument()
-    // Convention enregistrée dans le formulaire, saisie montrée à part : rien n'est mélangé ni envoyé sans choix.
-    expect([date().value, remark().value]).toEqual(['2026-12-25', 'Quatre places'])
-    expect(screen.getByText(/Votre saisie.*« Contact RH »/)).toBeInTheDocument()
-    expect(saveButton()).toBeDisabled()
-    click('Annuler')
-    expect([company().value, remark().value]).toEqual(['1', 'Contact RH'])
+    await ready()
+    fireEvent.click(box(2))
+    fireEvent.click(box(3))
+    fireEvent.click(box(4))
+    expect([box(2), box(3), box(4)].every((b) => b.checked)).toBe(true)
+    await waitFor(() => expect(api.count('POST /conventions')).toBe(1))
+    await first.answer(json(200))
+    expect(await screen.findByText('4 signées sur 4 entreprises')).toBeInTheDocument()
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
+    expect(api.bodies('POST /conventions')).toEqual([2, 3, 4].map((company_id) => ({ event_id: 1, company_id })))
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
   })
 
-  it('ajout refusé (409) : la liste est relue et la correction proposée', async () => {
-    mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [agreement(12, 2, { created_by: 'Direction Fictive' }), agreement(11, 1)] })),
-      'POST /conventions': () => conflict('agreement_exists', 'Une convention existe déjà pour cette entreprise.'),
-    })
+  it('déjà cochée par quelqu’un d’autre : son nom, sans erreur', async () => {
+    const other = agreement(18, 2, { created_by: 'Direction Fictive' })
+    mockApi({ 'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [agreement(11, 1), other] })), 'POST /conventions': () => json(200, { data: other }) })
     open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(remark(), 'Ma remarque')
-    click('Enregistrer')
-    expect(await screen.findByRole('button', { name: 'Modifier la convention' })).toBeInTheDocument()
-    expect(remark().value).toBe('Ma remarque')
-    expect(list().getByText('Nova Démo')).toBeInTheDocument()
-  })
-
-  it('refus 422 et coupure du réseau : message, saisie gardée', async () => {
-    mockApi({
-      'GET /conventions': () => json(200, overview()),
-      'POST /conventions': (_c, n) => {
-        if (n === 1) return json(422, { message: 'Refus', errors: { signed_on: ['La date de signature ne peut pas être dans le futur.'] } })
-        throw new TypeError('coupure')
-      },
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(remark(), 'Gardée')
-    click('Enregistrer')
-    expect(await screen.findByRole('alert')).toHaveTextContent('ne peut pas être dans le futur')
-    expect(date()).toHaveAttribute('aria-invalid', 'true')
-    click('Enregistrer')
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Connexion au serveur impossible'))
-    expect([company().value, remark().value]).toEqual(['2', 'Gardée'])
-  })
-
-  it('date vide, future ou aberrante, remarque trop longue : enregistrement bloqué', async () => {
-    mockApi({ 'GET /conventions': () => json(200, overview()) })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    expect(saveButton()).toBeEnabled()
-    for (const [value, message] of [['2026-12-26', 'futur'], ['0026-12-25', 'pas valide'], ['', 'Indiquez']]) {
-      type(date(), value)
-      expect(screen.getByText(new RegExp(message))).toBeInTheDocument()
-      expect(saveButton()).toBeDisabled()
-    }
-    type(date(), '2026-12-24')
-    type(remark(), 'x'.repeat(501))
-    expect(screen.getByText(/501 \/ 500/)).toBeInTheDocument()
-    expect(saveButton()).toBeDisabled()
-    type(remark(), 'x'.repeat(500))
-    expect(saveButton()).toBeEnabled()
-  })
-
-  it('correction : révision envoyée, ajout commencé gardé', async () => {
-    const api = mockApi({ 'GET /conventions': () => json(200, overview()), 'PATCH /conventions/11': () => json(200, { data: agreement(11, 1, { signed_on: '2026-12-24', remark: null, revision: 2 }) }) })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '3')
-    type(remark(), 'Commencée')
-    click('Corriger la convention de Acmé Fictive')
-    expect([date().value, remark().value]).toEqual(['2026-12-25', 'Quatre places'])
-    type(date(), '2026-12-24')
-    type(remark(), ' ')
-    click('Enregistrer')
-    expect(await screen.findByText('Convention de Acmé Fictive enregistrée.')).toBeInTheDocument()
-    expect(api.last('PATCH /conventions/11')).toEqual({ revision: 1, signed_on: '2026-12-24', remark: null })
-    expect([company().value, remark().value]).toEqual(['3', 'Commencée'])
-  })
-
-  it('une correction commencée n’est pas remplacée par une autre', async () => {
-    mockApi({ 'GET /conventions': () => json(200, overview({ data: [agreement(12, 2), agreement(11, 1)] })) })
-    open()
-    await screen.findByLabelText('Entreprise')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'En cours')
-    click('Corriger la convention de Nova Démo')
-    expect(screen.getByRole('alert')).toHaveTextContent('Enregistrez ou annulez d’abord la saisie de Acmé Fictive.')
-    expect(remark().value).toBe('En cours')
-  })
-
-  it('correction concurrente : version actuelle montrée, saisie gardée, nouvelle révision envoyée', async () => {
-    const theirs = agreement(11, 1, { remark: 'Version de la Direction', revision: 2, corrected_by: 'Direction Fictive', corrected_at: '2026-12-25T11:30:00+00:00' })
-    const api = mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [theirs] })),
-      'PATCH /conventions/11': (_c, n) => (n === 1 ? conflict('agreement_changed', 'Modifiée') : json(200, { data: { ...theirs, remark: 'Ma version', revision: 3 } })),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Ma version')
-    click('Enregistrer')
-    expect(await screen.findByText(/Version actuelle, corrigée par Direction Fictive.*« Version de la Direction »/)).toBeInTheDocument()
-    expect(remark().value).toBe('Ma version')
-    click('Reprendre la version actuelle')
-    expect(remark().value).toBe('Version de la Direction')
-    type(remark(), 'Ma version')
-    click('Enregistrer')
-    await screen.findByText('Convention de Acmé Fictive enregistrée.')
-    expect(api.last('PATCH /conventions/11')).toMatchObject({ revision: 2, remark: 'Ma version' })
-  })
-
-  it('correction concurrente : un nouvel essai direct part avec la révision relue', async () => {
-    const theirs = agreement(11, 1, { remark: 'Version de la Direction', revision: 2, corrected_by: 'Direction Fictive', corrected_at: '2026-12-25T11:30:00+00:00' })
-    const api = mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [theirs] })),
-      'PATCH /conventions/11': (_c, n) => (n === 1 ? conflict('agreement_changed', 'Modifiée') : json(200, { data: { ...theirs, remark: 'Ma version', revision: 3 } })),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Ma version')
-    click('Enregistrer')
-    await screen.findByText(/Votre saisie est conservée/)
-    await waitFor(() => expect(saveButton()).toBeEnabled())
-    click('Enregistrer')
-    await screen.findByText('Convention de Acmé Fictive enregistrée.')
-    expect(api.last('PATCH /conventions/11')).toEqual({ revision: 2, signed_on: '2026-12-25', remark: 'Ma version' })
-  })
-
-  it('réponse perdue : le nouvel essai reconnaît la correction déjà enregistrée', async () => {
-    mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [agreement(11, 1, { remark: 'Ma version', revision: 2 })] })),
-      'PATCH /conventions/11': (_c, n) => {
-        if (n === 1) throw new TypeError('coupure')
-        return conflict('agreement_changed', 'Modifiée')
-      },
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Ma version')
-    click('Enregistrer')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Connexion au serveur impossible')
-    click('Enregistrer')
-    expect(await screen.findByText('Convention de Acmé Fictive déjà enregistrée.')).toBeInTheDocument()
+    await ready()
+    fireEvent.click(box(2))
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par Direction Fictive'))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('convention supprimée pendant sa correction : la saisie devient un nouvel ajout', async () => {
-    mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [] })),
-      'PATCH /conventions/11': () => json(404, { message: 'Introuvable' }),
-    })
+  it('décocher : confirmation avec le nom, « Annuler » garde la case, puis suppression', async () => {
+    const back = server()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'DELETE /conventions/11': () => back.unsign(11) })
     open()
-    await screen.findByLabelText('Entreprise')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Ma version')
-    click('Enregistrer')
-    expect(await screen.findByText(/supprimée entre-temps/)).toBeInTheDocument()
-    expect([company().value, remark().value]).toEqual(['1', 'Ma version'])
-    expect(saveButton()).toBeEnabled()
-  })
-
-  it('suppression : confirmation avec le nom, « Garder », puis suppression', async () => {
-    let data = overview()
-    const api = mockApi({
-      'GET /conventions': () => json(200, data),
-      'DELETE /conventions/11': () => {
-        data = overview({ data: [] })
-        return json(204)
-      },
-    })
-    open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Supprimer la convention de Acmé Fictive' }))
-    expect(screen.getByRole('alertdialog')).toHaveTextContent('Supprimer la convention de Acmé Fictive ?')
-    expect(screen.getByRole('button', { name: 'Garder' })).toHaveFocus()
-    click('Garder')
+    ;(await ready()).focus()
+    fireEvent.click(box(1))
+    expect(box(1)).toBeChecked()
+    const dialog = screen.getByRole('alertdialog', { name: 'Confirmer' })
+    expect(dialog).toHaveTextContent('Décocher la convention de Acmé Fictive ?')
+    expect(within(dialog).getByRole('button', { name: 'Annuler' })).toHaveFocus()
+    click('Annuler')
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    click('Supprimer la convention de Acmé Fictive')
-    click('Supprimer')
-    expect(await screen.findByText('Convention de Acmé Fictive supprimée.')).toBeInTheDocument()
-    expect(api.last('DELETE /conventions/11')).toEqual({ revision: 1 })
-    expect(api.count('DELETE /conventions/11')).toBe(1)
-    expect(screen.getByText('Aucune convention pour le moment')).toBeInTheDocument()
+    expect(box(1)).toHaveFocus()
+    expect(api.count('DELETE /conventions/11')).toBe(0)
+
+    fireEvent.click(box(1))
+    click('Décocher')
+    expect(await screen.findByText('0 signée sur 4 entreprises')).toBeInTheDocument()
+    expect(box(1)).not.toBeChecked()
+    expect(screen.getByText('Convention de Acmé Fictive décochée.')).toBeInTheDocument()
+    await waitFor(() => expect(box(1)).toHaveFocus())
   })
 
-  it('suppression refusée (409) : liste relue, rien n’est retiré ; déjà supprimée (404) : retirée', async () => {
-    mockApi({
-      'GET /conventions': (_c, n) => json(200, n < 3 ? overview({ data: [agreement(11, 1, { revision: n, remark: `Version ${n}` })] }) : overview({ data: [] })),
-      'DELETE /conventions/11': (_c, n) => (n === 1 ? conflict('agreement_changed', 'Cette convention a été modifiée entre-temps.') : json(404, { message: 'Introuvable' })),
-    })
+  it('déjà décochée par quelqu’un d’autre (404) : case vide, sans erreur ; recochée entre-temps : elle reste', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': () => back.read(), 'DELETE /conventions/11': () => { back.set(overview({ data: [agreement(30, 1, { created_by: 'Direction Fictive' })] })); return json(404, { message: 'Introuvable' }) } })
     open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Supprimer la convention de Acmé Fictive' }))
-    click('Supprimer')
-    expect(await screen.findByText(/Acmé Fictive : Cette convention a été modifiée/)).toBeInTheDocument()
-    expect(list().getByText('Version 2')).toBeInTheDocument()
-    click('Supprimer la convention de Acmé Fictive')
-    click('Supprimer')
-    expect(await screen.findByText('Convention de Acmé Fictive supprimée.')).toBeInTheDocument()
+    await ready()
+    fireEvent.click(box(1))
+    click('Décocher')
+    await waitFor(() => expect(line(1)).toHaveTextContent('Cochée par Direction Fictive'))
+    expect(box(1)).toBeChecked()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
-  it('événement changé pendant la saisie : message conservé après la relecture', async () => {
-    mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ event: { id: 2, name: 'JobDating 2027/2028', date: '2027-12-20', editable: true }, data: [] })),
-      'POST /conventions': () => conflict('event_not_current', 'L’événement courant a changé : actualisez la page.'),
-    })
+  it('refus : la case revient à son état, le motif est sur la ligne et part au nouvel essai', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': (call, n) => (n === 1 ? conflict('event_busy', 'Une autre opération est en cours. Réessayez.') : back.sign(call)) })
     open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(date(), '2026-12-24')
-    type(remark(), 'À garder')
-    click('Enregistrer')
+    await ready()
+    fireEvent.click(box(2))
+    expect(await within(line(2)).findByRole('alert')).toHaveTextContent('Nova Démo : Non enregistré. Une autre opération est en cours. Réessayez.')
+    expect(box(2)).not.toBeChecked()
+    fireEvent.click(box(2))
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('réponse perdue : la liste relue montre que la case est déjà enregistrée', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': (call) => { back.sign(call); throw new TypeError('réseau') }, 'DELETE /conventions/11': () => { back.unsign(11); throw new TypeError('réseau') } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    fireEvent.click(box(1))
+    click('Décocher')
+    await waitFor(() => expect(box(1)).not.toBeChecked())
+    await screen.findByText('Convention de Acmé Fictive décochée.')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('coupure du réseau : rien n’est annoncé comme enregistré', async () => {
+    mockApi({ 'GET /conventions': (_c, n) => { if (n > 1) throw new TypeError('réseau'); return json(200, overview()) }, 'POST /conventions': () => { throw new TypeError('réseau') } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    expect(await within(line(2)).findByRole('alert')).toHaveTextContent(/Enregistrement non confirmé\. Connexion au serveur impossible.*La liste n’a pas pu être actualisée\./)
+    expect(box(2)).not.toBeChecked()
+    expect(screen.queryByText('Convention de Nova Démo enregistrée.')).not.toBeInTheDocument()
+    expect(screen.getByText(/Actualisation impossible/)).toBeInTheDocument()
+  })
+
+  it('entreprise retirée pendant l’envoi, ou ligne cachée par la recherche : motif nommé au-dessus', async () => {
+    const back = server()
+    const write = held()
+    mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => write.promise })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    back.set(overview({ companies: [1, 3, 4].map(company) }))
+    await write.answer(json(422, { message: 'Refus', errors: { company_id: ['Cette entreprise ne participe pas à l’événement.'] } }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nova Démo : Non enregistré. Cette entreprise ne participe pas à l’événement.')
+    expect(screen.queryByRole('checkbox', { name: /Nova Démo/ })).not.toBeInTheDocument()
+    click('Fermer le message de Nova Démo')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('entreprise retirée de l’événement : mention, et la ligne disparaît une fois décochée', async () => {
+    const back = server(overview({ companies: [2, 3].map(company) }))
+    mockApi({ 'GET /conventions': () => back.read(), 'DELETE /conventions/11': () => back.unsign(11) })
+    open()
+    await ready()
+    expect(line(1)).toHaveTextContent('Retirée de l’événement')
+    fireEvent.click(box(1))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('elle quittera la liste')
+    click('Décocher')
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: /Acmé/ })).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+  })
+
+  it('événement changé pendant l’envoi : refus au nom de l’ancien, rien dans le nouveau', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => { back.set(overview({ event: eventB, data: [] })); return conflict('event_not_current', 'L’événement courant a changé : actualisez la page.') } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
     expect(await screen.findByText(/JobDating 2027\/2028/)).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('JobDating 2026/2027 : L’événement courant a changé. Votre saisie n’est pas enregistrée ; elle est gardée ci-dessous.')
-    expect(company().value).toBe('')
-    const kept = within(screen.getByRole('region', { name: 'Saisie non enregistrée' }))
-    expect(kept.getByText(/JobDating 2026\/2027/)).toBeInTheDocument()
-    expect(kept.getByText(/Nova Démo.*24\/12\/2026/)).toBeInTheDocument()
-    expect(kept.getByText('À garder')).toBeInTheDocument()
-    fireEvent.click(kept.getByRole('button', { name: 'Effacer cette saisie' }))
-    expect(screen.queryByRole('region', { name: 'Saisie non enregistrée' })).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('JobDating 2026/2027, Nova Démo : Non enregistré. L’événement courant a changé.')
+    expect(box(2)).not.toBeChecked()
   })
 
-  it('recherche, lecture seule, aucun événement', async () => {
-    mockApi({ 'GET /conventions': () => json(200, overview({ data: [agreement(12, 2), agreement(11, 1)], event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-25', editable: false } })) })
+  it('une réponse tardive n’entre jamais dans la liste d’un autre événement', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const read = held()
+    const write = held()
+    mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : n === 2 ? read.promise : json(500, { message: 'Erreur' })), 'POST /conventions': () => write.promise })
     open()
-    type(await screen.findByRole('searchbox'), 'ACME')
-    expect(list().getAllByRole('listitem')).toHaveLength(1)
-    type(screen.getByRole('searchbox'), 'zzz')
-    expect(screen.getByText('Aucune convention signée ne correspond à « zzz ».')).toBeInTheDocument()
+    await ready()
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) }) // relecture partie avant le clic
+    fireEvent.click(box(2))
+    await read.answer(json(200, overview({ event: eventB, data: [] })))
+    expect(await screen.findByText(/JobDating 2027\/2028/)).toBeInTheDocument()
+    await write.answer(json(201, { data: agreement(12, 2) }))
+    await screen.findByText(/Actualisation impossible/)
+    expect(screen.getByText('0 signée sur 4 entreprises')).toBeInTheDocument()
+    expect(box(2)).not.toBeChecked()
+  })
+
+  it('une relecture partie avant l’enregistrement n’efface pas la case cochée', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const read = held()
+    mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : n === 2 ? read.promise : json(500, { message: 'Erreur' })), 'POST /conventions': () => json(201, { data: agreement(12, 2) }) })
+    open()
+    await ready()
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    fireEvent.click(box(2))
+    await screen.findByText('2 signées sur 4 entreprises')
+    await read.answer(json(200, overview()))
+    await screen.findByText(/Actualisation impossible/)
+    expect(box(2)).toBeChecked()
+  })
+
+  it('ancienne relecture reçue entre deux envois : la première case reste cochée', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const read = held()
+    const second = held()
+    mockApi({ 'GET /conventions': (_c, n) => (n === 2 ? read.promise : json(200, overview())), 'POST /conventions': (_c, n) => (n === 1 ? json(201, { data: agreement(12, 2) }) : second.promise) })
+    open()
+    await ready()
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    fireEvent.click(box(2))
+    fireEvent.click(box(3))
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    await read.answer(json(200, overview()))
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    expect(line(2)).toHaveTextContent('Cochée par')
+    expect(line(3)).toHaveTextContent('Enregistrement…')
+    await second.answer(json(201, { data: agreement(13, 3) }))
+  })
+
+  it('déjà décochée (404) alors que la relecture échoue : case vide, sans refus', async () => {
+    mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : json(500, { message: 'Erreur' })), 'DELETE /conventions/11': () => json(404, { message: 'Introuvable' }) })
+    open()
+    await ready()
+    fireEvent.click(box(1))
+    click('Décocher')
+    expect(await screen.findByText('Convention de Acmé Fictive décochée.')).toBeInTheDocument()
+    expect(box(1)).not.toBeChecked()
+    expect(screen.queryByText(/Non enregistré/)).not.toBeInTheDocument()
+  })
+
+  it('changement de compte : un clic encore en file ne part pas au nom du compte suivant', async () => {
+    const first = held()
+    const api = mockApi({ 'GET /conventions': () => json(200, overview()), 'POST /conventions': () => first.promise })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    fireEvent.click(box(3))
+    await waitFor(() => expect(api.count('POST /conventions')).toBe(1))
+    nextSessionEpoch()
+    await first.answer(json(201, { data: agreement(12, 2) }))
+    await waitFor(() => expect(line(3)).not.toHaveTextContent('Enregistrement…'))
+    expect(api.count('POST /conventions')).toBe(1)
+  })
+
+  it('changement de compte entre deux enregistrements : la liste du compte suivant n’est ni relue ni mise en erreur', async () => {
+    const second = held()
+    const api = mockApi({ 'GET /conventions': () => json(200, overview()), 'POST /conventions': (_c, n) => (n === 1 ? json(201, { data: agreement(12, 2) }) : second.promise) })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    fireEvent.click(box(3))
+    await waitFor(() => expect(api.count('POST /conventions')).toBe(2)) // la première est enregistrée, relecture à faire
+    nextSessionEpoch()
+    await second.answer(json(201, { data: agreement(13, 3) }))
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(screen.queryByText(/Actualisation impossible/)).not.toBeInTheDocument()
+    expect(api.count('GET /conventions')).toBe(1)
+  })
+
+  it('actualisation automatique : suspendue pendant un enregistrement et une confirmation', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const write = held()
+    const back = server()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': async (call) => { await write.promise; return back.sign(call) } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(api.count('GET /conventions')).toBe(1)
+    await write.answer(json(200))
+    await waitFor(() => expect(api.count('GET /conventions')).toBeGreaterThan(1))
+    await screen.findByText('2 signées sur 4 entreprises')
+    const before = api.count('GET /conventions')
+    fireEvent.click(box(1))
+    await act(async () => { await vi.advanceTimersByTimeAsync(130_000) })
+    expect(api.count('GET /conventions')).toBe(before)
+    click('Annuler')
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(before + 1))
+  })
+
+  // ------------------------------------------------------------------ Revue Codex du 30/12
+
+  it('constat 1 : clic en file gardé quand on quitte la page ; au retour, la case attend et bloque un second envoi', async () => {
+    const back = server()
+    const first = held()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': async (call, n) => { if (n === 1) await first.promise; return back.sign(call) } })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    fireEvent.click(box(3))
+    await act(async () => { await router.navigate('/profil') })
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    await act(async () => { await router.navigate('/conventions') })
+    await ready()
+    expect(line(3)).toHaveTextContent('Enregistrement…')
+    expect(box(3)).toBeChecked()
+    fireEvent.click(box(3))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await first.answer(json(200))
+    await screen.findByText('3 signées sur 4 entreprises')
+    await waitFor(() => expect(line(3)).toHaveTextContent('Cochée par'))
+    expect(api.bodies('POST /conventions')).toEqual([2, 3].map((company_id) => ({ event_id: 1, company_id })))
+  })
+
+  it('constat 1 : refus reçu sur une autre page, affiché au retour, d’après une vraie relecture', async () => {
+    const back = server()
+    const write = held()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => write.promise })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await act(async () => { await router.navigate('/profil') })
+    const before = api.count('GET /conventions')
+    await write.answer(conflict('event_busy', 'Une autre opération est en cours. Réessayez.'))
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(before + 1))
+    await act(async () => { await router.navigate('/conventions') })
+    expect(await within(line(2)).findByRole('alert')).toHaveTextContent('Nova Démo : Non enregistré. Une autre opération')
+    click('Fermer le message de Nova Démo')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await waitFor(() => expect(box(2)).toHaveFocus())
+  })
+
+  it('constat 4 : réponse perdue et relecture en échec : « non confirmé », réglé par la relecture suivante', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': (_c, n) => (n === 2 ? json(503, { message: 'Indisponible' }) : back.read()), 'POST /conventions': (call) => { back.sign(call); throw new TypeError('réseau') } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    const alert = await within(line(2)).findByRole('alert')
+    expect(alert).toHaveTextContent('Nova Démo : Enregistrement non confirmé. Connexion au serveur impossible')
+    expect(alert).toHaveTextContent('La liste n’a pas pu être actualisée.')
+    click('Réessayer')
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(screen.getByText('Convention de Nova Démo enregistrée.')).toBeInTheDocument()
+  })
+
+  it('constat 4 : relecture suivante sans la convention : toujours « non confirmé », sans l’ancien avertissement', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': (_c, n) => (n === 2 ? json(503, { message: 'Indisponible' }) : back.read()), 'POST /conventions': () => { throw new TypeError('réseau') } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    await within(line(2)).findByText(/Enregistrement non confirmé/)
+    click('Réessayer')
+    await waitFor(() => expect(screen.queryByText(/n’a pas pu être actualisée/)).not.toBeInTheDocument())
+    expect(within(line(2)).getByText(/Nova Démo : Enregistrement non confirmé/)).toBeInTheDocument()
+  })
+
+  it('constat 4 : décocher une convention recochée entre-temps : l’annonce dit l’état réel', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': () => back.read(), 'DELETE /conventions/11': () => { back.set(overview({ data: [agreement(30, 1, { created_by: 'Direction Fictive' })] })); return json(404, { message: 'Introuvable' }) } })
+    open()
+    await ready()
+    fireEvent.click(box(1))
+    click('Décocher')
+    expect(await screen.findByText('Convention de Acmé Fictive recochée par Direction Fictive.')).toBeInTheDocument()
+    expect(screen.queryByText('Convention de Acmé Fictive décochée.')).not.toBeInTheDocument()
+  })
+
+  it('constat 5 : dernier événement supprimé pendant l’envoi : le refus reste visible', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => { back.set(overview({ event: null, companies: [], data: [] })); return json(404, { message: 'Élément introuvable.' }) } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    expect(await screen.findByText('Aucun événement')).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('JobDating 2026/2027, Nova Démo : Non enregistré. Élément introuvable.')
+    click('Fermer le message de Nova Démo')
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+  })
+
+  it('constat 6 : une recherche ferme la confirmation et l’actualisation reprend', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const api = mockApi({ 'GET /conventions': () => json(200, overview()) })
+    open()
+    await ready()
+    fireEvent.click(box(1))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    type(screen.getByRole('searchbox'), 'nova')
+    type(screen.getByRole('searchbox'), '')
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(api.count('GET /conventions')).toBe(2)
+  })
+
+  it('constat 7 : le total suit la case dès le clic, et revient après un refus', async () => {
+    const write = held()
+    mockApi({ 'GET /conventions': () => json(200, overview()), 'POST /conventions': () => write.promise })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    expect(screen.getByText('2 signées sur 4 entreprises')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50')
+    await write.answer(conflict('event_busy', 'Une autre opération est en cours. Réessayez.'))
+    expect(await screen.findByText('1 signée sur 4 entreprises')).toBeInTheDocument()
+  })
+
+  it('constat 1 : après un changement de compte, ni attente ni refus de l’ancien compte', async () => {
+    const write = held()
+    mockApi({ 'GET /conventions': () => json(200, overview()), 'POST /conventions': (_c, n) => (n === 1 ? conflict('event_busy', 'Occupé.') : write.promise) })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await within(line(2)).findByRole('alert')
+    fireEvent.click(box(3))
+    expect(line(3)).toHaveTextContent('Enregistrement…')
+    await act(async () => { await router.navigate('/profil') })
+    nextSessionEpoch()
+    await act(async () => { await router.navigate('/conventions') })
+    await ready()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(line(3)).not.toHaveTextContent('Enregistrement…')
+    expect(box(3)).not.toBeChecked()
+    await write.answer(json(201, { data: agreement(13, 3) }))
+  })
+
+  it('constat 4 : enregistrer une autre entreprise ne règle pas un résultat incertain', async () => {
+    mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : json(503, { message: 'Indisponible' })), 'POST /conventions': (_c, n) => { if (n === 1) throw new TypeError('réseau'); return json(201, { data: agreement(13, 3) }) } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    await within(line(2)).findByText(/Enregistrement non confirmé/)
+    fireEvent.click(box(3))
+    await waitFor(() => expect(line(3)).toHaveTextContent('Cochée par'))
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(within(line(2)).getByText(/Enregistrement non confirmé/)).toBeInTheDocument()
+  })
+
+  it('constat 4 : la liste d’un autre événement ne règle pas le refus de l’ancien', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const back = server()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => { back.set(overview({ event: eventB, data: [agreement(40, 2)] })); return conflict('event_not_current', 'Changé') } })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    expect(await screen.findByRole('alert')).toHaveTextContent('JobDating 2026/2027, Nova Démo : Non enregistré.')
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(api.count('GET /conventions')).toBe(3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('constat 6 : confirmation ouverte quand l’événement passe en lecture seule : l’actualisation continue', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const back = server()
+    const write = held()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => write.promise })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    fireEvent.click(box(1))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    back.set(overview({ event: { ...event, editable: false } }))
+    await write.answer(conflict('event_not_current', 'Changé'))
+    await screen.findByText(/Lecture seule/)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    const before = api.count('GET /conventions')
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(api.count('GET /conventions')).toBe(before + 1)
+  })
+
+  // ------------------------------------------------------------------ Contre-revue Codex n° 1 du 30/12
+
+  it('CR1-1 : réponse perdue pendant une lecture plus ancienne : une nouvelle lecture décide', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const back = server()
+    const write = held()
+    const old = held()
+    const api = mockApi({
+      'GET /conventions': (_c, n) => (n === 2 ? old.promise : back.read()),
+      'POST /conventions': async (call) => { await write.promise; back.sign(call); throw new TypeError('réseau') },
+    })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await act(async () => { await router.navigate('/profil') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(305_000) }) // liste sortie du cache
+    await act(async () => { await router.navigate('/conventions') })
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
+    await write.answer(json(200))
+    await old.answer(json(200, overview())) // lue AVANT l'enregistrement
+    expect(await screen.findByText('Convention de Nova Démo enregistrée.')).toBeInTheDocument()
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    expect(api.count('GET /conventions')).toBe(3)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('CR1-1 : hors connexion : « non confirmé », jamais jugé d’après l’ancienne liste', async () => {
+    const back = server()
+    const write = held()
+    let down = false
+    mockApi({
+      'GET /conventions': () => { if (down) throw new TypeError('réseau'); return back.read() },
+      'POST /conventions': async (call) => { await write.promise; back.sign(call); throw new TypeError('réseau') },
+    })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    down = true
+    act(() => onlineManager.setOnline(false))
+    await write.answer(json(200))
+    expect(await within(line(2)).findByRole('alert')).toHaveTextContent('Nova Démo : Enregistrement non confirmé.')
+    down = false
+    act(() => onlineManager.setOnline(true))
+    click('Réessayer')
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('CR1-2 : refus d’accès reçu sur une autre page : on y reste ; sur « Conventions », retour à l’accueil', async () => {
+    const refused = () => json(403, { message: 'Interdit' })
+    for (const post of [() => json(201, { data: agreement(12, 2) }), refused]) {
+      const write = held()
+      const api = mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : refused()), 'POST /conventions': () => write.promise })
+      const router = open()
+      await ready()
+      fireEvent.click(box(2))
+      await act(async () => { await router.navigate('/profil') })
+      await write.answer(post())
+      await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+      expect(router.state.location.pathname).toBe('/profil')
+      cleanup()
+    }
+    mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : refused()), 'POST /conventions': refused })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await waitFor(() => expect(router.state.location.pathname).not.toBe('/conventions'))
+  })
+
+  it('CR1-2 : session finie apprise sur une autre page : retour à la connexion', async () => {
+    const write = held()
+    mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : json(401, { message: 'Non connecté' })), 'POST /conventions': () => write.promise })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await act(async () => { await router.navigate('/profil') })
+    await write.answer(json(201, { data: agreement(12, 2) }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'))
+  })
+
+  it('CR1-3 : décochée (204) puis recochée par quelqu’un d’autre : l’annonce suit la liste relue', async () => {
+    const back = server()
+    mockApi({ 'GET /conventions': () => back.read(), 'DELETE /conventions/11': () => { back.set(overview({ data: [agreement(21, 1, { created_by: 'Direction Fictive' })] })); return json(204) } })
+    open()
+    await ready()
+    fireEvent.click(box(1))
+    click('Décocher')
+    expect(await screen.findByText('Convention de Acmé Fictive recochée par Direction Fictive.')).toBeInTheDocument()
+    expect(box(1)).toBeChecked()
+  })
+
+  it('CR1-4 : une confirmation abandonnée ne revient pas quand l’événement redevient modifiable', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const back = server()
+    const write = held()
+    const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => write.promise })
+    open()
+    await ready()
+    fireEvent.click(box(2))
+    fireEvent.click(box(1))
+    back.set(overview({ event: { ...event, editable: false } }))
+    await write.answer(conflict('event_not_current', 'Changé'))
+    await screen.findByText(/Lecture seule/)
+    back.set(overview())
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    await waitFor(() => expect(screen.queryByText(/Lecture seule/)).not.toBeInTheDocument())
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    const before = api.count('GET /conventions')
+    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+    expect(api.count('GET /conventions')).toBe(before + 1)
+  })
+
+  it('CR1-5 : « Fermer » : titre si la case est inutilisable ou celle d’un autre événement', async () => {
+    for (const next of [{ ...event, editable: false }, eventB]) {
+      const back = server()
+      mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': () => { back.set(overview({ event: next })); return conflict('event_not_current', 'Changé') } })
+      open()
+      await ready()
+      fireEvent.click(box(2))
+      fireEvent.click(await screen.findByRole('button', { name: 'Fermer le message de Nova Démo' }))
+      await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
+      cleanup()
+    }
+  })
+
+  // ------------------------------------------------------------------ Contre-revue Codex n° 2 du 30/12
+
+  it('CR2-1 : enregistrement encore en cours sur le serveur : « non confirmé » jusqu’à ce que la liste le montre', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    for (const lost of [() => { throw new TypeError('réseau') }, () => json(504, { message: 'Délai dépassé' })]) {
+      const back = server()
+      let post: Call | undefined
+      const api = mockApi({ 'GET /conventions': () => back.read(), 'POST /conventions': (call) => { post = call; return lost() } })
+      open()
+      await ready()
+      fireEvent.click(box(2))
+      expect(await within(line(2)).findByRole('alert')).toHaveTextContent('Nova Démo : Enregistrement non confirmé.')
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000) }) // relue, toujours vide : rien ne prouve un refus
+      expect(api.count('GET /conventions')).toBeGreaterThan(2)
+      expect(within(line(2)).getByRole('alert')).toHaveTextContent('Nova Démo : Enregistrement non confirmé.')
+      back.sign(post!)
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
+      await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('CR2-2 : refus tardif d’une lecture abandonnée au retour sur la page : on y reste', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const back = server()
+    const write = held()
+    const old = held()
+    const api = mockApi({
+      'GET /conventions': (_c, n) => (n === 2 ? old.promise : back.read()),
+      'POST /conventions': async (call) => { await write.promise; back.sign(call); throw new TypeError('réseau') },
+    })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await act(async () => { await router.navigate('/profil') })
+    await act(async () => { await vi.advanceTimersByTimeAsync(305_000) })
+    await act(async () => { await router.navigate('/conventions') })
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
+    await write.answer(json(200))
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    await old.answer(json(403, { message: 'Interdit' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    expect(router.state.location.pathname).toBe('/conventions')
+  })
+
+  it('CR2-2 : refus tardif d’une relecture abandonnée par un nouvel enregistrement : on y reste', async () => {
+    const back = server()
+    const old = held()
+    const api = mockApi({ 'GET /conventions': (_c, n) => (n === 2 ? old.promise : back.read()), 'POST /conventions': (call) => back.sign(call) })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
+    fireEvent.click(box(3))
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(3))
+    await old.answer(json(403, { message: 'Interdit' }))
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)) })
+    expect(router.state.location.pathname).toBe('/conventions')
+    expect(line(3)).toHaveTextContent('Cochée par')
+  })
+
+  it('CR2-2 : page quittée pendant une relecture : elle va jusqu’au bout et règle le résultat', async () => {
+    const back = server()
+    const reading = held()
+    const api = mockApi({
+      'GET /conventions': async (_c, n) => { if (n === 2) await reading.promise; return back.read() },
+      'POST /conventions': (call) => { back.sign(call); throw new TypeError('réseau') },
+    })
+    const router = open()
+    await ready()
+    fireEvent.click(box(2))
+    await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
+    await act(async () => { await router.navigate('/profil') })
+    await reading.answer(json(200))
+    back.read = () => json(503, { message: 'Indisponible' })
+    await act(async () => { await router.navigate('/conventions') })
+    await waitFor(() => expect(line(2)).toHaveTextContent('Cochée par'))
+    expect(screen.queryByText(/non confirmé/)).not.toBeInTheDocument()
+  })
+
+  it('recherche, lecture seule, aucune entreprise, aucun événement', async () => {
+    mockApi({ 'GET /conventions': () => json(200, overview({ event: { ...event, editable: false } })) })
+    open()
+    expect(await ready()).toBeDisabled()
     expect(screen.getByText(/Lecture seule/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Enregistrer|Corriger|Supprimer|Ajouter/ })).not.toBeInTheDocument()
+    type(screen.getByRole('searchbox'), 'ACME')
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1)
+    type(screen.getByRole('searchbox'), 'zzz')
+    expect(screen.getByText('Aucune entreprise ne correspond à « zzz ».')).toBeInTheDocument()
+    // Le total reste celui de l'événement, pas celui de la recherche.
+    expect(screen.getByText('1 signée sur 4 entreprises')).toBeInTheDocument()
+    cleanup()
+    mockApi({ 'GET /conventions': () => json(200, overview({ companies: [], data: [] })) })
+    open()
+    expect(await screen.findByText('Aucune entreprise participante')).toBeInTheDocument()
     cleanup()
     mockApi({ 'GET /conventions': () => json(200, overview({ event: null, companies: [], data: [] })) })
     open()
@@ -409,288 +841,5 @@ describe('écran « Conventions »', () => {
     open()
     fireEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
     expect(await screen.findByText('1 signée sur 4 entreprises')).toBeInTheDocument()
-  })
-
-  it('actualisation automatique : suspendue pendant une saisie ; en échec, la liste reste', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const api = mockApi({ 'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : json(500, { message: 'Erreur' })) })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
-    expect(api.count('GET /conventions')).toBe(1)
-    click('Annuler')
-    await waitFor(() => expect(api.count('GET /conventions')).toBe(2))
-    expect(await screen.findByText(/Actualisation impossible/)).toBeInTheDocument()
-    expect(list().getByText('Acmé Fictive')).toBeInTheDocument()
-  })
-
-  it('téléphone : formulaire par-dessus la liste, Échap garde l’ajout commencé', async () => {
-    wide = false
-    mockApi({ 'GET /conventions': () => json(200, overview()), 'POST /conventions': () => json(201, { data: agreement(12, 2) }) })
-    open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter une convention' }))
-    expect(screen.getByRole('dialog', { name: 'Ajouter une convention' })).toBeInTheDocument()
-    expect(company()).toHaveFocus()
-    type(company(), '2')
-    fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    click('Ajouter une convention')
-    expect(company().value).toBe('2')
-    click('Enregistrer')
-    expect(await screen.findByText('Convention de Nova Démo ajoutée.')).toBeInTheDocument()
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveFocus())
-  })
-
-  // ------------------------------------------------------------------ Revue Codex du 21/12
-
-  const eventB = { id: 2, name: 'JobDating 2027/2028', date: '2027-12-20', editable: true }
-  /** Réponse retenue jusqu'à `answer`. */
-  const held = () => {
-    let answer: (r: Response) => void = () => undefined
-    const promise = new Promise<Response>((r) => { answer = r })
-    return { promise, answer: (r: Response) => act(async () => answer(r)) }
-  }
-
-  it('constat 1 : une réponse tardive n’entre jamais dans la liste d’un autre événement', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const read = held()
-    const write = held()
-    mockApi({
-      'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : n === 2 ? read.promise : json(500, { message: 'Erreur' })),
-      'POST /conventions': () => write.promise,
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) }) // relecture partie avant la saisie
-    type(company(), '2')
-    type(remark(), 'Pour A')
-    click('Enregistrer')
-    await read.answer(json(200, overview({ event: eventB, data: [] })))
-    expect(await screen.findByText(/JobDating 2027\/2028/)).toBeInTheDocument()
-    // Envoi en cours : la saisie n'est pas encore annoncée comme « non enregistrée ».
-    expect(screen.queryByRole('region', { name: 'Saisie non enregistrée' })).not.toBeInTheDocument()
-    await write.answer(json(201, { data: agreement(12, 2, { remark: 'Pour A' }) }))
-    expect(await screen.findByText('JobDating 2026/2027 : Convention de Nova Démo ajoutée.')).toBeInTheDocument()
-    expect(screen.getByText('0 signée sur 4 entreprises')).toBeInTheDocument()
-    expect(screen.queryByText('Pour A')).not.toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Saisie non enregistrée' })).not.toBeInTheDocument()
-  })
-
-  it('constat 1 : une réponse tardive ne remplace ni une version plus récente, ni une suppression', () => {
-    const newer = overview({ data: [agreement(11, 1, { revision: 3, remark: 'Récente' })] })
-    expect(withAgreement(newer, agreement(11, 1, { revision: 2, remark: 'Tardive' })).data[0].remark).toBe('Récente')
-    expect(withAgreement(overview({ data: [] }), agreement(11, 1, { revision: 2 })).data).toEqual([])
-    expect(withAgreement(overview({ data: [] }), agreement(11, 1)).data).toHaveLength(1)
-  })
-
-  it('constat 2 : la saisie revient dans le formulaire si son événement redevient courant', async () => {
-    const api = mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 2 ? overview({ event: eventB, data: [] }) : overview()),
-      'POST /conventions': () => conflict('event_not_current', 'L’événement courant a changé : actualisez la page.'),
-    })
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(remark(), 'À garder')
-    click('Enregistrer')
-    await screen.findByRole('region', { name: 'Saisie non enregistrée' })
-    act(() => (document.activeElement as HTMLElement).blur())
-    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
-    await waitFor(() => expect(api.count('GET /conventions')).toBe(3))
-    await waitFor(() => expect([company().value, remark().value]).toEqual(['2', 'À garder']))
-    expect(screen.queryByRole('region', { name: 'Saisie non enregistrée' })).not.toBeInTheDocument()
-  })
-
-  it('constat 2 : événement devenu non courant sans remplaçant, la saisie reste lisible', async () => {
-    mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-25', editable: false } })),
-      'POST /conventions': () => conflict('event_not_current', 'L’événement courant a changé : actualisez la page.'),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(remark(), 'À garder')
-    click('Enregistrer')
-    expect(within(await screen.findByRole('region', { name: 'Saisie non enregistrée' })).getByText('À garder')).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toHaveTextContent('L’événement courant a changé')
-  })
-
-  it('constat 3 : recréer une convention supprimée ne touche pas à l’ajout commencé', async () => {
-    mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [] })),
-      'PATCH /conventions/11': () => json(404, { message: 'Introuvable' }),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(remark(), 'Ajout de Nova')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Version de Acmé')
-    click('Enregistrer')
-    await screen.findByText(/supprimée entre-temps/)
-    expect([company().value, remark().value]).toEqual(['1', 'Version de Acmé'])
-    click('Annuler')
-    expect([company().value, remark().value]).toEqual(['2', 'Ajout de Nova'])
-  })
-
-  it('constat 3 : « Modifier la convention » montre les deux dates et attend un choix', async () => {
-    const api = mockApi({
-      'GET /conventions': () => json(200, overview()),
-      'PATCH /conventions/11': (c) => json(200, { data: agreement(11, 1, { ...(c.body as object), revision: 2 }) }),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(date(), '2026-12-20')
-    type(company(), '1')
-    click('Modifier la convention')
-    expect(date().value).toBe('2026-12-25')
-    expect(screen.getByText(/Votre saisie : signée le 20\/12\/2026/)).toBeInTheDocument()
-    expect(saveButton()).toBeDisabled()
-    click('Utiliser ma saisie')
-    expect([date().value, remark().value]).toEqual(['2026-12-20', 'Quatre places'])
-    click('Enregistrer')
-    await screen.findByText('Convention de Acmé Fictive enregistrée.')
-    expect(api.last('PATCH /conventions/11')).toEqual({ revision: 1, signed_on: '2026-12-20', remark: 'Quatre places' })
-    // L'ajout d'origine est terminé : rien ne reste pour l'entreprise suivante.
-    expect([company().value, date().value]).toEqual(['', '2026-12-25'])
-  })
-
-  it('constat 3 : « Garder la convention enregistrée » écarte la saisie', async () => {
-    mockApi({ 'GET /conventions': () => json(200, overview()) })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(remark(), 'Contact RH')
-    type(company(), '1')
-    click('Modifier la convention')
-    click('Garder la convention enregistrée')
-    expect(remark().value).toBe('Quatre places')
-    expect(screen.queryByText(/Votre saisie/)).not.toBeInTheDocument()
-    expect(saveButton()).toBeEnabled()
-  })
-
-  it('constat 4 : ajout enregistré mais réponse perdue, le nouvel essai le reconnaît', async () => {
-    const api = mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : overview({ data: [agreement(12, 2, { remark: 'Stage' }), agreement(11, 1)] })),
-      'POST /conventions': (_c, n) => {
-        if (n === 1) throw new TypeError('coupure')
-        return conflict('agreement_exists', 'Une convention existe déjà pour cette entreprise.')
-      },
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(remark(), 'Stage')
-    click('Enregistrer')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Connexion au serveur impossible')
-    click('Enregistrer')
-    expect(await screen.findByText('Convention de Nova Démo déjà enregistrée.')).toBeInTheDocument()
-    expect([company().value, remark().value]).toEqual(['', ''])
-    expect(screen.queryByRole('button', { name: 'Modifier la convention' })).not.toBeInTheDocument()
-    expect(api.count('POST /conventions')).toBe(2)
-  })
-
-  it('constat 5 : sur téléphone, refus puis relecture en échec restent dans le formulaire', async () => {
-    wide = false
-    mockApi({
-      'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : n === 2 ? json(500, { message: 'Erreur' }) : json(200, overview({ event: { id: 1, name: 'JobDating 2026/2027', date: '2026-12-25', editable: false } }))),
-      'POST /conventions': () => conflict('event_archived', 'Cet événement est archivé : désarchivez-le pour le modifier.'),
-    })
-    open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Ajouter une convention' }))
-    type(company(), '2')
-    type(remark(), 'À garder')
-    click('Enregistrer')
-    const dialog = within(screen.getByRole('dialog'))
-    await waitFor(() => expect(dialog.getByRole('alert')).toHaveTextContent('Cet événement est archivé'))
-    const retry = await dialog.findByRole('button', { name: 'Actualiser la liste' })
-    expect(remark().value).toBe('À garder')
-    await waitFor(() => expect(company()).toHaveFocus())
-    fireEvent.click(retry)
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(screen.getByRole('alert')).toHaveTextContent('Cet événement est archivé')
-    expect(within(screen.getByRole('region', { name: 'Saisie non enregistrée' })).getByText('À garder')).toBeInTheDocument()
-  })
-
-  it('coupure pendant un changement d’événement : motif annoncé pour l’ancien, formulaire du nouveau intact', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const read = held()
-    let fail: (e: Error) => void = () => undefined
-    mockApi({
-      'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : read.promise),
-      'POST /conventions': () => new Promise<Response>((_ok, ko) => { fail = ko }),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
-    type(company(), '2')
-    type(remark(), 'Pour A')
-    click('Enregistrer')
-    await read.answer(json(200, overview({ event: eventB, data: [] })))
-    await screen.findByText(/JobDating 2027\/2028/)
-    await act(async () => fail(new TypeError('coupure')))
-    expect(await screen.findByText(/JobDating 2026\/2027 : Connexion au serveur impossible/)).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Saisie non enregistrée' })).getByText('Pour A')).toBeInTheDocument()
-    expect(within(screen.getByRole('region', { name: 'Ajouter une convention' })).queryByRole('alert')).not.toBeInTheDocument()
-  })
-
-  it('refus « opération en cours » : motif exact, jamais « modifiée entre-temps »', async () => {
-    mockApi({ 'GET /conventions': () => json(200, overview()), 'PATCH /conventions/11': () => conflict('event_busy', 'Une autre opération est en cours sur cet événement : réessayez.') })
-    open()
-    await screen.findByLabelText('Entreprise')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Ma version')
-    click('Enregistrer')
-    await waitFor(() => expect(saveButton()).toBeEnabled())
-    expect(screen.getByRole('alert')).toHaveTextContent('Une autre opération est en cours')
-    expect(screen.queryByText(/entre-temps/)).not.toBeInTheDocument()
-    expect(remark().value).toBe('Ma version')
-  })
-
-  it('saisie modifiée après un refus sans relecture : jamais remplacée par l’ancienne', async () => {
-    const api = mockApi({
-      'GET /conventions': (_c, n) => (n === 1 ? json(200, overview()) : n === 2 ? json(500, { message: 'Erreur' }) : json(200, overview({ data: [agreement(11, 1, { revision: 2, remark: 'Autre' })] }))),
-      'PATCH /conventions/11': () => conflict('agreement_changed', 'Cette convention a été modifiée entre-temps.'),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Première')
-    click('Enregistrer')
-    await screen.findByRole('button', { name: 'Actualiser la liste' })
-    type(remark(), 'Seconde')
-    expect(screen.queryByRole('button', { name: 'Actualiser la liste' })).not.toBeInTheDocument()
-    click('Enregistrer')
-    await screen.findByText(/Version actuelle/)
-    expect(remark().value).toBe('Seconde')
-    expect(api.last('PATCH /conventions/11')).toMatchObject({ remark: 'Seconde' })
-  })
-
-  it('deux saisies d’un événement remplacé (ajout et recréation) reviennent toutes les deux', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const api = mockApi({
-      'GET /conventions': (_c, n) => json(200, n === 1 ? overview() : n === 3 ? overview({ event: eventB, data: [] }) : overview({ data: [] })),
-      'PATCH /conventions/11': () => json(404, { message: 'Introuvable' }),
-      'POST /conventions': () => conflict('event_not_current', 'L’événement courant a changé : actualisez la page.'),
-    })
-    open()
-    await screen.findByLabelText('Entreprise')
-    type(company(), '2')
-    type(remark(), 'Ajout')
-    click('Corriger la convention de Acmé Fictive')
-    type(remark(), 'Recréation')
-    click('Enregistrer')
-    await screen.findByText(/supprimée entre-temps/)
-    await waitFor(() => expect(saveButton()).toBeEnabled())
-    click('Enregistrer')
-    await waitFor(() => expect(screen.getAllByRole('region', { name: 'Saisie non enregistrée' })).toHaveLength(2))
-    act(() => (document.activeElement as HTMLElement).blur())
-    await act(async () => { await vi.advanceTimersByTimeAsync(61_000) })
-    await waitFor(() => expect(api.count('GET /conventions')).toBe(4))
-    await waitFor(() => expect(remark().value).toBe('Recréation'))
-    click('Annuler')
-    expect(remark().value).toBe('Ajout')
   })
 })

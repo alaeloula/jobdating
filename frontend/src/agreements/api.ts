@@ -1,58 +1,86 @@
-import { useQuery } from '@tanstack/react-query'
-import { apiRequest } from '../lib/api'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
+import { ApiError, apiRequest, currentSessionEpoch, notifyForbidden, notifyUnauthorized, type ApiRequestOptions } from '../lib/api'
 import { moroccoFormat } from '../lib/moroccoTime'
 
-/** Conventions de partenariat (T-66 ; DECISIONS 16/12 et 21/12) : le serveur applique toutes les règles. */
+/** Conventions de partenariat : une case par entreprise (T-66, T-69 ; DECISIONS 21/12 et 30/12). */
 export const AGREEMENTS_KEY = ['agreements'] as const
-export const REMARK_MAX = 500
-/** Même borne que le serveur : « 26 » saisi pour l'année donne 0026 dans un champ de date. */
-export const DATE_MIN = '2000-01-01'
+
+export interface AgreementCompany {
+  id: number
+  name: string
+  has_logo: boolean
+}
 
 export interface Agreement {
   id: number
-  company: { id: number; name: string; has_logo: boolean }
-  signed_on: string
-  remark: string | null
-  revision: number
+  company: AgreementCompany
   created_by: string
   created_at: string
-  corrected_by: string | null
-  corrected_at: string | null
+}
+
+export interface AgreementEvent {
+  id: number
+  name: string
+  date: string
+  editable: boolean
 }
 
 export interface Agreements {
-  event: { id: number; name: string; date: string; editable: boolean } | null
+  event: AgreementEvent | null
   /** Jour du serveur, à l'heure du Maroc. */
   today: string
-  default_date: string
-  companies: { id: number; name: string }[]
+  companies: AgreementCompany[]
   data: Agreement[]
 }
 
-export function useAgreements() {
-  // Relectures : seulement `useAutoRefresh` et après une écriture (jamais pendant une saisie).
-  return useQuery({ queryKey: AGREEMENTS_KEY, queryFn: () => apiRequest<Agreements>('/conventions'), retry: false, refetchOnReconnect: false })
+export interface Row {
+  company: AgreementCompany
+  agreement: Agreement | null
+  /** Retirée de l'événement depuis : garde sa convention. */
+  withdrawn: boolean
 }
 
 /**
- * Résultat d'une écriture dans la liste, dans l'ordre du serveur (signature la plus récente, puis dernière saisie).
- * Réponse tardive : une version plus récente, ou une suppression, déjà relue n'est jamais remplacée.
+ * Appel d'API de cet écran, qui peut répondre après qu'on l'a quitté : un refus d'accès (403) ne ramène à l'accueil
+ * que si l'écran est encore affiché (contre-revue 1, constat 2)
+ * et si l'appel n'a pas été abandonné (contre-revue 2, constat 2). La fin de session (401) agit partout.
  */
-export function withAgreement(current: Agreements, agreement: Agreement): Agreements {
-  const known = current.data.find((a) => a.id === agreement.id)
-  if (known ? known.revision > agreement.revision : agreement.revision > 1) return current
-  const data = [...current.data.filter((a) => a.id !== agreement.id), agreement]
-  data.sort((a, b) => b.signed_on.localeCompare(a.signed_on) || b.id - a.id)
-  return { ...current, data }
+export async function callApi<T>(client: QueryClient, path: string, options: ApiRequestOptions = {}, epoch = currentSessionEpoch()): Promise<T> {
+  try {
+    return await apiRequest<T>(path, { ...options, silent: true }, false, epoch)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) notifyUnauthorized(epoch)
+    if (error instanceof ApiError && error.status === 403 && !options.signal?.aborted && client.getQueryCache().find({ queryKey: AGREEMENTS_KEY })?.isActive()) notifyForbidden(epoch)
+    throw error
+  }
 }
 
-/** Entreprises comptées : participantes, plus celles retirées depuis qui gardent leur convention. */
-export function progress(data: Agreements): { signed: number; total: number; percent: number } {
-  const total = new Set([...data.companies.map((c) => c.id), ...data.data.map((a) => a.company.id)]).size
-  const signed = data.data.length
-  // 100 % seulement quand toutes ont signé.
-  const percent = total === 0 ? 0 : signed === total ? 100 : Math.min(99, Math.round((signed / total) * 100))
-  return { signed, total, percent }
+export function useAgreements() {
+  // Relectures : seulement `useAutoRefresh` et après une écriture.
+  return useQuery({ queryKey: AGREEMENTS_KEY, queryFn: ({ client, signal }) => callApi<Agreements>(client, '/conventions', { signal }), retry: false, refetchOnReconnect: false })
+}
+
+/** Une ligne par entreprise participante, plus celles retirées depuis qui gardent leur convention ; ordre alphabétique. */
+export function rowsOf(data: Agreements): Row[] {
+  const signed = new Map(data.data.map((a) => [a.company.id, a]))
+  const present = new Set(data.companies.map((c) => c.id))
+  const rows = [
+    ...data.companies.map((company) => ({ company, agreement: signed.get(company.id) ?? null, withdrawn: false })),
+    ...data.data.filter((a) => !present.has(a.company.id)).map((agreement) => ({ company: agreement.company, agreement, withdrawn: true })),
+  ]
+  return rows.sort((a, b) => a.company.name.localeCompare(b.company.name, 'fr') || a.company.id - b.company.id)
+}
+
+/** Case cochée. Réponse tardive : une convention plus récente de la même entreprise n'est jamais remplacée. */
+export function withAgreement(current: Agreements, agreement: Agreement): Agreements {
+  const known = current.data.find((a) => a.company.id === agreement.company.id)
+  if (known && known.id >= agreement.id) return current
+  return { ...current, data: [...current.data.filter((a) => a !== known), agreement] }
+}
+
+/** Avancement en % ; 100 seulement quand toutes ont signé. */
+export function percentOf(signed: number, total: number): number {
+  return total === 0 ? 0 : signed === total ? 100 : Math.min(99, Math.round((signed / total) * 100))
 }
 
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()

@@ -334,12 +334,11 @@ Route::middleware(['auth:sanctum', 'session.valid'])->group(function () {
             ->middleware(['role:administrateur', 'permission:'.Permission::AlertsSettings->value])->name('alerts.settings');
     });
 
-    // Conventions de partenariat (T-66 ; DECISIONS 21/12) : administrateur, CME, Direction ; jamais l'entreprise ni l'apprenant.
+    // Conventions de partenariat (T-66, T-69 ; DECISIONS 21/12 et 30/12) : administrateur, CME, Direction ; jamais l'entreprise ni l'apprenant.
     Route::middleware(['role:administrateur|cme|direction', 'permission:'.Permission::ConventionsManage->value])->prefix('conventions')
         ->group(function () use ($passageId) {
             Route::get('/', [PartnershipAgreementController::class, 'index'])->name('conventions.index');
             Route::post('/', [PartnershipAgreementController::class, 'store'])->name('conventions.store');
-            Route::patch('/{convention}', [PartnershipAgreementController::class, 'update'])->where('convention', $passageId)->name('conventions.update');
             Route::delete('/{convention}', [PartnershipAgreementController::class, 'destroy'])->where('convention', $passageId)->name('conventions.destroy');
         });
 
