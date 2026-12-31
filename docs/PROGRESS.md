@@ -1728,7 +1728,7 @@ Branche `fix/T-49-erreurs-connues` (base `develop` `4295ea8`), non commitée. Tr
 
 **Sécurité : OpenSpout 5.20.2 (30/12)**. Contrôle `composer audit` de la PR en échec : deux failles publiées le 29/12 (GHSA-7g7f-p94m-g5hm et GHSA-pq3h-25qj-3r5g, gravité moyenne, mémoire épuisée par un fichier Excel piégé). Contrainte `~5.16.1` → `~5.20.2`. 116 tests d'import et d'export, PHPStan et audit passés. Chez nous, ce lecteur ne sert qu'à l'import des apprenants, réservé au personnel autorisé. **À livrer avec la prochaine mise à jour du serveur.**
 
-## 2026-12-30 — T-69 (JD-56) : conventions, une simple case à cocher (PR ouverte, fusion à faire)
+## 2026-12-30 — T-69 (JD-56) : conventions, une simple case à cocher (terminée le 31/12, PR 54)
 
 - **Demande des CME (30/12)** : une case par entreprise, rien d'autre à saisir. Fiche et décision validées par l'utilisateur, sans attendre la Direction.
 - **Écran « Conventions »** : toutes les entreprises de l'événement, par ordre alphabétique. Cocher enregistre tout de suite et montre qui et quand ; décocher demande une confirmation. Total et recherche gardés. Le formulaire, les brouillons et la correction sont retirés (`AgreementForm`, `Workspace`, `KeptDrafts`, `drafts`). Une entreprise retirée de l'événement garde sa convention, avec une mention.
@@ -1764,4 +1764,26 @@ Branche `fix/T-49-erreurs-connues` (base `develop` `4295ea8`), non commitée. Tr
 - Suite backend complète, lancée après les dernières corrections : **1 192 tests passés**, aucun échec, aucun test oublié.
 - E2E du parcours entreprise (31/12) : passé.
 - **Sécurité, openspout 5.21.0** (31/12) : l'audit de la CI refuse la 5.20.2 (GHSA-2fvc-2hc6-3v92, publiée le jour même : fichier Excel piégé très lent à lire). Seule cette bibliothèque est mise à jour, aucun code modifié.
-- **Reste à faire** : fusion de la PR, puis installation sur la recette (demander de recharger la page, E-42).
+- **Terminée le 31/12** : PR 54 fusionnée dans `develop`, PR 55 dans `main` ; version `0753c42dbc96` installée sur la recette par l'utilisateur le même jour. CME et Direction à prévenir de recharger la page (E-42).
+
+## 2026-12-31 — T-70 (JD-57) : conventions, filtre Signées / Non signées (PR ouverte, fusion à faire)
+
+- **Demande de l'utilisateur (31/12)** : environ 50 entreprises attendues, voir vite celles qui n'ont pas signé. Fiche et décision validées le même jour.
+- **Écran « Conventions »** : trois boutons « Toutes », « Non signées », « Signées », avec leur nombre sur toute la liste. Le filtre s'ajoute à la recherche. Les nombres et la barre de progression utilisent le même calcul et changent dès le clic.
+- **Lignes gardées** : une entreprise que l'on vient de cocher ou décocher reste à sa place jusqu'au prochain clic sur un filtre ou à la prochaine recherche. Une entreprise cochée par quelqu'un d'autre change de liste à l'actualisation automatique.
+- **Fichiers** : `agreements/AgreementList.tsx`, `agreements/api.ts`, `pages/AgreementsPage.tsx` et leurs tests. Aucun changement du serveur, de la base, des droits ni des dépendances ; la file des envois (`useTicks.ts`) n'est pas modifiée.
+- **Contrôles** : 12 tests ajoutés ; 794 tests frontend, types, lint et build passés. 16 défauts volontaires : 15 détectés ; le 16e ne change rien pour l'utilisateur (une recherche vide déjà la liste des lignes gardées). Navigateur, base isolée et 50 entreprises fictives, à 320, 375, 820 et 1 280 px : ligne cochée qui ne bouge pas, coche par une autre session, panne réseau, clavier, aucun débordement.
+- **Cas rare noté** : E-45 (focus au clavier).
+
+**Corrections après la revue Codex (31/12, 4 constats, verdict « À reprendre »)**
+- 1 et 3 : une ligne n'est gardée que tant qu'elle montre le résultat du geste local. Un refus, un changement fait ensuite par quelqu'un d'autre ou un autre événement y met fin. Exception : après une réponse perdue, la ligne attend la relecture qui peut encore confirmer la coche (`agreements/AgreementList.tsx`).
+- 2 : fond du nombre actif assombri, contraste mesuré à 4,88. Le même défaut existe sur « Alertes » et « Statistiques », hors périmètre : E-46.
+- 4 : non corrigé, accord de l'utilisateur, ajouté à E-45.
+- Contrôles : 4 tests ajoutés, dont 3 en échec avant la correction (le 4e protège la coche confirmée en retard) ; 2 tests renforcés. 12 défauts volontaires sur 12 détectés, dont les deux que Codex avait vus passer. 798 tests frontend, types, lint et build passés. Navigateur, deux sessions, base isolée et données fictives : constats 1 et 2 vérifiés ; le constat 3 l'est par les tests seulement.
+
+**Contre-revue Codex n° 1 (31/12, 1 constat, verdict « À reprendre »)** — noté E-47, accord de l'utilisateur, code du filtre inchangé
+- Deux cas très rares laissent une ligne signée en trop dans « Non signées » ; convention, nombres et progression justes, un clic sur le filtre la retire. Les corrections 2 et 3 sont confirmées.
+- 2 tests ajoutés (décoche changée ensuite par quelqu'un d'autre, message fermé à la main), vérifiés par 2 défauts volontaires. 800 tests frontend, types et lint passés. Pas de deuxième contre-revue : seuls des tests et des documents ont changé.
+
+- E2E du parcours entreprise (31/12) : passé.
+- **Reste à faire** : fusion de la PR, puis installation sur la recette. Suite backend non relancée : aucun fichier backend modifié, la CI de la PR la passera.
