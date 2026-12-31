@@ -1763,4 +1763,5 @@ Branche `fix/T-49-erreurs-connues` (base `develop` `4295ea8`), non commitée. Tr
 
 - Suite backend complète, lancée après les dernières corrections : **1 192 tests passés**, aucun échec, aucun test oublié.
 - E2E du parcours entreprise (31/12) : passé.
+- **Sécurité, openspout 5.21.0** (31/12) : l'audit de la CI refuse la 5.20.2 (GHSA-2fvc-2hc6-3v92, publiée le jour même : fichier Excel piégé très lent à lire). Seule cette bibliothèque est mise à jour, aucun code modifié.
 - **Reste à faire** : fusion de la PR, puis installation sur la recette (demander de recharger la page, E-42).
