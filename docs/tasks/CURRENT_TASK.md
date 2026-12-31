@@ -1,70 +1,65 @@
-# Tâche courante – T-69 : conventions, une simple case à cocher
+# Tâche courante – T-70 : conventions, filtre Signées / Non signées
 
-Branche : `feature/T-69-conventions-case` (base `develop`, `84fed9d`). Issue Jira : **JD-56**.
+Branche : `feature/T-70-filtre-conventions` (base `develop`, `d76498f`). Issue Jira : **JD-57**.
 
 Pas de `US-XXX.md` : ce fichier sert de référence. **Calendrier** : JobDating en **janvier 2027** (date exacte à confirmer).
 
-**État : fiche validée le 30/12/2026, sans attendre la Direction. Code et tests écrits ; revue et 2 contre-revues de Codex traitées (E-42 à E-44 notés) ; suite backend et E2E passés, PR ouverte.**
+**État : fiche validée le 31/12/2026. Code et tests écrits ; revue Codex traitée (constats 1 à 3 corrigés, 4 noté dans E-45) ; contre-revue traitée (cas rare noté E-47, code inchangé) ; E2E passé ; PR ouverte.**
 
 ## Demande
 
-Retour des CME, rapporté par l'utilisateur le 30/12/2026 : pour les conventions, ils veulent seulement **une case à cocher à côté de chaque entreprise**. Place choisie par l'utilisateur : la **page « Conventions »**.
+Utilisateur, 31/12/2026, après l'installation de T-69 sur la recette : environ **50 entreprises** sont attendues, un filtre « signées / pas signées » serait très utile sur la page « Conventions ».
 
 ## Références
 
-- DECISIONS 16/12 et 21/12 (T-66) : écran avec entreprise, date de signature et remarque. **Cette tâche les remplace en partie.**
+- DECISIONS 30/12 (T-69) : une case à cocher par entreprise ; 21/12 (T-66) : recherche simple par nom dans la liste affichée. **Cette tâche les complète, sans rien remplacer.**
 - Fonction absente du CDC et de la présentation : aucune contradiction avec eux.
-- Code actuel : `frontend/src/agreements/`, `frontend/src/pages/AgreementsPage.tsx`, `backend/app/Services/Agreements/PartnershipAgreementService.php`.
+- Code actuel : `frontend/src/agreements/AgreementList.tsx`, `frontend/src/agreements/api.ts`, `frontend/src/pages/AgreementsPage.tsx`.
 
 ## Résultat attendu
 
 **Écran**
-- La page « Conventions » liste **toutes les entreprises participantes** de l'événement courant, par ordre alphabétique, avec une case « Convention signée » devant chaque nom.
-- Cocher enregistre tout de suite. La ligne affiche alors qui a coché et quand (« CME Démo, à 10:12 »).
-- Décocher demande une confirmation avec le nom de l'entreprise.
-- Le total « 2 signées sur 5 entreprises » et la recherche par nom restent.
-- Le formulaire disparaît : plus de date de signature ni de remarque, plus de bouton « Corriger ».
-- Événement archivé ou non courant : cases visibles, non modifiables.
+- Sous la recherche, trois boutons : **Toutes · Non signées · Signées**, chacun avec son nombre. « Toutes » à l'ouverture de la page.
+- Les nombres et la barre de progression comptent **toute la liste**, quels que soient le filtre et la recherche. Ils changent dès le clic sur une case.
+- La recherche et le filtre s'appliquent ensemble.
+- Même aspect que les boutons de la page « Alertes » ; faciles à toucher sur téléphone.
+- Messages quand la liste est vide : « Toutes les conventions sont signées. », « Aucune convention signée pour le moment. », ou « Aucune entreprise ne correspond à « … » » avec le filtre choisi.
 
 **Règles**
-- Droits inchangés : administrateur, CME et Direction cochent et décochent ; jamais l'entreprise ni l'apprenant. Contrôle côté serveur.
-- Deux personnes cochent la même entreprise : une seule convention, et l'écran montre qui a coché en premier, sans message d'erreur.
-- Convention déjà décochée par quelqu'un d'autre : la case se vide, sans erreur.
-- Décocher ne doit jamais effacer une convention recochée entre-temps par quelqu'un d'autre.
-- Enregistrement impossible (réseau, serveur) : la case revient à son état réel, avec un message qui nomme l'entreprise.
-- Une entreprise retirée de l'événement garde sa convention et reste dans la liste, avec la mention « Retirée de l'événement ».
-- Journal d'audit : ajout et suppression, comme aujourd'hui.
+- Une entreprise que **je** coche ou décoche reste à sa place, avec son nouvel état, jusqu'à ce que je change de filtre ou de recherche, ou que je clique à nouveau sur le filtre choisi. La liste ne bouge donc pas sous la souris et une erreur se corrige sur place. Elle n'est plus gardée si son enregistrement est refusé ou si quelqu'un d'autre la change ensuite (revue T-70).
+- Une entreprise cochée ou décochée **par quelqu'un d'autre** change de liste à l'actualisation automatique : « Non signées » montre ce qui reste vraiment à faire.
+- Enregistrement refusé ou non confirmé : le message reste visible, sur la ligne ou au-dessus de la liste si la ligne n'est pas affichée (comme aujourd'hui).
+- Changer de filtre ferme une demande « Décocher ? » ouverte, comme la recherche, pour ne pas bloquer l'actualisation.
+- « Retirée de l'événement » : l'entreprise compte dans « Signées », comme dans le total actuel ; décochée, elle quitte la liste.
+- Événement en lecture seule : le filtre fonctionne, les cases restent bloquées.
+- Droits inchangés : administrateur, CME et Direction.
 
-## Points validés le 30/12/2026
+## Points validés le 31/12/2026
 
-1. **Date** : l'application garde seulement le moment où la case est cochée. Une convention signée le jour J mais cochée le lendemain porte donc la date du lendemain.
-2. **Remarques et dates déjà saisies** : plus affichées, mais gardées dans la base. Aucune migration, aucune donnée supprimée. Sur la recette, ce sont des données fictives.
-3. **Confirmation** pour décocher seulement, pas pour cocher.
-4. **Accord de la Direction** : non attendu, choix de l'utilisateur. La Direction utilise cette page : l'informer.
+1. **La ligne que je viens de cocher reste visible** jusqu'au changement de filtre ou de recherche (essayé dans l'aperçu du 31/12).
+2. **La ligne cochée par quelqu'un d'autre** quitte « Non signées » à l'actualisation automatique.
+3. **Le filtre n'est pas gardé** : quitter la page puis revenir affiche « Toutes ».
+4. **Accord de la Direction** : non attendu, car aucune règle ni aucun droit ne change.
 
 ## Texte ajouté à DECISIONS
 
-> **30/12/2026 — Conventions : une case à cocher (T-69).** La page « Conventions » liste les entreprises participantes avec une case « Convention signée ». Cocher enregistre l'auteur et l'heure ; décocher demande une confirmation. Plus de date de signature ni de remarque à saisir. Droits inchangés (administrateur, CME, Direction). Remplace la saisie de la date et de la remarque (16/12 et 21/12). Source : retour des CME du 30/12/2026.
+> **31/12/2026 — Conventions : filtre Toutes / Non signées / Signées (T-70).** Chaque bouton affiche son nombre, sur toute la liste. Une entreprise que l'on vient de cocher ou décocher reste affichée jusqu'au changement de filtre ou de recherche. Droits inchangés. Complète la recherche par nom (21/12) et la case à cocher (30/12). Source : demande de l'utilisateur du 31/12/2026.
 
 ## Plan
 
-1. **Serveur** : l'ajout ne demande plus que l'événement et l'entreprise ; date du jour (heure du Maroc) mise par le serveur ; ajout déjà fait reconnu ; route de correction retirée ; suppression par l'identifiant de la convention affichée. **Écart avec le plan initial** : le contrôle de version est retiré, car plus rien ne se corrige ; une convention recochée a un nouvel identifiant et n'est donc jamais effacée par une ancienne page.
-2. **Écran** : liste à cases ; retrait du formulaire, des brouillons et de leurs tests devenus inutiles.
-3. **Tests** : droits des cinq rôles, double clic, deux personnes en même temps, coche et décoche croisées, panne réseau, événement archivé, entreprise retirée, réponse tardive après un changement d'événement ; défauts volontaires.
-4. **Navigateur**, données fictives, à 375, 820 et 1 280 px : grande zone à toucher sur téléphone, clavier, aucun débordement.
-5. Revue Codex, suite backend complète, E2E avec accord, puis commit et PR sur demande.
+1. **Écran seulement** : aucun changement du serveur, de la base ni des droits ; aucune dépendance. Le navigateur reçoit déjà toutes les entreprises.
+2. **Code** : calcul du filtre et des nombres dans `api.ts`, boutons et lignes gardées dans `AgreementList.tsx`. Les nombres et la barre de progression utilisent le même calcul.
+3. **Tests** : nombres, filtre avec recherche, ligne gardée après coche et décoche, changement fait par quelqu'un d'autre, refus et réponse perdue, messages de liste vide, confirmation fermée, entreprise retirée, lecture seule, clavier et lecteur d'écran ; défauts volontaires.
+4. **Navigateur**, 50 entreprises fictives, à 375, 820 et 1 280 px.
+5. Revue Codex, suite frontend complète, E2E avec accord, puis commit et PR sur demande. La suite backend complète passe dans la CI de la PR.
 
 ## Critères d'acceptation
 
-- Une CME coche une entreprise en un seul geste, sur téléphone comme sur ordinateur ; après rechargement, la case est toujours cochée.
-- Le total change tout de suite et correspond à la liste relue.
-- Un compte entreprise ou apprenant reçoit un refus du serveur.
-- Aucune autre page ne change ; aucune convention existante n'est perdue.
-
-## Conséquence
-
-E-22 (focus du formulaire des conventions) a disparu avec le formulaire : fermée dans `ERREURS_A_CORRIGER.md`.
+- Avec 50 entreprises, un clic montre seulement celles qui n'ont pas signé.
+- Non signées + Signées = Toutes, à tout moment.
+- Après une coche dans « Non signées », la ligne reste à sa place ; après un clic sur un filtre, chaque entreprise est dans la bonne liste.
+- La case à cocher, la confirmation et les messages d'erreur de T-69 fonctionnent comme avant.
 
 ## Hors périmètre
 
-Case dans la page « Entreprises » ; statistiques et export des conventions ; document signé à joindre ; autres retours des CME (tickets suivants, après l'accord de la Direction) ; T-68.
+Filtre gardé en mémoire ou dans l'adresse ; tri ; export et statistiques des conventions ; autres retours des CME (T-71 et suivants, après l'accord de la Direction) ; T-68.

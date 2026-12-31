@@ -78,6 +78,13 @@ export function withAgreement(current: Agreements, agreement: Agreement): Agreem
   return { ...current, data: [...current.data.filter((a) => a !== known), agreement] }
 }
 
+/** Listes de l'écran (T-70 ; DECISIONS 31/12). */
+export type AgreementFilter = 'all' | 'unsigned' | 'signed'
+
+export function matchesFilter(signed: boolean, filter: AgreementFilter): boolean {
+  return filter === 'all' || signed === (filter === 'signed')
+}
+
 /** Avancement en % ; 100 seulement quand toutes ont signé. */
 export function percentOf(signed: number, total: number): number {
   return total === 0 ? 0 : signed === total ? 100 : Math.min(99, Math.round((signed / total) * 100))

@@ -10,7 +10,7 @@ import UpdatedAt from '../lib/UpdatedAt'
 
 /**
  * Conventions de partenariat (T-66, T-69 ; DECISIONS 21/12 et 30/12) : administrateur, CME et Direction.
- * Une case « Convention signée » par entreprise de l'événement.
+ * Une case « Convention signée » par entreprise de l'événement ; filtre Toutes, Non signées, Signées (T-70).
  */
 export default function AgreementsPage() {
   const query = useAgreements()
@@ -19,8 +19,8 @@ export default function AgreementsPage() {
   const ticks = useTicks()
   const event = data?.event
   const rows = data ? rowsOf(data) : []
-  // Même état que les cases : le total change dès le clic.
-  const signed = event ? rows.filter((r) => ticks.pending[tickKey(event.id, r.company.id)] ?? r.agreement !== null).length : 0
+  // Même état que les cases : le total et les filtres changent dès le clic.
+  const signed = new Set(event ? rows.map((r) => r.company.id).filter((id, i) => ticks.pending[tickKey(event.id, id)] ?? rows[i].agreement !== null) : [])
 
   return (
     <section className="space-y-5">
@@ -39,7 +39,7 @@ export default function AgreementsPage() {
           </h1>
           <UpdatedAt at={query.dataUpdatedAt} />
         </div>
-        {data?.event && rows.length > 0 && <Progress signed={signed} total={rows.length} />}
+        {data?.event && rows.length > 0 && <Progress signed={signed.size} total={rows.length} />}
       </header>
 
       {/* Sans liste affichée, un refus n'a pas de ligne : il reste visible ici. */}
@@ -76,7 +76,7 @@ export default function AgreementsPage() {
           <p className="text-sm text-slate-600">Les conventions se cochent une fois l’événement créé par l’administrateur.</p>
         </EmptyState>
       )}
-      {data?.event && <AgreementList event={data.event} rows={rows} today={data.today} ticks={ticks} />}
+      {data?.event && <AgreementList event={data.event} rows={rows} signed={signed} today={data.today} ticks={ticks} />}
     </section>
   )
 }
